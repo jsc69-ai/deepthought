@@ -273,6 +273,47 @@ fn header_line_indices(document: &Document, section: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Ein Eintrag für die Anzeige in der TUI; sensible Werte sind nicht enthalten.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub section: String,
+    pub key: String,
+    /// Wert nur bei nicht-sensiblen Schlüsseln; sonst `None`.
+    pub value: Option<String>,
+    pub sensitive: bool,
+}
+
+/// Listet alle Schlüssel in Dateireihenfolge, sensible Werte maskiert.
+pub fn list_entries(content: &str, label: &str) -> Result<Vec<Entry>, FileEditError> {
+    let document = parse_document(content, label)?;
+    let mut entries = Vec::new();
+    for line in &document.lines {
+        if let LineKind::Key {
+            key,
+            value_start,
+            value_end,
+        } = &line.kind
+        {
+            let sensitive = is_sensitive_key(key);
+            let value = if sensitive {
+                None
+            } else {
+                Some(content[*value_start..*value_end].to_owned())
+            };
+            entries.push(Entry {
+                section: line
+                    .section
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_SECTION.to_owned()),
+                key: key.clone(),
+                value,
+                sensitive,
+            });
+        }
+    }
+    Ok(entries)
+}
+
 /// Gibt den Inhalt mit maskierten Werten sensibler Schlüssel zurück.
 pub fn show(content: &str, label: &str) -> Result<String, FileEditError> {
     let document = parse_document(content, label)?;
@@ -488,6 +529,31 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = "version = 1\n\n; Kommentar\n[*]\nc = 4096\napi-key = secret-value ; inline\n\n[qwen3-8b]\nmodel = /models/qwen.gguf\nalias = qwen\n";
+
+    #[test]
+    fn list_entries_returns_section_keys_and_never_exposes_sensitive_values() {
+        let entries = list_entries(SAMPLE, "test").unwrap();
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[0].section, DEFAULT_SECTION);
+        assert_eq!(entries[0].key, "version");
+        assert_eq!(entries[0].value.as_deref(), Some("1"));
+
+        let api_key = entries
+            .iter()
+            .find(|entry| entry.key == "api-key")
+            .expect("api-key");
+        assert!(api_key.sensitive);
+        assert!(api_key.value.is_none());
+        assert_eq!(api_key.section, "*");
+
+        let alias = entries
+            .iter()
+            .find(|entry| entry.key == "alias")
+            .expect("alias");
+        assert!(!alias.sensitive);
+        assert_eq!(alias.section, "qwen3-8b");
+        assert_eq!(alias.value.as_deref(), Some("qwen"));
+    }
 
     #[test]
     fn show_preserves_format_and_redacts_sensitive_values() {

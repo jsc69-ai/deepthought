@@ -7,6 +7,7 @@
 //! kann während seines Laufs nicht durch Beenden abgebrochen werden.
 
 use std::io::{self, IsTerminal};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
@@ -26,7 +27,9 @@ use crate::app::{
     SwitchOptions, SwitchOutcome, SystemClock,
 };
 use crate::cli::{describe_unknown, summarize_snapshot};
+use crate::edit::{read_text, write_text_preserving_format};
 use crate::lock::{LockError, SwitchLock};
+use crate::{models_ini, opencode};
 
 pub const NOT_INTERACTIVE_MESSAGE: &str =
     "TUI benötigt ein interaktives Terminal (stdin und stdout müssen ein Terminal sein).";
@@ -45,6 +48,10 @@ pub struct TuiOptions {
     pub switch: SwitchOptions,
     /// Abstand automatischer Statusaktualisierungen, solange kein Dialog offen ist.
     pub refresh_interval: Duration,
+    /// Konfigurierter Pfad zur `models.ini` für die Anzeige/Bearbeitung in der TUI.
+    pub models_ini: Option<PathBuf>,
+    /// Konfigurierter Pfad zur `opencode.jsonc` für die Anzeige/Bearbeitung in der TUI.
+    pub opencode_jsonc: Option<PathBuf>,
 }
 
 impl Default for TuiOptions {
@@ -53,6 +60,8 @@ impl Default for TuiOptions {
             router_url: String::new(),
             switch: SwitchOptions::default(),
             refresh_interval: Duration::from_secs(5),
+            models_ini: None,
+            opencode_jsonc: None,
         }
     }
 }
@@ -116,6 +125,219 @@ impl Notice {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MainView {
+    Inventory,
+    Config,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConfigFileKind {
+    ModelsIni,
+    OpencodeJsonc,
+}
+
+impl ConfigFileKind {
+    fn label(self) -> &'static str {
+        match self {
+            ConfigFileKind::ModelsIni => "models.ini",
+            ConfigFileKind::OpencodeJsonc => "opencode.jsonc",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            ConfigFileKind::ModelsIni => ConfigFileKind::OpencodeJsonc,
+            ConfigFileKind::OpencodeJsonc => ConfigFileKind::ModelsIni,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ConfigEntry {
+    Models(models_ini::Entry),
+    Opencode(opencode::Entry),
+}
+
+impl ConfigEntry {
+    fn label(&self) -> String {
+        match self {
+            ConfigEntry::Models(entry) => format!("[{}] {}", entry.section, entry.key),
+            ConfigEntry::Opencode(entry) => entry.pointer.clone(),
+        }
+    }
+
+    fn sensitive(&self) -> bool {
+        match self {
+            ConfigEntry::Models(entry) => entry.sensitive,
+            ConfigEntry::Opencode(entry) => entry.sensitive,
+        }
+    }
+
+    fn raw_value(&self) -> Option<&str> {
+        match self {
+            ConfigEntry::Models(entry) => entry.value.as_deref(),
+            ConfigEntry::Opencode(entry) => entry.value.as_deref(),
+        }
+    }
+
+    fn display_value(&self) -> String {
+        match self.raw_value() {
+            Some(value) => sanitize_cell(value),
+            None => "<redacted>".to_owned(),
+        }
+    }
+
+    fn initial_input(&self) -> String {
+        self.raw_value().unwrap_or_default().to_owned()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ConfigFileState {
+    kind: ConfigFileKind,
+    path: Option<PathBuf>,
+    content: Option<String>,
+    entries: Vec<ConfigEntry>,
+    error: Option<String>,
+}
+
+impl ConfigFileState {
+    fn new(kind: ConfigFileKind, path: Option<PathBuf>) -> Self {
+        Self {
+            kind,
+            path,
+            content: None,
+            entries: Vec::new(),
+            error: None,
+        }
+    }
+
+    fn load(&mut self) {
+        let Some(path) = &self.path else {
+            self.content = None;
+            self.entries.clear();
+            self.error = None;
+            return;
+        };
+        let label = self.kind.label();
+        match read_text(path, label) {
+            Ok(content) => {
+                let entries = match self.kind {
+                    ConfigFileKind::ModelsIni => models_ini::list_entries(&content, label)
+                        .map(|items| items.into_iter().map(ConfigEntry::Models).collect()),
+                    ConfigFileKind::OpencodeJsonc => opencode::list_entries(&content, label)
+                        .map(|items| items.into_iter().map(ConfigEntry::Opencode).collect()),
+                };
+                match entries {
+                    Ok(entries) => {
+                        self.content = Some(content);
+                        self.entries = entries;
+                        self.error = None;
+                    }
+                    Err(error) => {
+                        self.content = None;
+                        self.entries.clear();
+                        self.error = Some(error.to_string());
+                    }
+                }
+            }
+            Err(error) => {
+                self.content = None;
+                self.entries.clear();
+                self.error = Some(error.to_string());
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ConfigState {
+    models: ConfigFileState,
+    opencode: ConfigFileState,
+    active: ConfigFileKind,
+    selected: usize,
+    table_state: TableState,
+}
+
+impl ConfigState {
+    fn new() -> Self {
+        Self {
+            models: ConfigFileState::new(ConfigFileKind::ModelsIni, None),
+            opencode: ConfigFileState::new(ConfigFileKind::OpencodeJsonc, None),
+            active: ConfigFileKind::ModelsIni,
+            selected: 0,
+            table_state: TableState::new(),
+        }
+    }
+
+    fn file(&self, kind: ConfigFileKind) -> &ConfigFileState {
+        match kind {
+            ConfigFileKind::ModelsIni => &self.models,
+            ConfigFileKind::OpencodeJsonc => &self.opencode,
+        }
+    }
+
+    fn active_file(&self) -> &ConfigFileState {
+        self.file(self.active)
+    }
+
+    fn reload(&mut self) {
+        self.models.load();
+        self.opencode.load();
+        self.sync_selection();
+    }
+
+    fn sync_selection(&mut self) {
+        let len = self.active_file().entries.len();
+        if len == 0 {
+            self.selected = 0;
+            self.table_state.select(None);
+        } else {
+            self.selected = self.selected.min(len - 1);
+            self.table_state.select(Some(self.selected));
+        }
+    }
+
+    fn switch_file(&mut self, kind: ConfigFileKind) {
+        if self.active == kind {
+            return;
+        }
+        self.active = kind;
+        self.selected = 0;
+        self.table_state.select(None);
+        self.sync_selection();
+    }
+
+    fn next_file(&mut self) {
+        self.switch_file(self.active.next());
+    }
+
+    fn set_selection(&mut self, index: usize) {
+        let len = self.active_file().entries.len();
+        if len == 0 {
+            self.selected = 0;
+            self.table_state.select(None);
+            return;
+        }
+        self.selected = index.min(len - 1);
+        self.table_state.select(Some(self.selected));
+    }
+
+    fn select_relative(&mut self, delta: isize) {
+        let next = self.selected.saturating_add_signed(delta);
+        self.set_selection(next);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ConfigEditDialog {
+    kind: ConfigFileKind,
+    entry: ConfigEntry,
+    input: String,
+    error: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConfirmDialog {
     target: String,
@@ -166,6 +388,8 @@ enum UiAction {
     Quit,
     Refresh,
     StartSwitch(String),
+    ReloadConfig,
+    SaveConfig(ConfigEditDialog),
 }
 
 enum WorkerEvent {
@@ -194,6 +418,10 @@ struct TuiState {
     active_switch: Option<ActiveSwitch>,
     notice: Option<Notice>,
     last_updated: Option<Instant>,
+    view: MainView,
+    config: ConfigState,
+    edit: Option<ConfigEditDialog>,
+    config_confirm: Option<ConfigEditDialog>,
 }
 
 impl TuiState {
@@ -209,6 +437,124 @@ impl TuiState {
             active_switch: None,
             notice: None,
             last_updated: None,
+            view: MainView::Inventory,
+            config: ConfigState::new(),
+            edit: None,
+            config_confirm: None,
+        }
+    }
+
+    fn configure_files(&mut self, models_ini: Option<PathBuf>, opencode_jsonc: Option<PathBuf>) {
+        self.config.models.path = models_ini;
+        self.config.opencode.path = opencode_jsonc;
+        self.config.reload();
+    }
+
+    fn reload_config(&mut self) {
+        self.config.reload();
+        if let Some(error) = self.config.active_file().error.clone() {
+            self.notice = Some(Notice::error(error));
+        } else if self.view == MainView::Config {
+            self.notice = Some(Notice::info(format!(
+                "{} neu geladen.",
+                self.config.active.label()
+            )));
+        }
+    }
+
+    fn open_config_edit(&mut self) {
+        let file = self.config.active_file().clone();
+        if file.path.is_none() {
+            self.set_notice_error(format!(
+                "{} ist in der Tool-Konfiguration nicht konfiguriert.",
+                file.kind.label()
+            ));
+            return;
+        }
+        if let Some(error) = &file.error {
+            self.set_notice_error(format!("{}: {error}", file.kind.label()));
+            return;
+        }
+        let Some(entry) = file.entries.get(self.config.selected).cloned() else {
+            self.notice = Some(Notice::info("Keine bearbeitbaren Einträge.".to_owned()));
+            return;
+        };
+        if entry.sensitive() {
+            self.set_notice_error(
+                "Sensible Werte werden in der TUI nicht bearbeitet; bitte das CLI mit --stdin verwenden.",
+            );
+            return;
+        }
+        let input = entry.initial_input();
+        self.edit = Some(ConfigEditDialog {
+            kind: file.kind,
+            entry,
+            input,
+            error: None,
+        });
+    }
+
+    fn save_config_edit(&mut self, edit: ConfigEditDialog) {
+        match self.try_save_config_edit(&edit) {
+            Ok(message) => {
+                self.edit = None;
+                self.config_confirm = None;
+                self.config.reload();
+                self.notice = Some(Notice::success(message));
+            }
+            Err(message) => {
+                let mut edit = edit;
+                edit.error = Some(message);
+                self.edit = Some(edit);
+                self.config_confirm = None;
+                self.notice = Some(Notice::error(
+                    "Speichern fehlgeschlagen; Details im Dialog.".to_owned(),
+                ));
+            }
+        }
+    }
+
+    fn try_save_config_edit(&self, edit: &ConfigEditDialog) -> Result<String, String> {
+        let label = edit.kind.label();
+        let file = self.config.file(edit.kind);
+        let path = file
+            .path
+            .as_ref()
+            .ok_or_else(|| format!("{label} ist in der Tool-Konfiguration nicht konfiguriert."))?;
+        let stored = file
+            .content
+            .as_ref()
+            .ok_or_else(|| format!("{label} ist nicht geladen; bitte mit r neu laden."))?;
+        let fresh = read_text(path, label).map_err(|error| error.to_string())?;
+        if &fresh != stored {
+            return Err(format!(
+                "{label} wurde seit dem Laden extern geändert; bitte mit r neu laden, nichts geschrieben."
+            ));
+        }
+        if edit.entry.sensitive() {
+            return Err(format!(
+                "Sensible Werte für '{label}' werden in der TUI nicht bearbeitet."
+            ));
+        }
+        let updated = match &edit.entry {
+            ConfigEntry::Models(entry) => {
+                models_ini::set(stored, label, &entry.section, &entry.key, &edit.input)
+                    .map_err(|error| error.to_string())?
+            }
+            ConfigEntry::Opencode(entry) => {
+                let value = opencode::parse_scalar_value(&edit.input, entry.kind)
+                    .map_err(|error| error.to_string())?;
+                opencode::set(stored, label, &entry.pointer, value)
+                    .map_err(|error| error.to_string())?
+            }
+        };
+        let changed = write_text_preserving_format(path, label, stored, &updated)
+            .map_err(|error| error.to_string())?;
+        let target = edit.entry.label();
+        if changed {
+            Ok(format!("{label}: {target} gespeichert."))
+        } else {
+            Ok(format!("{label}: {target} unverändert."))
         }
     }
 
@@ -290,7 +636,11 @@ impl TuiState {
     }
 
     fn auto_refresh_allowed(&self) -> bool {
-        !self.refreshing && self.active_switch.is_none() && self.confirm.is_none()
+        !self.refreshing
+            && self.active_switch.is_none()
+            && self.confirm.is_none()
+            && self.edit.is_none()
+            && self.config_confirm.is_none()
     }
 
     fn begin_switch(&mut self, target: String) {
@@ -321,6 +671,13 @@ impl TuiState {
             return UiAction::None;
         }
 
+        if self.edit.is_some() {
+            return self.handle_edit_key(&key, ctrl_c);
+        }
+        if self.config_confirm.is_some() {
+            return self.handle_config_confirm_key(&key, ctrl_c);
+        }
+
         if self.confirm.is_some() {
             if ctrl_c || matches!(key.code, KeyCode::Esc | KeyCode::Char('n' | 'N')) {
                 self.confirm = None;
@@ -334,11 +691,21 @@ impl TuiState {
             return UiAction::None;
         }
 
-        if ctrl_c || matches!(key.code, KeyCode::Char('q' | 'Q') | KeyCode::Esc) {
+        if ctrl_c {
+            return UiAction::Quit;
+        }
+        if self.view == MainView::Config {
+            return self.handle_config_key(key);
+        }
+        if matches!(key.code, KeyCode::Char('q' | 'Q') | KeyCode::Esc) {
             return UiAction::Quit;
         }
 
         match key.code {
+            KeyCode::Char('c' | 'C') => {
+                self.view = MainView::Config;
+                UiAction::ReloadConfig
+            }
             KeyCode::Char('r' | 'R') | KeyCode::F(5) => UiAction::Refresh,
             KeyCode::Up | KeyCode::Char('k') => {
                 self.select_relative(-1);
@@ -399,6 +766,102 @@ impl TuiState {
             }
             _ => UiAction::None,
         }
+    }
+
+    fn handle_config_key(&mut self, key: KeyEvent) -> UiAction {
+        match key.code {
+            KeyCode::Char('q' | 'Q') => UiAction::Quit,
+            KeyCode::Esc | KeyCode::Char('c' | 'C') => {
+                self.view = MainView::Inventory;
+                UiAction::None
+            }
+            KeyCode::Char('r' | 'R') | KeyCode::F(5) => UiAction::ReloadConfig,
+            KeyCode::Tab => {
+                self.config.next_file();
+                UiAction::None
+            }
+            KeyCode::Char('1') => {
+                self.config.switch_file(ConfigFileKind::ModelsIni);
+                UiAction::None
+            }
+            KeyCode::Char('2') => {
+                self.config.switch_file(ConfigFileKind::OpencodeJsonc);
+                UiAction::None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.config.select_relative(-1);
+                UiAction::None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.config.select_relative(1);
+                UiAction::None
+            }
+            KeyCode::PageUp => {
+                self.config.select_relative(-10);
+                UiAction::None
+            }
+            KeyCode::PageDown => {
+                self.config.select_relative(10);
+                UiAction::None
+            }
+            KeyCode::Home => {
+                self.config.set_selection(0);
+                UiAction::None
+            }
+            KeyCode::End => {
+                let last = self.config.active_file().entries.len().saturating_sub(1);
+                self.config.set_selection(last);
+                UiAction::None
+            }
+            KeyCode::Enter | KeyCode::Char('e' | 'E') => {
+                self.open_config_edit();
+                UiAction::None
+            }
+            _ => UiAction::None,
+        }
+    }
+
+    fn handle_edit_key(&mut self, key: &KeyEvent, ctrl_c: bool) -> UiAction {
+        if ctrl_c || matches!(key.code, KeyCode::Esc) {
+            self.edit = None;
+            return UiAction::None;
+        }
+        let Some(edit) = &mut self.edit else {
+            return UiAction::None;
+        };
+        match key.code {
+            KeyCode::Enter => {
+                if let Some(edit) = self.edit.take() {
+                    self.config_confirm = Some(edit);
+                }
+            }
+            KeyCode::Backspace => {
+                edit.input.pop();
+                edit.error = None;
+            }
+            KeyCode::Char(character)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                edit.input.push(character);
+                edit.error = None;
+            }
+            _ => {}
+        }
+        UiAction::None
+    }
+
+    fn handle_config_confirm_key(&mut self, key: &KeyEvent, ctrl_c: bool) -> UiAction {
+        if ctrl_c || matches!(key.code, KeyCode::Esc | KeyCode::Char('n' | 'N')) {
+            self.config_confirm = None;
+            return UiAction::None;
+        }
+        if matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter)
+            && let Some(edit) = self.config_confirm.take()
+        {
+            return UiAction::SaveConfig(edit);
+        }
+        UiAction::None
     }
 
     fn handle_worker_event(&mut self, event: WorkerEvent) {
@@ -593,6 +1056,7 @@ where
 {
     let (sender, receiver) = mpsc::channel();
     let mut state = TuiState::new();
+    state.configure_files(options.models_ini.clone(), options.opencode_jsonc.clone());
     let refresh_interval = options.refresh_interval.max(Duration::from_secs(1));
     let mut next_auto_refresh = Instant::now() + refresh_interval;
 
@@ -630,7 +1094,8 @@ where
 
         let timeout = if state.active_switch.is_some() || state.refreshing {
             WORKER_POLL_INTERVAL
-        } else if state.confirm.is_some() {
+        } else if state.confirm.is_some() || state.edit.is_some() || state.config_confirm.is_some()
+        {
             IDLE_POLL_INTERVAL
         } else {
             next_auto_refresh
@@ -686,6 +1151,8 @@ where
                     }
                 }
             },
+            UiAction::ReloadConfig => state.reload_config(),
+            UiAction::SaveConfig(edit) => state.save_config_edit(edit),
         }
     }
 
@@ -746,33 +1213,43 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
     if !router_url.is_empty() {
         header_spans.push(Span::raw(format!("· {router_url}")));
     }
+    if state.view == MainView::Config {
+        header_spans.push(Span::styled(
+            "  · Konfiguration",
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        ));
+    }
     frame.render_widget(Paragraph::new(Line::from(header_spans)), header_area);
 
-    let status_is_error = state.status_error.is_some();
-    let status_style = if status_is_error {
-        Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
+    if state.view == MainView::Config {
+        draw_config_status(frame, status_area, state);
+        draw_config_entries(frame, table_area, state);
     } else {
-        Style::new()
-    };
-    let status_border = if status_is_error {
-        Style::new().fg(Color::Red)
-    } else {
-        Style::new().fg(Color::DarkGray)
-    };
-    let status_summary = state.status_text();
-    let status_label = state.status_label();
-    let status_block = Block::bordered()
-        .title(format!(" {status_label} "))
-        .border_style(status_border);
-    frame.render_widget(
-        Paragraph::new(status_summary)
-            .style(status_style)
-            .wrap(Wrap { trim: true })
-            .block(status_block),
-        status_area,
-    );
-
-    draw_inventory(frame, table_area, state);
+        let status_is_error = state.status_error.is_some();
+        let status_style = if status_is_error {
+            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new()
+        };
+        let status_border = if status_is_error {
+            Style::new().fg(Color::Red)
+        } else {
+            Style::new().fg(Color::DarkGray)
+        };
+        let status_summary = state.status_text();
+        let status_label = state.status_label();
+        let status_block = Block::bordered()
+            .title(format!(" {status_label} "))
+            .border_style(status_border);
+        frame.render_widget(
+            Paragraph::new(status_summary)
+                .style(status_style)
+                .wrap(Wrap { trim: true })
+                .block(status_block),
+            status_area,
+        );
+        draw_inventory(frame, table_area, state);
+    }
 
     let notice_kind = state.notice.as_ref().map(|notice| notice.kind);
     let (notice_border, notice_style) = match notice_kind {
@@ -802,8 +1279,14 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
         "Wechsel läuft – bitte warten; Terminal nicht schließen."
     } else if state.confirm.is_some() {
         "y/Enter: Wechsel starten   n/Esc: Abbrechen"
+    } else if state.edit.is_some() {
+        "Text eingeben   Enter: Bestätigen   Esc: Abbrechen"
+    } else if state.config_confirm.is_some() {
+        "y/Enter: Schreiben   n/Esc: Abbrechen"
+    } else if state.view == MainView::Config {
+        "↑/↓: Auswählen   Enter/e: Bearbeiten   1/2/Tab: Datei   r: Neu laden   Esc: Zurück   q: Beenden"
     } else {
-        "↑/↓ oder j/k: Auswählen   Enter: Wechsel   r: Aktualisieren   q: Beenden"
+        "↑/↓ oder j/k: Auswählen   Enter: Wechsel   r: Aktualisieren   c: Konfiguration   q: Beenden"
     };
     frame.render_widget(
         Paragraph::new(footer).style(Style::new().fg(Color::DarkGray)),
@@ -814,7 +1297,239 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
         draw_switch_popup(frame, area, active);
     } else if let Some(dialog) = &state.confirm {
         draw_confirm_popup(frame, area, dialog);
+    } else if let Some(edit) = &state.edit {
+        draw_config_edit_popup(frame, area, edit);
+    } else if let Some(confirm) = &state.config_confirm {
+        draw_config_confirm_popup(frame, area, confirm);
     }
+}
+
+fn sanitize_cell(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            character if character.is_control() => output.push('?'),
+            character => output.push(character),
+        }
+    }
+    output
+}
+
+fn draw_config_status(frame: &mut Frame, area: Rect, state: &TuiState) {
+    let file = state.config.active_file();
+    let border = if file.error.is_some() || file.path.is_none() {
+        Style::new().fg(Color::Yellow)
+    } else {
+        Style::new().fg(Color::DarkGray)
+    };
+    let block = Block::bordered()
+        .title(format!(" Konfiguration · {} ", file.kind.label()))
+        .border_style(border);
+    let path_line = match &file.path {
+        Some(path) => format!("{}: {}", file.kind.label(), path.display()),
+        None => format!("{}: nicht konfiguriert", file.kind.label()),
+    };
+    let second_line = if let Some(error) = &file.error {
+        Line::from(Span::styled(
+            sanitize_cell(error),
+            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ))
+    } else {
+        Line::from(Span::styled(
+            format!(
+                "1 models.ini · 2 opencode.jsonc · Tab: wechseln · {} Einträge",
+                file.entries.len()
+            ),
+            Style::new().fg(Color::DarkGray),
+        ))
+    };
+    frame.render_widget(
+        Paragraph::new(vec![Line::from(sanitize_cell(&path_line)), second_line])
+            .wrap(Wrap { trim: true })
+            .block(block),
+        area,
+    );
+}
+
+fn draw_config_entries(frame: &mut Frame, area: Rect, state: &mut TuiState) {
+    let (kind, path, error, entries) = {
+        let file = state.config.active_file();
+        (
+            file.kind,
+            file.path.clone(),
+            file.error.clone(),
+            file.entries.clone(),
+        )
+    };
+    let border = if error.is_some() || path.is_none() {
+        Style::new().fg(Color::Yellow)
+    } else {
+        Style::new().fg(Color::DarkGray)
+    };
+    let block = Block::bordered()
+        .title(format!(" {} · Einträge ({}) ", kind.label(), entries.len()))
+        .border_style(border);
+
+    if path.is_none() {
+        frame.render_widget(
+            Paragraph::new(format!(
+                "{} ist in der Tool-Konfiguration nicht konfiguriert.",
+                kind.label()
+            ))
+            .style(Style::new().fg(Color::DarkGray))
+            .wrap(Wrap { trim: true })
+            .block(block),
+            area,
+        );
+        return;
+    }
+    if let Some(error) = &error {
+        frame.render_widget(
+            Paragraph::new(sanitize_cell(error))
+                .style(Style::new().fg(Color::Red).add_modifier(Modifier::BOLD))
+                .wrap(Wrap { trim: true })
+                .block(block),
+            area,
+        );
+        return;
+    }
+    if entries.is_empty() {
+        frame.render_widget(
+            Paragraph::new("Keine bearbeitbaren Einträge vorhanden.")
+                .style(Style::new().fg(Color::DarkGray))
+                .wrap(Wrap { trim: true })
+                .block(block),
+            area,
+        );
+        return;
+    }
+
+    let rows: Vec<Row> = entries
+        .iter()
+        .map(|entry| {
+            let value_style = if entry.sensitive() {
+                Style::new().fg(Color::Yellow)
+            } else {
+                Style::new()
+            };
+            Row::new(vec![
+                Cell::from(sanitize_cell(&entry.label())),
+                Cell::from(entry.display_value()).style(value_style),
+            ])
+        })
+        .collect();
+    let header = Row::new(vec![Cell::from("Eintrag"), Cell::from("Wert")])
+        .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD));
+    let table = Table::new(rows, [Constraint::Fill(2), Constraint::Fill(3)])
+        .header(header)
+        .block(block)
+        .column_spacing(1)
+        .highlight_symbol("> ")
+        .highlight_spacing(HighlightSpacing::Always)
+        .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD));
+    frame.render_stateful_widget(table, area, &mut state.config.table_state);
+}
+
+fn draw_config_edit_popup(frame: &mut Frame, area: Rect, dialog: &ConfigEditDialog) {
+    let popup = popup_area(area, 11);
+    let mut lines = vec![
+        Line::from(vec![
+            Span::raw("Datei: "),
+            Span::styled(
+                dialog.kind.label().to_owned(),
+                Style::new().add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::raw("Eintrag: "),
+            Span::styled(
+                sanitize_cell(&dialog.entry.label()),
+                Style::new().add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(""),
+        Line::from(vec![
+            Span::raw("> "),
+            Span::styled(
+                format!("{}▏", sanitize_cell(&dialog.input)),
+                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(""),
+    ];
+    if let Some(error) = &dialog.error {
+        lines.push(Line::from(Span::styled(
+            sanitize_cell(error),
+            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+        )));
+    } else {
+        lines.push(Line::from(""));
+    }
+    lines.push(Line::from(Span::styled(
+        "Enter: Bestätigen   Esc: Abbrechen",
+        Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+    )));
+    let block = Block::bordered()
+        .title(" Eintrag bearbeiten ")
+        .border_style(Style::new().fg(Color::Yellow));
+    frame.render_widget(Clear, popup);
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
+        popup,
+    );
+}
+
+fn draw_config_confirm_popup(frame: &mut Frame, area: Rect, dialog: &ConfigEditDialog) {
+    let popup = popup_area(area, 12);
+    let new_value = if dialog.input.is_empty() {
+        "(leer)".to_owned()
+    } else {
+        sanitize_cell(&dialog.input)
+    };
+    let lines = vec![
+        Line::from(vec![
+            Span::raw("Datei: "),
+            Span::styled(
+                dialog.kind.label().to_owned(),
+                Style::new().add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(vec![
+            Span::raw("Eintrag: "),
+            Span::styled(
+                sanitize_cell(&dialog.entry.label()),
+                Style::new().add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(format!("Bisher: {}", dialog.entry.display_value())),
+        Line::from(vec![
+            Span::raw("Neu: "),
+            Span::styled(
+                new_value,
+                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(""),
+        Line::from(
+            "Schreiben? Die Datei wird atomar ersetzt; Kommentare und Rechte bleiben erhalten.",
+        ),
+        Line::from(""),
+        Line::from(Span::styled(
+            "y/Enter: Schreiben   n/Esc: Abbrechen",
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        )),
+    ];
+    let block = Block::bordered()
+        .title(" Bestätigung ")
+        .border_style(Style::new().fg(Color::Yellow));
+    frame.render_widget(Clear, popup);
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
+        popup,
+    );
 }
 
 fn draw_inventory(frame: &mut Frame, area: Rect, state: &mut TuiState) {
@@ -996,6 +1711,7 @@ mod tests {
     use crate::app::{FailureKind, ModelEntry};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use std::fs;
     use std::sync::mpsc;
     use tempfile::TempDir;
 
@@ -1374,6 +2090,111 @@ mod tests {
             result: Ok(snapshot_ab()),
         });
         assert!(state.auto_refresh_allowed());
+    }
+
+    #[test]
+    fn config_view_shows_masked_entries_and_opens_edit_only_for_plain_values() {
+        let directory = TempDir::new().expect("Tempdir");
+        let models_path = directory.path().join("models.ini");
+        fs::write(
+            &models_path,
+            "[*]\nc = 4096\napi-key = synthetisches-ini-geheimnis\n",
+        )
+        .expect("models.ini schreiben");
+        let mut state = state_with(snapshot_ab());
+        state.configure_files(Some(models_path), None);
+
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('c'))),
+            UiAction::ReloadConfig
+        );
+        state.reload_config();
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("[*] c"));
+        assert!(text.contains("4096"));
+        assert!(text.contains("<redacted>"));
+        assert!(!text.contains("synthetisches-ini-geheimnis"));
+
+        state.handle_key(key(KeyCode::Down));
+        assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
+        assert!(state.edit.is_none());
+        assert!(
+            state
+                .notice
+                .as_ref()
+                .is_some_and(|notice| notice.text.contains("nicht bearbeitet"))
+        );
+    }
+
+    #[test]
+    fn config_edit_requires_confirmation_and_writes_only_after_it() {
+        let directory = TempDir::new().expect("Tempdir");
+        let models_path = directory.path().join("models.ini");
+        fs::write(&models_path, "[*]\nc = 4096\n").expect("models.ini schreiben");
+        let mut state = state_with(snapshot_ab());
+        state.configure_files(Some(models_path.clone()), None);
+        state.view = MainView::Config;
+        state.reload_config();
+
+        assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
+        assert!(state.edit.is_some());
+        for _ in 0..4 {
+            state.handle_key(key(KeyCode::Backspace));
+        }
+        for character in "8192".chars() {
+            state.handle_key(key(KeyCode::Char(character)));
+        }
+        assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
+        assert!(state.config_confirm.is_some());
+        assert_eq!(
+            fs::read_to_string(&models_path).unwrap(),
+            "[*]\nc = 4096\n",
+            "vor der Bestätigung darf nichts geschrieben werden"
+        );
+
+        let action = state.handle_key(key(KeyCode::Char('y')));
+        let UiAction::SaveConfig(edit) = action else {
+            panic!("Speichern erwartet, erhalten: {action:?}");
+        };
+        state.save_config_edit(edit);
+        assert_eq!(fs::read_to_string(&models_path).unwrap(), "[*]\nc = 8192\n");
+        assert!(state.edit.is_none());
+        assert!(
+            state
+                .notice
+                .as_ref()
+                .is_some_and(|notice| notice.kind == NoticeKind::Success)
+        );
+    }
+
+    #[test]
+    fn config_edit_refuses_when_file_changed_externally() {
+        let directory = TempDir::new().expect("Tempdir");
+        let models_path = directory.path().join("models.ini");
+        fs::write(&models_path, "[*]\nc = 4096\n").expect("models.ini schreiben");
+        let mut state = state_with(snapshot_ab());
+        state.configure_files(Some(models_path.clone()), None);
+        state.view = MainView::Config;
+        state.reload_config();
+        state.handle_key(key(KeyCode::Enter));
+        state.handle_key(key(KeyCode::Char('9')));
+        state.handle_key(key(KeyCode::Enter));
+        let UiAction::SaveConfig(edit) = state.handle_key(key(KeyCode::Char('y'))) else {
+            panic!("Speichern erwartet");
+        };
+
+        fs::write(&models_path, "[*]\nc = 1\n").expect("Externe Änderung");
+        state.save_config_edit(edit);
+        assert_eq!(fs::read_to_string(&models_path).unwrap(), "[*]\nc = 1\n");
+        assert!(state.edit.is_some());
+        let error = state
+            .edit
+            .as_ref()
+            .unwrap()
+            .error
+            .clone()
+            .unwrap_or_default();
+        assert!(error.contains("extern geändert"));
     }
 
     #[test]

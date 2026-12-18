@@ -339,6 +339,8 @@ fn execute(cli: Cli) -> u8 {
                 router_url,
                 switch: options,
                 refresh_interval: Duration::from_secs(5),
+                models_ini: config.models_ini.clone(),
+                opencode_jsonc: config.opencode_jsonc.clone(),
             };
             match tui::run(Arc::new(router), tui_options) {
                 Ok(()) => EXIT_OK,

@@ -277,6 +277,17 @@ erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   „nichts geändert“ gemeldet.
 - Terminal-/Laufzeitfehler der TUI führen zu Exitcode `2`; das Terminal wird
   beim Beenden wiederhergestellt. Es wird keine eigene Async-Runtime verwendet.
+- `c` öffnet die Konfigurationsansicht für `models.ini` und `opencode.jsonc`
+  (Umschalten mit `1`, `2` oder `Tab`, `Esc`/`c` zurück zum Bestand, `r` lädt
+  neu). Die Dateien werden ohne API-Key und ohne HTTP gelesen; sensible Werte
+  erscheinen als `<redacted>`. Nicht konfigurierte oder ungültige Dateien
+  werden mit Hinweis angezeigt.
+- `Enter`/`e` bearbeitet einen nicht sensiblen Eintrag. Nach `Enter` im
+  Eingabedialog folgt eine Bestätigung; erst `y`/`Enter` schreibt die Datei.
+  Vor dem Schreiben wird der Dateiinhalt erneut gelesen: wurde die Datei extern
+  geändert, wird nichts geschrieben. Das Schreiben ist atomar und erhält
+  Kommentare, Format und Dateirechte. Sensible Werte werden in der TUI nicht
+  bearbeitet; dafür das CLI mit `--stdin` verwenden.
 
 ### Exitcodes
 

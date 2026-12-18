@@ -76,6 +76,138 @@ fn parse_pointer(pointer: &str, label: &str) -> Result<Vec<String>, FileEditErro
     Ok(segments)
 }
 
+/// Datentyp eines skalaren JSONC-Werts, der in der TUI bearbeitet wird.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScalarKind {
+    String,
+    Number,
+    Boolean,
+    Null,
+}
+
+/// Ein skalarer Eintrag für die Anzeige in der TUI; sensible Werte fehlen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub pointer: String,
+    pub kind: ScalarKind,
+    /// Wert nur bei nicht-sensiblen Pfaden; sonst `None`.
+    pub value: Option<String>,
+    pub sensitive: bool,
+}
+
+fn escape_pointer_segment(segment: &str) -> String {
+    segment.replace('~', "~0").replace('/', "~1")
+}
+
+fn scalar_kind(node: &CstNode) -> Option<ScalarKind> {
+    if node.as_string_lit().is_some() {
+        Some(ScalarKind::String)
+    } else if node.as_number_lit().is_some() {
+        Some(ScalarKind::Number)
+    } else if node.as_boolean_lit().is_some() {
+        Some(ScalarKind::Boolean)
+    } else if node.as_null_keyword().is_some() {
+        Some(ScalarKind::Null)
+    } else {
+        None
+    }
+}
+
+fn collect_entries(
+    node: &CstNode,
+    pointer: &str,
+    sensitive_ancestor: bool,
+    label: &str,
+    entries: &mut Vec<Entry>,
+) -> Result<(), FileEditError> {
+    if let Some(object) = node.as_object() {
+        for property in object.properties() {
+            let name = property.decoded_name().ok_or_else(|| {
+                FileEditError::Invalid(format!("{label}: Objektname kann nicht gelesen werden."))
+            })?;
+            let Some(value) = property.value() else {
+                continue;
+            };
+            let child_pointer = format!("{pointer}/{}", escape_pointer_segment(&name));
+            let child_sensitive = sensitive_ancestor || is_sensitive_key(&name);
+            collect_entries(&value, &child_pointer, child_sensitive, label, entries)?;
+        }
+        return Ok(());
+    }
+    if let Some(array) = node.as_array() {
+        for (index, element) in array.elements().into_iter().enumerate() {
+            let child_pointer = format!("{pointer}/{index}");
+            collect_entries(&element, &child_pointer, sensitive_ancestor, label, entries)?;
+        }
+        return Ok(());
+    }
+    let Some(kind) = scalar_kind(node) else {
+        return Ok(());
+    };
+    let value = if sensitive_ancestor {
+        None
+    } else if kind == ScalarKind::String {
+        let literal = node
+            .as_string_lit()
+            .expect("String-Typ stammt von String-Literal");
+        Some(literal.decoded_value().map_err(|error| {
+            FileEditError::Invalid(format!(
+                "{label}: ungültiger String am JSON-Pointer '{pointer}': {error}."
+            ))
+        })?)
+    } else {
+        Some(node.to_string())
+    };
+    entries.push(Entry {
+        pointer: pointer.to_owned(),
+        kind,
+        value,
+        sensitive: sensitive_ancestor,
+    });
+    Ok(())
+}
+
+/// Listet skalare Einträge mit JSON-Pointern; sensible Pfade werden maskiert.
+pub fn list_entries(content: &str, label: &str) -> Result<Vec<Entry>, FileEditError> {
+    let root = parse_root(content, label)?;
+    let Some(value) = root.value() else {
+        return Ok(Vec::new());
+    };
+    let mut entries = Vec::new();
+    collect_entries(&value, "", false, label, &mut entries)?;
+    Ok(entries)
+}
+
+/// Wandelt eine TUI-Eingabe passend zum bisherigen JSONC-Datentyp um.
+pub fn parse_scalar_value(raw: &str, kind: ScalarKind) -> Result<CstInputValue, FileEditError> {
+    match kind {
+        ScalarKind::String => Ok(CstInputValue::String(raw.to_owned())),
+        ScalarKind::Number => {
+            let trimmed = raw.trim();
+            match serde_json::from_str::<Value>(trimmed) {
+                Ok(Value::Number(number)) => Ok(CstInputValue::Number(number.to_string())),
+                _ => Err(FileEditError::Invalid(
+                    "Wert muss eine gültige JSON-Zahl sein.".to_owned(),
+                )),
+            }
+        }
+        ScalarKind::Boolean => match raw.trim() {
+            "true" => Ok(CstInputValue::Bool(true)),
+            "false" => Ok(CstInputValue::Bool(false)),
+            _ => Err(FileEditError::Invalid(
+                "Wert muss 'true' oder 'false' sein.".to_owned(),
+            )),
+        },
+        ScalarKind::Null => {
+            if raw.trim() == "null" {
+                Ok(CstInputValue::Null)
+            } else {
+                Err(FileEditError::Invalid("Wert muss 'null' sein.".to_owned()))
+            }
+        }
+    }
+}
+
 /// Prüft einen JSON-Pointer und meldet, ob das Ziel ein sensibles Feld ist.
 pub fn pointer_targets_sensitive(pointer: &str, label: &str) -> Result<bool, FileEditError> {
     let segments = parse_pointer(pointer, label)?;
@@ -368,6 +500,74 @@ mod tests {
         assert!(shown.contains("\"apiKey\": \"<redacted>\""));
         assert!(shown.contains("\"timeout\": 30000,"));
         assert!(!shown.contains("synthetic-jsonc-secret"));
+    }
+
+    #[test]
+    fn list_entries_uses_json_pointers_and_hides_sensitive_paths() {
+        let entries = list_entries(SAMPLE, "test").unwrap();
+        let base_url = entries
+            .iter()
+            .find(|entry| entry.pointer == "/provider/llama/options/baseURL")
+            .expect("baseURL");
+        assert_eq!(base_url.kind, ScalarKind::String);
+        assert_eq!(
+            base_url.value.as_deref(),
+            Some("http://192.168.178.72:8080/v1")
+        );
+        assert!(!base_url.sensitive);
+
+        let api_key = entries
+            .iter()
+            .find(|entry| entry.pointer == "/provider/llama/options/apiKey")
+            .expect("apiKey");
+        assert!(api_key.sensitive);
+        assert!(api_key.value.is_none());
+
+        let output = entries
+            .iter()
+            .find(|entry| entry.pointer == "/provider/llama/models/qwen3-8b/limit/output")
+            .expect("limit/output");
+        assert_eq!(output.kind, ScalarKind::Number);
+        assert_eq!(output.value.as_deref(), Some("16384"));
+
+        let enabled = entries
+            .iter()
+            .find(|entry| entry.pointer == "/provider/llama/models/qwen3-8b/enabled")
+            .expect("enabled");
+        assert_eq!(enabled.kind, ScalarKind::Boolean);
+        assert_eq!(enabled.value.as_deref(), Some("true"));
+
+        let escaped = list_entries(r#"{ "a/b": { "m~n": 7 } }"#, "test").unwrap();
+        assert_eq!(escaped.len(), 1);
+        assert_eq!(escaped[0].pointer, "/a~1b/m~0n");
+
+        let secret_tree =
+            list_entries(r#"{ "access_token": ["synthetic-token"] }"#, "test").unwrap();
+        assert!(secret_tree[0].sensitive);
+        assert!(secret_tree[0].value.is_none());
+    }
+
+    #[test]
+    fn parse_scalar_value_keeps_expected_json_type() {
+        assert!(matches!(
+            parse_scalar_value("text", ScalarKind::String).unwrap(),
+            CstInputValue::String(value) if value == "text"
+        ));
+        assert!(matches!(
+            parse_scalar_value(" 16384 ", ScalarKind::Number).unwrap(),
+            CstInputValue::Number(value) if value == "16384"
+        ));
+        assert!(matches!(
+            parse_scalar_value("false", ScalarKind::Boolean).unwrap(),
+            CstInputValue::Bool(false)
+        ));
+        assert!(matches!(
+            parse_scalar_value("null", ScalarKind::Null).unwrap(),
+            CstInputValue::Null
+        ));
+        assert!(parse_scalar_value("keine-zahl", ScalarKind::Number).is_err());
+        assert!(parse_scalar_value("yes", ScalarKind::Boolean).is_err());
+        assert!(parse_scalar_value("1", ScalarKind::Null).is_err());
     }
 
     #[test]

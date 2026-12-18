@@ -32,6 +32,10 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
   `--stdin` für sensible Werte, Format- und Rechteerhalt, atomares Schreiben).
   Die produktiven Dateien wurden dafür nicht gelesen oder verändert; die
   Live-Abnahme steht noch aus (siehe Abschnitt 6).
+- **Milestone 5 (Konfigurationsansicht in der TUI):** umgesetzt und automatisiert
+  geprüft (`c` in der TUI, Maskierung sensibler Werte, Bestätigung vor dem
+  Schreiben, Ablehnung bei extern geänderter Datei). Nicht live geprüft; die
+  produktiven Dateien wurden nicht geöffnet.
 - Noch nicht live geprüft (nur automatisiert bzw. optionale Abnahmeschritte):
   Fehler- und Timeout-Pfade gegen den echten Dienst, die weiteren optionalen
   TUI-/Konfigurationsprüfpunkte unten sowie die Dateianzeige/-bearbeitung.
