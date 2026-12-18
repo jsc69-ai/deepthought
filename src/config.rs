@@ -171,9 +171,33 @@ fn path_field(
             path.display()
         ));
     }
-    let candidate = Path::new(&raw);
+    let home = env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    resolve_path(&raw, config_dir, home.as_deref()).map_err(|reason| {
+        format!(
+            "Konfigurationsdatei '{}': Feld '{field}': {reason}",
+            path.display()
+        )
+    })
+}
+
+fn resolve_path(raw: &str, config_dir: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+    let candidate = if let Some(rest) = raw.strip_prefix("~/") {
+        let home = home.ok_or_else(|| {
+            "HOME ist nicht gesetzt; Pfad mit '~/' kann nicht aufgelöst werden.".to_owned()
+        })?;
+        home.join(rest)
+    } else if raw == "~" {
+        home.ok_or_else(|| {
+            "HOME ist nicht gesetzt; Pfad mit '~' kann nicht aufgelöst werden.".to_owned()
+        })?
+        .to_path_buf()
+    } else {
+        PathBuf::from(raw)
+    };
     if candidate.is_absolute() {
-        Ok(candidate.to_path_buf())
+        Ok(candidate)
     } else {
         Ok(config_dir.join(candidate))
     }
@@ -253,6 +277,30 @@ opencode_jsonc = "/etc/opencode/opencode.jsonc"
             config.opencode_jsonc.as_deref(),
             Some(Path::new("/etc/opencode/opencode.jsonc"))
         );
+    }
+
+    #[test]
+    fn resolves_tilde_absolute_and_relative_paths() {
+        let config_dir = Path::new("/etc/deepthought");
+        let home = Path::new("/home/test");
+        assert_eq!(
+            resolve_path("~/.config/opencode/opencode.jsonc", config_dir, Some(home))
+                .expect("Tilde-Pfad"),
+            PathBuf::from("/home/test/.config/opencode/opencode.jsonc")
+        );
+        assert_eq!(
+            resolve_path("~", config_dir, Some(home)).expect("Tilde"),
+            PathBuf::from("/home/test")
+        );
+        assert_eq!(
+            resolve_path("/opt/models.ini", config_dir, Some(home)).expect("absoluter Pfad"),
+            PathBuf::from("/opt/models.ini")
+        );
+        assert_eq!(
+            resolve_path("models/models.ini", config_dir, Some(home)).expect("relativer Pfad"),
+            PathBuf::from("/etc/deepthought/models/models.ini")
+        );
+        assert!(resolve_path("~/models.ini", config_dir, None).is_err());
     }
 
     #[test]

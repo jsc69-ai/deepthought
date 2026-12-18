@@ -10,8 +10,8 @@
 # Enthält die Datei api_key, muss sie für Gruppe und Andere unzugänglich sein:
 #   chmod 600 ~/.config/deepthought/config.toml
 #
-# Pfade zu models_ini und opencode_jsonc dürfen absolut oder relativ zur
-# Konfigurationsdatei angegeben werden.
+# Pfade zu models_ini und opencode_jsonc dürfen absolut, relativ zur
+# Konfigurationsdatei oder mit führendem ~/ (HOME) angegeben werden.
 #
 # api_key = "HIER_API_KEY_EINTRAGEN"
 # models_ini = "/pfad/zu/models.ini"

@@ -490,12 +490,13 @@ fn config_command_shows_sources_and_paths_without_api_key() {
     write_private_config(
         &config_path,
         &format!(
-            "api_key = \"{TEST_KEY}\"\nmodels_ini = \"relative/models.ini\"\nopencode_jsonc = \"/tmp/opencode.jsonc\"\n"
+            "api_key = \"{TEST_KEY}\"\nmodels_ini = \"relative/models.ini\"\nopencode_jsonc = \"~/.config/opencode/opencode.jsonc\"\n"
         ),
     );
 
     let mut cmd = binary();
     cmd.env_remove("LLAMA_API_KEY")
+        .env("HOME", directory.path())
         .arg("--config")
         .arg(&config_path)
         .arg("config");
@@ -510,7 +511,10 @@ fn config_command_shows_sources_and_paths_without_api_key() {
         "models.ini: {}",
         directory.path().join("relative/models.ini").display()
     )));
-    assert!(out.contains("opencode.jsonc: /tmp/opencode.jsonc"));
+    assert!(out.contains(&format!(
+        "opencode.jsonc: {}",
+        directory.path().join(".config/opencode/opencode.jsonc").display()
+    )));
     assert!(!out.contains(TEST_KEY));
 }
 

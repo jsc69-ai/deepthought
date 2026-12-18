@@ -123,8 +123,9 @@ opencode_jsonc = "/pfad/zu/opencode.jsonc"
 ```
 
 Alle drei Felder sind optional; unbekannte Felder und falsche Typen werden
-abgelehnt. Relative Pfade für `models_ini` und `opencode_jsonc` werden relativ
-zur Konfigurationsdatei aufgelöst. Eine fehlende Standarddatei ist kein
+abgelehnt. Pfade für `models_ini` und `opencode_jsonc` können absolut, relativ
+zur Konfigurationsdatei oder mit führendem `~/` (gegen `HOME` aufgelöst)
+angegeben werden. Eine fehlende Standarddatei ist kein
 Fehler; eine ausdrücklich mit `--config` angegebene fehlende oder ungültige
 Datei führt zu Exitcode `2`. Fehlermeldungen geben keine Dateiinhalte oder
 Schlüssel wieder.
