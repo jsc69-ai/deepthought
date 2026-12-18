@@ -1,16 +1,44 @@
-# Abnahme – Meilensteine 1 und 2
+# Abnahme – Meilensteine 1 bis 3
 
 Diese Abnahme wird nur nach ausdrücklicher Freigabe durchgeführt. Automatisierte
 Tests (`cargo test`) benötigen weder GPU noch echten Router und sind separat
 bereits ausgeführt. Der echte Router wird in folgenden Stufen geprüft; jede
 zustandsändernde Stufe braucht eine eigene Freigabe.
 
+## Stand der Abnahme (18.12.2026)
+
+- **Automatisierte Prüfung:** `cargo fmt --check`,
+  `cargo clippy --all-targets -- -D warnings`, `cargo test` (95 Tests) und
+  `cargo build --release` erfolgreich; Tests nutzen ausschließlich Fakes und
+  lokale synthetische Stubs.
+- **Milestone 1 (CLI):** Am echten Router erfolgreich geprüft: `status`,
+  unbekanntes Ziel (Exitcode `4`), bereits geladenes Ziel (Exitcode `0`, keine
+  Änderung) und ein bestätigter Modellwechsel mit anschließender
+  Statusbestätigung.
+- **Milestone 2 (TUI):** Bestätigter Modellwechsel in der TUI am echten Router
+  erfolgreich durchgeführt; die Erfolgsmeldung erschien erst nach bestätigtem
+  Endzustand und nannte das vorherige Modell. Weitere optionale Prüfpunkte
+  (z. B. gemeinsame Sperre zwischen TUI und CLI, Fehleranzeige bei nicht
+  erreichbarem Router) sind automatisiert abgedeckt und können bei Bedarf
+  separat live wiederholt werden.
+- **Milestone 3 (Konfiguration):** `deepthought config` und `deepthought status`
+  mit der lokalen Konfigurationsdatei erfolgreich geprüft; der API-Key kam aus
+  `api_key` der Konfigurationsdatei, wurde nicht ausgegeben, und die Pfade zu
+  `models.ini` sowie `opencode_jsonc` (inklusive `~/`-Auflösung) wurden korrekt
+  angezeigt.
+- Noch nicht live geprüft (nur automatisiert bzw. optionale Abnahmeschritte):
+  Fehler- und Timeout-Pfade gegen den echten Dienst sowie die weiteren
+  optionalen TUI-/Konfigurationsprüfpunkte unten. Zustandsändernde Aufrufe
+  erfolgen weiterhin nur nach ausdrücklicher Freigabe.
+
 ## Sicherheitsrahmen
 
 - Keine Secrets in Ausgaben, Logs, Argumenten oder diesem Dokument.
 - `/etc/llm/llama.env` wird nicht ungefragt gelesen oder ausgegeben; der
-  API-Key wird nur zur Laufzeit über `LLAMA_API_KEY` oder ausdrücklich per
-  `--api-key-file` bereitgestellt.
+  API-Key wird nur zur Laufzeit über `--api-key-file`, `api_key` in der lokalen
+  Tool-Konfigurationsdatei oder `LLAMA_API_KEY` bereitgestellt. Eine
+  Konfigurationsdatei mit `api_key` muss `chmod 600` haben; in Git liegt nur die
+  schlüsselfreie Vorlage `config.example.toml`.
 - Keine Änderungen an Dienst, Konfiguration, `models.ini` oder Start/Neustart
   des Routers.
 - Bei unerwartetem Verhalten abbrechen und den beobachteten Zustand melden;
@@ -150,8 +178,9 @@ deepthought config
 Erwartung:
 
 - `deepthought config` zeigt Konfigurationsdatei, API-Key-Quelle (ohne Wert)
-  sowie die aufgelösten Pfade zu `models.ini` und `opencode_jsonc`, Exitcode
-  `0`, keine HTTP-Anfrage.
+  sowie die aufgelösten Pfade zu `models.ini` und `opencode_jsonc` (absolut,
+  relativ zur Konfigurationsdatei oder mit `~/` gegen `HOME`), Exitcode `0`,
+  keine HTTP-Anfrage.
 - Ohne `--api-key-file` und ohne `LLAMA_API_KEY` nutzen `status`, `switch` und
   `tui` den `api_key` aus der Konfigurationsdatei; der Schlüssel erscheint nie
   in Ausgaben.

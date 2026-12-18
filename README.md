@@ -5,11 +5,13 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Routers **DeepThought**
 Bedarf: ein Bibliothekskern mit dünnem CLI, kein Verwaltungsdienst, kein
 Webfrontend und kein Proxy.
 
-**Stand:** Meilensteine 1 bis 3 sind umgesetzt: `deepthought status`,
-`deepthought switch <MODELL>`, die interaktive SSH-TUI `deepthought tui`
-(`ratatui`) und eine lokale Tool-Konfigurationsdatei mit API-Key und Pfaden
-(`deepthought config`). Telemetrie und die Bearbeitung von `models.ini` bzw.
-`opencode.jsonc` sind spätere Meilensteine.
+**Stand:** Meilensteine 1 bis 3 sind umgesetzt und am echten Router geprüft:
+`deepthought status`, `deepthought switch <MODELL>`, die interaktive SSH-TUI
+`deepthought tui` (`ratatui`, inklusive bestätigtem Modellwechsel) und eine
+lokale Tool-Konfigurationsdatei mit API-Key und Pfaden (`deepthought config`;
+`status` nutzt den Schlüssel aus der Konfigurationsdatei). Einzelheiten zur
+Abnahme stehen in [docs/abnahme.md](docs/abnahme.md). Telemetrie und die
+Bearbeitung von `models.ini` bzw. `opencode.jsonc` sind spätere Meilensteine.
 
 ## Sicherheits- und Verhaltensregeln
 
@@ -80,7 +82,7 @@ deepthought [OPTIONEN] config
 | --- | --- | --- |
 | `--url <URL>` | `http://192.168.178.72:8080` | Basis-URL des Routers |
 | `--config <PFAD>` | `$XDG_CONFIG_HOME/deepthought/config.toml` bzw. `~/.config/deepthought/config.toml` | Tool-Konfigurationsdatei; fehlt die Standarddatei, läuft das Tool ohne sie |
-| `--api-key-file <PFAD>` | – | Datei mit `LLAMA_API_KEY=...`; hat Vorrang vor der Umgebungsvariable |
+| `--api-key-file <PFAD>` | – | Datei mit `LLAMA_API_KEY=...`; hat Vorrang vor `api_key` in der Konfigurationsdatei und der Umgebungsvariable |
 | `--connect-timeout <S>` | `3` | Verbindungs-Timeout in Sekunden (1–86400) |
 | `--request-timeout <S>` | `10` | Timeout einer einzelnen HTTP-Anfrage in Sekunden (1–86400) |
 | `--wait-timeout <S>` | `300` | Maximale Wartezeit auf bestätigte Entlade-/Ladezustände in Sekunden (1–86400) |
@@ -250,15 +252,14 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | --- | --- |
 | `src/app.rs` | Domänentypen, `RouterBackend`-Trait, `Clock`-Trait, Status- und Wechselorchestrierung inklusive optionaler Phasenmeldung; kein HTTP, keine UI |
 | `src/router.rs` | `HttpRouter` mit `reqwest::blocking` und `serde`; kapselt Endpunkte, JSON-Vertrag und Fehlerabbildung |
-| `src/config.rs` | Tool-Konfiguration (TOML), Standardpfad, Pfadauflösung, Rechteprüfung und schlüsselgeschützte Fehlerausgaben |
+| `src/config.rs` | Tool-Konfiguration (TOML), Standardpfad, Pfadauflösung (absolut, relativ, `~/`), Rechteprüfung und schlüsselgeschützte Fehlerausgaben |
 | `src/cli.rs` | Argumente, API-Key-Quelle, gemeinsame Statusformatierung und Exitcodes |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
 | `src/tui.rs` | `ratatui`-Oberfläche, Zustandsmaschine, Hintergrund-Worker für Status/Wechsel und Terminal-Ereignisschleife |
 | `src/main.rs` | Dünner Einstieg |
 | `config.example.toml` | Eingecheckte, schlüsselfreie Vorlage für die lokale Tool-Konfiguration |
 
-Das Modul `telemetry` wird erst angelegt, wenn die jeweilige Funktion umgesetzt
-wird. TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik
+Das Modul `telemetry` wird erst angelegt, wenn die Funktion umgesetzt wird. TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik
 (`app`) wie das CLI.
 
 ## Tests
@@ -283,8 +284,8 @@ und benötigen keine Zugangsdaten:
 - Unit-Tests in `src/lock.rs`: gegenseitiger Ausschluss, Freigabe und private
   Dateirechte.
 - Unit-Tests in `src/config.rs` und CLI-Tests: Konfigurationsdatei, Vorlage
-  ohne aktiven Schlüssel, relative Pfade, API-Key-Reihenfolge, Rechteprüfung
-  und Fehlerausgaben ohne Schlüsselinhalt.
+  ohne aktiven Schlüssel, absolute/relative/`~/`-Pfade, API-Key-Reihenfolge,
+  Rechteprüfung und Fehlerausgaben ohne Schlüsselinhalt.
 
 ## Später geplante Meilensteine
 
@@ -295,6 +296,7 @@ und benötigen keine Zugangsdaten:
 
 ## Abnahme
 
-Siehe [docs/abnahme.md](docs/abnahme.md). Zustandsändernde Aufrufe gegen den
-echten Router erfolgen erst nach ausdrücklicher Freigabe; die lesende
-Statusabfrage ebenfalls erst nach Freigabe.
+Der aktuelle Abnahmestand (automatisierte Prüfung sowie lesende, wechselnde,
+TUI- und Konfigurationsprüfungen am echten Router) ist in
+[docs/abnahme.md](docs/abnahme.md) festgehalten. Weitere zustandsändernde
+Aufrufe gegen den echten Router erfolgen nur nach ausdrücklicher Freigabe.

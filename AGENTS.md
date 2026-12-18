@@ -2,7 +2,7 @@
 
 ## Zweck
 
-Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Servers „DeepThought“ (headless, GTX 1080 Ti, nur ein Modell gleichzeitig). Geplant sind ein Bibliothekskern mit dünnem CLI und später eine SSH-TUI, Telemetrie sowie das Anzeigen und Bearbeiten von Konfiguration. Das Werkzeug läuft nur bei Bedarf; es gibt keinen dauerhaften Verwaltungsdienst, kein Webfrontend und keinen Proxy.
+Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Servers „DeepThought“ (headless, GTX 1080 Ti, nur ein Modell gleichzeitig). Umgesetzt sind ein Bibliothekskern mit dünnem CLI, eine SSH-TUI und eine lokale Tool-Konfiguration; geplant sind Telemetrie sowie das Anzeigen und Bearbeiten der konfigurierten `models.ini` und `opencode.jsonc`. Das Werkzeug läuft nur bei Bedarf; es gibt keinen dauerhaften Verwaltungsdienst, kein Webfrontend und keinen Proxy.
 
 ## Stand
 
@@ -10,6 +10,7 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Servers „DeepThought“ (he
 - Meilenstein 2 umgesetzt: SSH-TUI mit `ratatui` (`src/tui.rs`) auf derselben `app`-Logik und gemeinsamer Wechselsperre (`src/lock.rs`); Start nur an einem Terminal, Hintergrund-Worker ohne Async-Runtime.
 - Meilenstein 3 umgesetzt: lokale Tool-Konfigurationsdatei (`src/config.rs`, `--config`, Standard `$XDG_CONFIG_HOME/deepthought/config.toml` bzw. `~/.config/deepthought/config.toml`) mit `api_key`, `models_ini` und `opencode_jsonc`; `deepthought config` zeigt die wirksame Konfiguration ohne Schlüsselwert. Im Repository liegt nur die schlüsselfreie Vorlage `config.example.toml`.
 - Tests unter `tests/` (FakeRouter mit virtueller Uhr, lokale synthetische HTTP-Stubs, CLI-End-to-End) sowie Unit-/Render-/Worker-Tests in `src/tui.rs`, `src/lock.rs` und `src/config.rs`; Abnahmeunterlagen (`README.md`, `docs/abnahme.md`) vorhanden.
+- Abnahme am echten Router durchgeführt: Milestone-1-CLI (`status`, `switch` inklusive unbekanntem und bereits geladenem Ziel sowie bestätigtem Wechsel), bestätigter Modellwechsel in der TUI und Konfigurationsnutzung (`deepthought config`, `status` mit API-Key aus der Konfigurationsdatei inklusive `~/`-Pfadauflösung). Details und optionale weitere Prüfpunkte stehen in `docs/abnahme.md`.
 - `telemetry` ist noch nicht angelegt.
 - Rust ist benutzerseitig per rustup installiert: Stable 1.100.1 mit `rustfmt` und Clippy unter `~/.cargo/bin`. `~/.bashrc` und `~/.profile` laden `~/.cargo/env`; nicht-interaktive Shells gegebenenfalls mit `$HOME/.cargo/bin/cargo` aufrufen.
 
@@ -18,7 +19,7 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Servers „DeepThought“ (he
 - `app`: koordiniert Statusabfragen und Modellwechsel; enthält keine HTTP- oder UI-Details.
 - `router`: kapselt HTTP, JSON und die Eigenheiten des llama.cpp-Routers mit `reqwest::blocking` und `serde`. Die Anwendungslogik muss über ein Backend-Trait mit einem FakeRouter ohne GPU und ohne Produktivdienst testbar sein.
 - CLI: Argumente parsen, Ergebnisse formatieren, sinnvolle Exitcodes liefern.
-- `config`: lädt die lokale TOML-Tool-Konfiguration (`api_key`, `models_ini`, `opencode_jsonc`), löst relative Pfade relativ zur Konfigurationsdatei auf und verlangt bei gesetztem `api_key` Rechte ohne Gruppen-/Andere-Zugriff (`0600`). Fehlermeldungen und Debug-Ausgaben enthalten keine Dateiinhalte oder Schlüssel.
+- `config`: lädt die lokale TOML-Tool-Konfiguration (`api_key`, `models_ini`, `opencode_jsonc`), löst Pfade absolut, relativ zur Konfigurationsdatei oder mit führendem `~/` gegen `HOME` auf und verlangt bei gesetztem `api_key` Rechte ohne Gruppen-/Andere-Zugriff (`0600`). Fehlermeldungen und Debug-Ausgaben enthalten keine Dateiinhalte oder Schlüssel.
 - `tui`: `ratatui`-Oberfläche mit Zustandsmaschine und Hintergrundthreads für Statusabfrage und Modellwechsel; nutzt denselben `Manager` und dieselbe `SwitchLock` wie das CLI, zeigt Phasen/Rückmeldungen an und blockiert Beenden während eines Wechsels. Bestätigungsdialog vor jedem Wechsel; Statusfehler als „Status unbekannt“ mit letztem bekanntem Bestand.
 - `lock`: gemeinsame prozessübergreifende Sperrdatei für eigene Wechsel von CLI und TUI; fremde Clients wie Open WebUI werden nicht gesperrt.
 - `telemetry` erst anlegen, wenn die Funktion umgesetzt wird. TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik wie das CLI.
