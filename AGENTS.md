@@ -1,0 +1,42 @@
+# DeepThought – Projektkontext
+
+## Zweck
+
+Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Servers „DeepThought“ (headless, GTX 1080 Ti, nur ein Modell gleichzeitig). Geplant sind ein Bibliothekskern mit dünnem CLI und später eine SSH-TUI, Telemetrie sowie das Anzeigen und Bearbeiten von Konfiguration. Das Werkzeug läuft nur bei Bedarf; es gibt keinen dauerhaften Verwaltungsdienst, kein Webfrontend und keinen Proxy.
+
+## Stand
+
+- Bisher nur Anforderungen und Architektur abgestimmt.
+- Noch kein Cargo-Projekt, kein Code und keine Tests.
+- Rust ist benutzerseitig per rustup installiert: Stable 1.100.1 mit `rustfmt` und Clippy unter `~/.cargo/bin`. `~/.bashrc` und `~/.profile` laden `~/.cargo/env`; nicht-interaktive Shells gegebenenfalls mit `$HOME/.cargo/bin/cargo` aufrufen.
+
+## Architektur
+
+- `app`: koordiniert Statusabfragen und Modellwechsel; enthält keine HTTP- oder UI-Details.
+- `router`: kapselt HTTP, JSON und die Eigenheiten des llama.cpp-Routers mit `reqwest::blocking` und `serde`. Die Anwendungslogik muss über ein Backend-Trait mit einem FakeRouter ohne GPU und ohne Produktivdienst testbar sein.
+- CLI: Argumente parsen, Ergebnisse formatieren, sinnvolle Exitcodes liefern.
+- `telemetry`, `config` und `tui` erst anlegen, wenn die jeweilige Funktion umgesetzt wird. TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik wie das CLI.
+- Keine eigene Async-Runtime für den Einstieg, kein Plugin-System, keine allgemeine Job-Engine.
+
+## Router und Umgebung
+
+- Relevanter Build: llama.cpp `b12977`, Commit `1579b0254`, installiert unter `/opt/llm/bin/llama-b12977`.
+- Router-Endpunkte, JSON-Felder und Zustände vor Verhaltensannahmen am Quellstand dieses Commits prüfen (`tools/server/server-models.*`, `server.cpp`, `server-http.cpp`). API eines anderen Builds nicht ungeprüft übertragen.
+- Router läuft auf `http://192.168.178.72:8080`; Modellnamen nicht fest verdrahten. Bestand und Zustand kommen aus dem Router, nicht aus einer geratenen Konfigurationskopie.
+- API-Key stammt aus `/etc/llm/llama.env` (`LLAMA_API_KEY`, nur für root lesbar). Datei nicht ungefragt lesen oder ausgeben; Schlüssel nur zur Laufzeit für die lokale Authentifizierung verwenden.
+- Dienst und produktive Konfiguration nicht eigenmächtig ändern oder neu starten. Zustandsändernde Aufrufe gegen den laufenden Server nur nach ausdrücklicher Freigabe.
+
+## Modellwechsel
+
+- Zielmodell vor dem Entladen gegen den Router-Bestand validieren.
+- Ist das Ziel bereits geladen, nichts ändern. Sonst bisheriges Modell entladen, entladenen Zustand bestätigen, erst dann das Ziel laden und den Endzustand erneut bestätigen.
+- Erfolg nur bei bestätigtem Endzustand melden. Nach einem Timeout einer zustandsändernden Operation den Status neu abfragen; Laden oder Entladen nie blind wiederholen. Bei nicht bestätigtem Entladen abbrechen.
+- Eigene Modellwechsel nicht parallel ausführen. Open WebUI nicht aussperren; parallele fremde Anfragen dürfen Fehler verursachen. Weder auf ein anderes Modell ausweichen noch einen unbestätigten Wechsel als Erfolg melden.
+- Fehlschläge müssen Phase und zuletzt bestätigten Zustand nennen.
+
+## Sicherheit und Prüfung
+
+- Keine Secrets in Quellcode, Logs, Fehlermeldungen, Tests, Argumenten, Commits oder GitHub-Inhalten. Keine Prompts oder produktiven Konfigurationsinhalte an Cloud-Dienste senden, kein Cloud-Fallback.
+- Kein neues GitHub-Repository veröffentlichen, nichts pushen und keine Issues oder Pull Requests anlegen ohne ausdrückliche Freigabe. CI darf nicht auf DeepThought zugreifen.
+- Automatisierte Tests nutzen FakeRouter beziehungsweise lokale synthetische Stubs und keine echten Dienste oder Zugangsdaten.
+- Für umgesetzten Code: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` und `cargo test`.
