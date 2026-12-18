@@ -5,10 +5,11 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Routers **DeepThought**
 Bedarf: ein Bibliothekskern mit dünnem CLI, kein Verwaltungsdienst, kein
 Webfrontend und kein Proxy.
 
-**Stand:** Meilensteine 1 und 2 sind umgesetzt: `deepthought status`,
-`deepthought switch <MODELL>` und die interaktive SSH-TUI
-`deepthought tui` (`ratatui`). Telemetrie und Konfigurationsbearbeitung sind
-spätere Meilensteine.
+**Stand:** Meilensteine 1 bis 3 sind umgesetzt: `deepthought status`,
+`deepthought switch <MODELL>`, die interaktive SSH-TUI `deepthought tui`
+(`ratatui`) und eine lokale Tool-Konfigurationsdatei mit API-Key und Pfaden
+(`deepthought config`). Telemetrie und die Bearbeitung von `models.ini` bzw.
+`opencode.jsonc` sind spätere Meilensteine.
 
 ## Sicherheits- und Verhaltensregeln
 
@@ -31,6 +32,16 @@ spätere Meilensteine.
   gelesen. Er erscheint nicht in Argumenten, Ausgaben oder Fehlermeldungen.
   Auth-Fehlerantworten werden nicht wiedergegeben; Router-Fehlermeldungen
   werden zusätzlich um den Schlüssel bereinigt.
+- Der API-Key kann aus `--api-key-file`, aus `api_key` in der lokalen
+  Tool-Konfigurationsdatei oder aus `LLAMA_API_KEY` stammen. Enthält die
+  Konfigurationsdatei `api_key`, muss sie für Gruppe und Andere unzugänglich
+  sein (`chmod 600`), sonst wird sie abgelehnt.
+- In Git liegt nur die schlüsselfreie Vorlage `config.example.toml`. Eine
+  echte Konfigurationsdatei mit API-Key wird niemals eingecheckt; lokale
+  Dateien wie `config.toml` sind zusätzlich in `.gitignore` ausgeschlossen.
+  Standardmäßig liegt die Konfiguration außerhalb des Repositories unter
+  `$XDG_CONFIG_HOME/deepthought/config.toml` bzw.
+  `~/.config/deepthought/config.toml`.
 - Es werden keine Redirects und keine HTTP-Proxys verwendet.
 
 ## Voraussetzungen
@@ -39,10 +50,10 @@ spätere Meilensteine.
   Clippy.
 - Erreichbarer llama.cpp-Router. Geprüfter Build: `b12977`, Commit
   `1579b0254` (`/opt/llm/bin/llama-b12977`).
-- API-Key als `LLAMA_API_KEY`, entweder in der Umgebung oder in einer Datei,
-  die ausdrücklich mit `--api-key-file` angegeben wird (z. B.
-  `/etc/llm/llama.env`). Die Datei wird nie ungefragt gelesen. Da sie nur für
-  root lesbar ist, kann für den Zugriff `sudo` nötig sein.
+- API-Key über `--api-key-file` (z. B. `/etc/llm/llama.env`), über `api_key`
+  in der lokalen Tool-Konfigurationsdatei oder als `LLAMA_API_KEY` in der
+  Umgebung. Die Datei `/etc/llm/llama.env` wird nur bei ausdrücklicher Angabe
+  gelesen; da sie nur für root lesbar ist, kann dafür `sudo` nötig sein.
 
 ## Bauen und prüfen
 
@@ -62,11 +73,13 @@ Das Binary liegt danach unter `target/release/deepthought`.
 deepthought [OPTIONEN] status
 deepthought [OPTIONEN] switch <MODELL>
 deepthought [OPTIONEN] tui
+deepthought [OPTIONEN] config
 ```
 
 | Option | Standard | Bedeutung |
 | --- | --- | --- |
 | `--url <URL>` | `http://192.168.178.72:8080` | Basis-URL des Routers |
+| `--config <PFAD>` | `$XDG_CONFIG_HOME/deepthought/config.toml` bzw. `~/.config/deepthought/config.toml` | Tool-Konfigurationsdatei; fehlt die Standarddatei, läuft das Tool ohne sie |
 | `--api-key-file <PFAD>` | – | Datei mit `LLAMA_API_KEY=...`; hat Vorrang vor der Umgebungsvariable |
 | `--connect-timeout <S>` | `3` | Verbindungs-Timeout in Sekunden (1–86400) |
 | `--request-timeout <S>` | `10` | Timeout einer einzelnen HTTP-Anfrage in Sekunden (1–86400) |
@@ -88,7 +101,45 @@ deepthought --api-key-file /etc/llm/llama.env switch qwen3-8b
 
 # Interaktive TUI (benötigt stdin und stdout an einem Terminal, z. B. per SSH)
 deepthought --api-key-file /etc/llm/llama.env tui
+
+# Lokale Tool-Konfiguration als Vorlage anlegen und schützen
+mkdir -p ~/.config/deepthought
+cp config.example.toml ~/.config/deepthought/config.toml
+chmod 600 ~/.config/deepthought/config.toml
+# api_key, models_ini und opencode_jsonc in der Kopie eintragen; danach:
+deepthought config
+deepthought status
 ```
+
+### Konfigurationsdatei
+
+Die lokale Tool-Konfiguration ist eine TOML-Datei im Standardpfad oder unter
+dem mit `--config` angegebenen Pfad:
+
+```toml
+api_key = "..."                     # niemals in Git einchecken
+models_ini = "/pfad/zu/models.ini"
+opencode_jsonc = "/pfad/zu/opencode.jsonc"
+```
+
+Alle drei Felder sind optional; unbekannte Felder und falsche Typen werden
+abgelehnt. Relative Pfade für `models_ini` und `opencode_jsonc` werden relativ
+zur Konfigurationsdatei aufgelöst. Eine fehlende Standarddatei ist kein
+Fehler; eine ausdrücklich mit `--config` angegebene fehlende oder ungültige
+Datei führt zu Exitcode `2`. Fehlermeldungen geben keine Dateiinhalte oder
+Schlüssel wieder.
+
+API-Key-Reihenfolge: `--api-key-file` hat Vorrang vor `api_key` in der
+Konfigurationsdatei, danach gilt die Umgebungsvariable `LLAMA_API_KEY`. Die
+Konfigurationsdatei enthält den Schlüssel im Klartext und muss deshalb bei
+gesetztem `api_key` für Gruppe und Andere unzugänglich sein (`chmod 600`).
+
+### `config`
+
+Gibt die geladene Konfigurationsdatei, die Quelle des API-Keys (ohne dessen
+Wert), den aufgelösten Pfad zu `models_ini` und den zu `opencode_jsonc` aus.
+Das Kommando benötigt keinen API-Key und sendet keine HTTP-Anfrage; ohne
+Konfigurationsdatei meldet es die Felder als nicht konfiguriert.
 
 Modellnamen sind nicht fest verdrahtet. Als Ziel werden exakte Modell-IDs und
 Aliase aus `GET /models` akzeptiert; der Router-Aufruf verwendet die kanonische
@@ -198,14 +249,16 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | --- | --- |
 | `src/app.rs` | Domänentypen, `RouterBackend`-Trait, `Clock`-Trait, Status- und Wechselorchestrierung inklusive optionaler Phasenmeldung; kein HTTP, keine UI |
 | `src/router.rs` | `HttpRouter` mit `reqwest::blocking` und `serde`; kapselt Endpunkte, JSON-Vertrag und Fehlerabbildung |
+| `src/config.rs` | Tool-Konfiguration (TOML), Standardpfad, Pfadauflösung, Rechteprüfung und schlüsselgeschützte Fehlerausgaben |
 | `src/cli.rs` | Argumente, API-Key-Quelle, gemeinsame Statusformatierung und Exitcodes |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
 | `src/tui.rs` | `ratatui`-Oberfläche, Zustandsmaschine, Hintergrund-Worker für Status/Wechsel und Terminal-Ereignisschleife |
 | `src/main.rs` | Dünner Einstieg |
+| `config.example.toml` | Eingecheckte, schlüsselfreie Vorlage für die lokale Tool-Konfiguration |
 
-Die Module `telemetry` und `config` werden erst angelegt, wenn die jeweilige
-Funktion umgesetzt wird. TUI und spätere Benchmark-/Testläufe verwenden
-dieselbe Verwaltungslogik (`app`) wie das CLI.
+Das Modul `telemetry` wird erst angelegt, wenn die jeweilige Funktion umgesetzt
+wird. TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik
+(`app`) wie das CLI.
 
 ## Tests
 
@@ -228,11 +281,15 @@ und benötigen keine Zugangsdaten:
   Darstellung mit `TestBackend` sowie Hintergrund-Worker mit Fake-Backend.
 - Unit-Tests in `src/lock.rs`: gegenseitiger Ausschluss, Freigabe und private
   Dateirechte.
+- Unit-Tests in `src/config.rs` und CLI-Tests: Konfigurationsdatei, Vorlage
+  ohne aktiven Schlüssel, relative Pfade, API-Key-Reihenfolge, Rechteprüfung
+  und Fehlerausgaben ohne Schlüsselinhalt.
 
 ## Später geplante Meilensteine
 
 - **Telemetrie** (z. B. Auslastung, Speicher, Laufzeit) ohne dauerhaften Dienst.
-- **Konfiguration** anzeigen und formatwahrend bearbeiten; Dienst- und
+- **Konfigurationsbearbeitung** der konfigurierten `models.ini` und
+  `opencode.jsonc` anzeigen und formatwahrend bearbeiten; Dienst- und
   Produktivkonfiguration werden nicht eigenmächtig geändert oder neu gestartet.
 
 ## Abnahme

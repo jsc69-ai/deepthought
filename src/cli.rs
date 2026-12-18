@@ -14,6 +14,7 @@ use crate::app::{
     FailureKind, Manager, ModelState, Snapshot, SwitchFailure, SwitchOptions, SwitchOutcome,
     SystemClock,
 };
+use crate::config::Config;
 use crate::lock::{LockError, SwitchLock};
 use crate::router::HttpRouter;
 use crate::tui::{self, TuiOptions};
@@ -32,7 +33,8 @@ const DEFAULT_URL: &str = "http://192.168.178.72:8080";
     name = "deepthought",
     version,
     about = "Verwaltung des lokalen llama.cpp-Routers DeepThought",
-    after_help = "API-Key: --api-key-file hat Vorrang vor der Umgebungsvariable LLAMA_API_KEY.\n\
+    after_help = "API-Key: --api-key-file hat Vorrang vor api_key in der Konfigurationsdatei,\n\
+                  danach gilt die Umgebungsvariable LLAMA_API_KEY.\n\
                   Exitcodes: 0 Erfolg, 2 ungültige Argumente/Konfiguration, 3 Status unbekannt,\n\
                   4 Zielmodell unbekannt, 5 Modellwechsel nicht bestätigt, 6 eigener Wechsel läuft bereits."
 )]
@@ -40,6 +42,10 @@ pub struct Cli {
     /// Basis-URL des Routers
     #[arg(long, global = true, default_value = DEFAULT_URL, value_name = "URL")]
     pub url: String,
+
+    /// Konfigurationsdatei (Standard: $XDG_CONFIG_HOME/deepthought/config.toml bzw. ~/.config/deepthought/config.toml)
+    #[arg(long, global = true, value_name = "PFAD")]
+    pub config: Option<PathBuf>,
 
     /// Datei mit LLAMA_API_KEY (z. B. /etc/llm/llama.env); wird nur bei ausdrücklicher Angabe gelesen
     #[arg(long, global = true, value_name = "PFAD")]
@@ -101,6 +107,8 @@ pub enum Command {
     },
     /// Interaktive Terminal-Oberfläche für Status und bestätigte Modellwechsel
     Tui,
+    /// Wirksame Tool-Konfiguration ohne API-Key-Wert anzeigen
+    Config,
 }
 
 pub fn run() -> ExitCode {
@@ -128,7 +136,20 @@ fn execute(cli: Cli) -> u8 {
         return EXIT_CONFIG;
     }
 
-    let api_key = match resolve_api_key(&cli) {
+    let config = match Config::load(cli.config.as_deref()) {
+        Ok(config) => config,
+        Err(message) => {
+            eprintln!("Konfigurationsfehler: {message}");
+            return EXIT_CONFIG;
+        }
+    };
+
+    if matches!(&cli.command, Command::Config) {
+        print_config_summary(&config, &cli);
+        return EXIT_OK;
+    }
+
+    let api_key = match resolve_api_key(&cli, &config) {
         Ok(key) => key,
         Err(message) => {
             eprintln!("Konfigurationsfehler: {message}");
@@ -226,7 +247,47 @@ fn execute(cli: Cli) -> u8 {
                 }
             }
         }
+        Command::Config => unreachable!("config wird vor der API-Key-Auflösung behandelt"),
     }
+}
+
+fn print_config_summary(config: &Config, cli: &Cli) {
+    match &config.path {
+        Some(path) => println!("Konfigurationsdatei: {}", path.display()),
+        None => match Config::default_path() {
+            Some(path) => println!(
+                "Konfigurationsdatei: keine vorhanden (Standard: {})",
+                path.display()
+            ),
+            None => {
+                println!("Konfigurationsdatei: keine vorhanden (Standardpfad nicht ermittelbar)")
+            }
+        },
+    }
+
+    let key_source = if let Some(path) = &cli.api_key_file {
+        format!("--api-key-file ({})", path.display())
+    } else if config.api_key.is_some() {
+        "api_key in Konfigurationsdatei (Wert wird nicht angezeigt)".to_owned()
+    } else if api_key_env_present() {
+        "Umgebungsvariable LLAMA_API_KEY (Wert wird nicht angezeigt)".to_owned()
+    } else {
+        "nicht konfiguriert".to_owned()
+    };
+    println!("API-Key: {key_source}");
+
+    match &config.models_ini {
+        Some(path) => println!("models.ini: {}", path.display()),
+        None => println!("models.ini: nicht konfiguriert"),
+    }
+    match &config.opencode_jsonc {
+        Some(path) => println!("opencode.jsonc: {}", path.display()),
+        None => println!("opencode.jsonc: nicht konfiguriert"),
+    }
+}
+
+fn api_key_env_present() -> bool {
+    matches!(env::var("LLAMA_API_KEY"), Ok(value) if !value.trim().is_empty())
 }
 
 fn exit_code_for(failure: &SwitchFailure) -> u8 {
@@ -316,10 +377,13 @@ pub(crate) fn describe_unknown(snapshot: &Snapshot) -> String {
         .join(", ")
 }
 
-fn resolve_api_key(cli: &Cli) -> Result<String, String> {
+fn resolve_api_key(cli: &Cli, config: &Config) -> Result<String, String> {
     let key = match &cli.api_key_file {
         Some(path) => read_api_key_file(path)?,
-        None => read_api_key_env()?,
+        None => match &config.api_key {
+            Some(key) => key.clone(),
+            None => read_api_key_env()?,
+        },
     };
     if key.is_empty() || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("API-Key ist leer oder enthält unzulässige Zeichen.".to_owned());
@@ -331,11 +395,14 @@ fn read_api_key_env() -> Result<String, String> {
     match env::var("LLAMA_API_KEY") {
         Ok(value) if !value.trim().is_empty() => Ok(value.trim().to_owned()),
         Ok(_) => Err(
-            "LLAMA_API_KEY ist leer; Umgebungsvariable setzen oder --api-key-file angeben."
+            "LLAMA_API_KEY ist leer; Umgebungsvariable setzen, api_key in der Konfigurationsdatei eintragen oder --api-key-file angeben."
                 .to_owned(),
         ),
         Err(env::VarError::NotPresent) => {
-            Err("API-Key fehlt: LLAMA_API_KEY setzen oder --api-key-file angeben.".to_owned())
+            Err(
+                "API-Key fehlt: --api-key-file angeben, api_key in der Konfigurationsdatei eintragen oder LLAMA_API_KEY setzen."
+                    .to_owned(),
+            )
         }
         Err(env::VarError::NotUnicode(_)) => {
             Err("LLAMA_API_KEY enthält ungültige Zeichen.".to_owned())

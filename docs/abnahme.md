@@ -126,7 +126,48 @@ Zustandsändernde Prüfung (nur nach eigener Freigabe und mit verabredetem Ziel)
    kein unterstützter Abnahmefall; die TUI weist währenddessen darauf hin,
    das Terminal nicht zu schließen.
 
-## 5. Abschluss
+## 5. Konfigurationsabnahme (lesend, keine Zustandsänderung)
+
+Vorab prüfen:
+
+- Im Repository liegt ausschließlich die schlüsselfreie Vorlage
+  `config.example.toml`; `git ls-files` beziehungsweise `git status` darf keine
+  echte Konfigurationsdatei mit API-Key enthalten.
+- Die Vorlage enthält nur auskommentierte Beispielfelder und keinen echten
+  Schlüssel.
+
+Lokale Konfiguration anlegen und schützen (echten Schlüssel nur in der lokalen
+Datei, nicht in der Shell-Historie oder in Ausgaben):
+
+```bash
+mkdir -p ~/.config/deepthought
+cp config.example.toml ~/.config/deepthought/config.toml
+chmod 600 ~/.config/deepthought/config.toml
+# api_key, models_ini und opencode_jsonc lokal in der Kopie eintragen
+deepthought config
+```
+
+Erwartung:
+
+- `deepthought config` zeigt Konfigurationsdatei, API-Key-Quelle (ohne Wert)
+  sowie die aufgelösten Pfade zu `models.ini` und `opencode_jsonc`, Exitcode
+  `0`, keine HTTP-Anfrage.
+- Ohne `--api-key-file` und ohne `LLAMA_API_KEY` nutzen `status`, `switch` und
+  `tui` den `api_key` aus der Konfigurationsdatei; der Schlüssel erscheint nie
+  in Ausgaben.
+- `--api-key-file` hat Vorrang vor `api_key` in der Konfigurationsdatei,
+  `api_key` hat Vorrang vor `LLAMA_API_KEY`.
+- Eine Konfigurationsdatei mit `api_key` und offenen Rechten (z. B. `0644`)
+  wird mit Exitcode `2` und Hinweis auf `chmod 600` abgelehnt; dabei wird kein
+  Schlüssel ausgegeben.
+- Eine explizit per `--config` angegebene fehlende oder ungültige Datei führt zu
+  Exitcode `2`; eine fehlende Standarddatei ist kein Fehler.
+- Die reale Konfigurationsdatei bleibt außerhalb von Git
+  (`$XDG_CONFIG_HOME/deepthought/config.toml` bzw.
+  `~/.config/deepthought/config.toml`); lokale `config.toml` im Repository ist
+  durch `.gitignore` ausgeschlossen.
+
+## 6. Abschluss
 
 - Ergebnisse, Exitcodes und Abweichungen dokumentieren.
 - Keine Secrets in Protokollen oder Commits.

@@ -1,0 +1,18 @@
+# Vorlage für die lokale DeepThought-Konfiguration.
+#
+# Nur diese schlüsselfreie Vorlage wird in Git eingecheckt. Eine echte
+# Konfiguration mit API-Key niemals einchecken oder veröffentlichen.
+#
+# Standardpfad: $XDG_CONFIG_HOME/deepthought/config.toml
+#               (sonst ~/.config/deepthought/config.toml)
+# Abweichender Pfad: deepthought --config /pfad/zur/config.toml ...
+#
+# Enthält die Datei api_key, muss sie für Gruppe und Andere unzugänglich sein:
+#   chmod 600 ~/.config/deepthought/config.toml
+#
+# Pfade zu models_ini und opencode_jsonc dürfen absolut oder relativ zur
+# Konfigurationsdatei angegeben werden.
+#
+# api_key = "HIER_API_KEY_EINTRAGEN"
+# models_ini = "/pfad/zu/models.ini"
+# opencode_jsonc = "/pfad/zu/opencode.jsonc"
