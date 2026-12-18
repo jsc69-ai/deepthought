@@ -1,0 +1,200 @@
+# DeepThought
+
+Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Routers **DeepThought**
+(headless, GTX 1080 Ti, ein Modell gleichzeitig). Das Werkzeug läuft nur bei
+Bedarf: ein Bibliothekskern mit dünnem CLI, kein Verwaltungsdienst, kein
+Webfrontend und kein Proxy.
+
+**Stand:** Meilenstein 1 ist umgesetzt: `deepthought status` und
+`deepthought switch <MODELL>`. SSH-TUI, Telemetrie und Konfigurationsbearbeitung
+sind spätere Meilensteine.
+
+## Sicherheits- und Verhaltensregeln
+
+- Bestand und Zustand kommen ausschließlich aus `GET /models` des Routers,
+  nicht aus einer geratenen Kopie von `models.ini`.
+- Ein Modellwechsel validiert das Ziel vor dem Entladen, entlädt ein anderes
+  aktives Modell, bestätigt den entladenen Zustand, lädt erst dann das Ziel
+  und bestätigt den Endzustand.
+- Erfolg wird nur bei bestätigtem Endzustand gemeldet. Nach einem Timeout
+  einer zustandsändernden Anfrage wird nur der Status erneut abgefragt; Laden
+  oder Entladen werden nie blind wiederholt. Bei nicht bestätigtem Entladen
+  wird abgebrochen.
+- Es gibt keinen Ausweich- auf ein anderes Modell. Fehlschläge nennen Phase und
+  zuletzt bestätigten Zustand.
+- Eigene Wechsel sind über eine lokale, prozessübergreifende Sperrdatei
+  serialisiert (`$XDG_RUNTIME_DIR/deepthought/switch.lock`, ersatzweise
+  `~/.cache/deepthought/switch.lock`, Verzeichnis `0700`, Datei `0600`). Der
+  Router und Open WebUI werden nicht gesperrt.
+- Der API-Key wird nur zur Laufzeit für den `Authorization: Bearer`-Header
+  gelesen. Er erscheint nicht in Argumenten, Ausgaben oder Fehlermeldungen.
+  Auth-Fehlerantworten werden nicht wiedergegeben; Router-Fehlermeldungen
+  werden zusätzlich um den Schlüssel bereinigt.
+- Es werden keine Redirects und keine HTTP-Proxys verwendet.
+
+## Voraussetzungen
+
+- Linux, Rust-Toolchain (entwickelt mit Stable 1.100.1) inklusive `rustfmt` und
+  Clippy.
+- Erreichbarer llama.cpp-Router. Geprüfter Build: `b12977`, Commit
+  `1579b0254` (`/opt/llm/bin/llama-b12977`).
+- API-Key als `LLAMA_API_KEY`, entweder in der Umgebung oder in einer Datei,
+  die ausdrücklich mit `--api-key-file` angegeben wird (z. B.
+  `/etc/llm/llama.env`). Die Datei wird nie ungefragt gelesen. Da sie nur für
+  root lesbar ist, kann für den Zugriff `sudo` nötig sein.
+
+## Bauen und prüfen
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo build --release
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Das Binary liegt danach unter `target/release/deepthought`.
+
+## Verwendung
+
+```text
+deepthought [OPTIONEN] status
+deepthought [OPTIONEN] switch <MODELL>
+```
+
+| Option | Standard | Bedeutung |
+| --- | --- | --- |
+| `--url <URL>` | `http://192.168.178.72:8080` | Basis-URL des Routers |
+| `--api-key-file <PFAD>` | – | Datei mit `LLAMA_API_KEY=...`; hat Vorrang vor der Umgebungsvariable |
+| `--connect-timeout <S>` | `3` | Verbindungs-Timeout in Sekunden (1–86400) |
+| `--request-timeout <S>` | `10` | Timeout einer einzelnen HTTP-Anfrage in Sekunden (1–86400) |
+| `--wait-timeout <S>` | `300` | Maximale Wartezeit auf bestätigte Entlade-/Ladezustände in Sekunden (1–86400) |
+| `--poll-interval-ms <MS>` | `500` | Abstand der Statusabfragen beim Warten in Millisekunden (1–60000) |
+
+Beispiele (der Schlüssel kommt aus einer geschützten Quelle, nie aus dem
+Klartext der Shell-Historie oder einem Argument):
+
+```bash
+# Key in der Umgebung
+deepthought status
+
+# Key aus ausdrücklich genannter Datei (root-only Datei ggf. per sudo)
+deepthought --api-key-file /etc/llm/llama.env status
+
+# Modellwechsel mit denselben Optionen
+deepthought --api-key-file /etc/llm/llama.env switch qwen3-8b
+```
+
+Modellnamen sind nicht fest verdrahtet. Als Ziel werden exakte Modell-IDs und
+Aliase aus `GET /models` akzeptiert; der Router-Aufruf verwendet die kanonische
+ID.
+
+### `status`
+
+Gibt den Bestand mit Zustand, Aliassen und gegebenenfalls Fehlerinformationen
+aus und fasst den aktiven Zustand zusammen:
+
+- `Status: Kein Modell geladen` bei erfolgreicher Abfrage ohne aktives Modell.
+- `Status: Geladen: <ID>` bei genau einem geladenen Modell.
+- `Status unbekannt: ...` auf `stderr` mit Exitcode `3`, wenn der Router nicht
+  erreichbar ist, ungültig antwortet, Authentifizierung fehlschlägt oder einen
+  unbekannten Modellzustand meldet.
+
+### `switch <MODELL>`
+
+Ablauf und Fehlerphasen:
+
+1. **Vorprüfung** – Status lesen, Ziel gegen den Bestand auflösen, aktive
+   Modelle prüfen. Unbekanntes oder mehrdeutiges Ziel: Exitcode `4`, keine
+   Änderung. Mehr als ein aktives Modell oder ein nicht ladbarer Zielzustand
+   (erwartet `unloaded` oder bereits `loaded`): Exitcode `5`, keine Änderung.
+2. Ist das Ziel bereits geladen und kein weiteres Modell aktiv: Erfolg ohne
+   Änderung.
+3. **Entladen anfordern** – falls ein anderes Modell aktiv ist, `POST
+   /models/unload` mit dessen ID. Bei einem Fehler wird der Status einmal neu
+   gelesen und abgebrochen; es wird nie erneut entladen.
+4. **Entladen bestätigen** – solange pollen, bis kein Modell mehr aktiv ist.
+   Läuft die Entlade-Anfrage in einen Timeout, wird nur beobachtet und bei
+   Bestätigung normal weitergeladen. Ohne Bestätigung innerhalb von
+   `--wait-timeout` wird abgebrochen; ein unerwartetes anderes aktives Modell
+   führt sofort zum Abbruch.
+5. **Laden anfordern** – `POST /models/load` mit der kanonischen Ziel-ID. Bei
+   Fehler oder Timeout gelten dieselben Regeln: kein blinder Wiederholungsaufruf,
+   nach Timeout nur Statusbeobachtung.
+6. **Laden bestätigen** – Erfolg nur, wenn das Ziel `loaded` und kein anderes
+   Modell aktiv ist. Ein gemeldeter Ladefehler (`failed`, `exit_code`) oder ein
+   unerwartet aktives anderes Modell bricht sofort ab; ein abweichender oder
+   unbekannter Endzustand läuft in den Timeout.
+
+### Exitcodes
+
+| Code | Bedeutung |
+| --- | --- |
+| `0` | Erfolg (Status gelesen, Wechsel bestätigt oder Ziel bereits geladen) |
+| `2` | Ungültige Argumente oder Konfiguration (z. B. fehlender API-Key, ungültige URL) |
+| `3` | Status unbekannt (einschließlich unbekannter Modellzustände) |
+| `4` | Zielmodell unbekannt oder mehrdeutig |
+| `5` | Modellwechsel nicht bestätigt bzw. ungültiger Ausgangszustand |
+| `6` | Ein eigener Modellwechsel läuft bereits |
+
+Bei Fehlern im Wechsel erscheinen `Fehler in Phase <Phase>: <Detail>` und
+`Zuletzt bestätigter Zustand: <Zusammenfassung>` auf `stderr`.
+
+## Router-Vertrag (llama.cpp `b12977`, Commit `1579b0254`)
+
+Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
+
+- `GET /models` liefert `data[]` mit `id`, `aliases`, `status.value` sowie im
+  `status`-Objekt optional `failed` und `exit_code`. Zustände: `downloading`,
+  `incomplete`, `downloaded`, `unloaded`, `loading`, `loaded`, `sleeping`.
+  Als aktiv gelten `loading`, `loaded` und `sleeping`.
+- `POST /models/load` und `POST /models/unload` erwarten `{"model":"..."}` und
+  antworten mit `{"success":true}`, sobald die Aktion angenommen ist – nicht,
+  wenn der Zielzustand erreicht ist. Deshalb wird anschließend bestätigt.
+- Alle drei Endpunkte verlangen `Authorization: Bearer ...`; `/health` und UI
+  sind öffentlich.
+- Der Router erzwingt ohne weitere Konfiguration nicht zwingend ein einzelnes
+  Modell (`models_max`). Das Werkzeug prüft die Ein-Modell-Invariante deshalb
+  selbst und verändert bei mehreren aktiven Modellen nichts.
+
+## Architektur
+
+| Datei | Aufgabe |
+| --- | --- |
+| `src/app.rs` | Domänentypen, `RouterBackend`-Trait, `Clock`-Trait, Status- und Wechselorchestrierung; kein HTTP, keine UI |
+| `src/router.rs` | `HttpRouter` mit `reqwest::blocking` und `serde`; kapselt Endpunkte, JSON-Vertrag und Fehlerabbildung |
+| `src/cli.rs` | Argumente, API-Key-Quelle, Wechselsperre, Formatierung und Exitcodes |
+| `src/main.rs` | Dünner Einstieg |
+
+Die Module `telemetry`, `config` und `tui` werden erst angelegt, wenn die
+jeweilige Funktion umgesetzt wird. TUI und spätere Benchmark-/Testläufe sollen
+dieselbe Verwaltungslogik (`app`) wie das CLI verwenden.
+
+## Tests
+
+Automatisierte Tests nutzen ausschließlich Fakes und lokale synthetische Stubs
+auf `127.0.0.1`; sie kontaktieren weder DeepThought noch andere echte Dienste
+und benötigen keine Zugangsdaten:
+
+- `tests/app_tests.rs`: Skriptbarer `FakeRouter` mit virtueller Uhr für Erfolg,
+  bereits geladenes Ziel, Alias-Auflösung, unbekanntes/mehrdeutiges Ziel,
+  Entlade-/Ladefehler, Timeouts mit anschließender Bestätigung, unbekanntem
+  oder abweichendem Endzustand, fremden aktiven Modellen und Mehrfachzuständen.
+- `tests/router_tests.rs`: HTTP-Vertrag gegen lokale Stubs inklusive Pfaden,
+  Methoden, JSON-Körpern, Bearer-Header, Fehlerabbildung, Timeout, ungültiger
+  Antworten und Redaktion des API-Keys.
+- `tests/cli_tests.rs`: End-to-End-Aufrufe des Binaries mit synthetischem
+  Router, API-Key-Datei, Exitcodes, Ausgabe und eigener Wechselsperre.
+
+## Später geplante Meilensteine
+
+- **SSH-TUI** mit `ratatui` auf derselben `app`-Logik.
+- **Telemetrie** (z. B. Auslastung, Speicher, Laufzeit) ohne dauerhaften Dienst.
+- **Konfiguration** anzeigen und formatwahrend bearbeiten; Dienst- und
+  Produktivkonfiguration werden nicht eigenmächtig geändert oder neu gestartet.
+
+## Abnahme
+
+Siehe [docs/abnahme.md](docs/abnahme.md). Zustandsändernde Aufrufe gegen den
+echten Router erfolgen erst nach ausdrücklicher Freigabe; die lesende
+Statusabfrage ebenfalls erst nach Freigabe.

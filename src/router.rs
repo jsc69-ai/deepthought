@@ -1,0 +1,276 @@
+//! HTTP-Umsetzung der Router-Schnittstelle für llama.cpp b12977.
+//!
+//! Geprüfte Endpunkte aus `tools/server/server.cpp` und
+//! `tools/server/server-models.cpp` (Commit `1579b0254`):
+//! - `GET /models` liefert Bestand und Zustand in `data[]`.
+//! - `POST /models/load` und `POST /models/unload` erwarten `{"model":"..."}`
+//!   und bestätigen nur die Annahme, nicht den erreichten Zustand.
+//! - Alle drei Endpunkte verlangen `Authorization: Bearer <LLAMA_API_KEY>`.
+
+use std::collections::HashSet;
+use std::fmt;
+use std::time::Duration;
+
+use reqwest::StatusCode;
+use reqwest::blocking::{Client, Response};
+use reqwest::redirect::Policy;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::app::{BackendError, ModelEntry, ModelState, RouterBackend, Snapshot};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouterInitError(String);
+
+impl fmt::Display for RouterInitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RouterInitError {}
+
+/// Blockierender HTTP-Client für den llama.cpp-Router.
+///
+/// Der API-Key wird nur im Authorization-Header verwendet und nicht
+/// protokolliert. Debug-Ausgaben sind bewusst nicht abgeleitet.
+pub struct HttpRouter {
+    client: Client,
+    base: reqwest::Url,
+    api_key: String,
+}
+
+impl HttpRouter {
+    pub fn new(
+        base_url: &str,
+        api_key: String,
+        connect_timeout: Duration,
+        request_timeout: Duration,
+    ) -> Result<Self, RouterInitError> {
+        if connect_timeout.is_zero() || request_timeout.is_zero() {
+            return Err(RouterInitError(
+                "HTTP-Zeitlimits müssen größer als null sein.".to_owned(),
+            ));
+        }
+        if api_key.is_empty()
+            || api_key
+                .chars()
+                .any(|character| character.is_control() || character.is_whitespace())
+        {
+            return Err(RouterInitError(
+                "API-Key ist leer oder enthält unzulässige Zeichen.".to_owned(),
+            ));
+        }
+
+        let trimmed = base_url.trim().trim_end_matches('/');
+        let base = reqwest::Url::parse(trimmed)
+            .map_err(|_| RouterInitError("Router-URL ist ungültig.".to_owned()))?;
+        if !matches!(base.scheme(), "http" | "https") {
+            return Err(RouterInitError(
+                "Router-URL muss mit http:// oder https:// beginnen.".to_owned(),
+            ));
+        }
+        if base.host_str().is_none() {
+            return Err(RouterInitError(
+                "Router-URL enthält keinen Host.".to_owned(),
+            ));
+        }
+        if !base.username().is_empty() || base.password().is_some() {
+            return Err(RouterInitError(
+                "Router-URL darf keine Zugangsdaten enthalten.".to_owned(),
+            ));
+        }
+        if base.query().is_some() || base.fragment().is_some() {
+            return Err(RouterInitError(
+                "Router-URL darf keine Query und kein Fragment enthalten.".to_owned(),
+            ));
+        }
+
+        let client = Client::builder()
+            .connect_timeout(connect_timeout)
+            .timeout(request_timeout)
+            .redirect(Policy::none())
+            .no_proxy()
+            .user_agent(concat!("deepthought/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|_| {
+                RouterInitError("HTTP-Client konnte nicht initialisiert werden.".to_owned())
+            })?;
+
+        Ok(Self {
+            client,
+            base,
+            api_key,
+        })
+    }
+
+    fn endpoint(&self, path: &str) -> Result<reqwest::Url, BackendError> {
+        let mut url = self.base.clone();
+        let base_path = self.base.path().trim_end_matches('/');
+        url.set_path(&format!("{base_path}{path}"));
+        Ok(url)
+    }
+
+    fn post_model(&self, path: &str, model_id: &str) -> Result<(), BackendError> {
+        let url = self.endpoint(path)?;
+        let response = self
+            .client
+            .post(url)
+            .bearer_auth(&self.api_key)
+            .json(&serde_json::json!({ "model": model_id }))
+            .send()
+            .map_err(map_reqwest)?;
+        let body = self.read_success_body(response)?;
+        let parsed: SuccessResponse = serde_json::from_str(&body).map_err(|error| {
+            BackendError::Protocol(format!("POST {path} lieferte ungültiges JSON: {error}"))
+        })?;
+        if !parsed.success {
+            return Err(BackendError::Protocol(format!(
+                "POST {path} meldete keinen Erfolg."
+            )));
+        }
+        Ok(())
+    }
+
+    /// Liest die Antwort und entfernt den API-Key vorsorglich aus Fehlermeldungen.
+    fn read_success_body(&self, response: Response) -> Result<String, BackendError> {
+        match read_success_body(response) {
+            Err(BackendError::Http { status, message }) => Err(BackendError::Http {
+                status,
+                message: message.map(|message| message.replace(&self.api_key, "[redacted]")),
+            }),
+            other => other,
+        }
+    }
+}
+
+impl RouterBackend for HttpRouter {
+    fn fetch_snapshot(&self) -> Result<Snapshot, BackendError> {
+        let url = self.endpoint("/models")?;
+        let response = self
+            .client
+            .get(url)
+            .bearer_auth(&self.api_key)
+            .send()
+            .map_err(map_reqwest)?;
+        let body = self.read_success_body(response)?;
+        let parsed: ModelsResponse = serde_json::from_str(&body).map_err(|error| {
+            BackendError::Protocol(format!("GET /models lieferte ungültiges JSON: {error}"))
+        })?;
+
+        let mut seen = HashSet::new();
+        let mut models = Vec::with_capacity(parsed.data.len());
+        for raw in parsed.data {
+            if raw.id.trim().is_empty() {
+                return Err(BackendError::Protocol(
+                    "GET /models enthält eine leere Modell-ID.".to_owned(),
+                ));
+            }
+            if !seen.insert(raw.id.clone()) {
+                return Err(BackendError::Protocol(format!(
+                    "GET /models enthält die Modell-ID '{}' mehrfach.",
+                    raw.id
+                )));
+            }
+            models.push(ModelEntry {
+                id: raw.id,
+                aliases: raw.aliases,
+                state: ModelState::parse(&raw.status.value),
+                failed: raw.status.failed,
+                exit_code: raw.status.exit_code,
+            });
+        }
+        Ok(Snapshot::new(models))
+    }
+
+    fn load_model(&self, model_id: &str) -> Result<(), BackendError> {
+        self.post_model("/models/load", model_id)
+    }
+
+    fn unload_model(&self, model_id: &str) -> Result<(), BackendError> {
+        self.post_model("/models/unload", model_id)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelsResponse {
+    data: Vec<RawModel>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawModel {
+    id: String,
+    #[serde(default)]
+    aliases: Vec<String>,
+    status: RawStatus,
+}
+
+/// `failed` und `exit_code` stehen laut `get_router_models` im `status`-Objekt.
+#[derive(Debug, Deserialize)]
+struct RawStatus {
+    value: String,
+    #[serde(default)]
+    failed: bool,
+    #[serde(default)]
+    exit_code: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SuccessResponse {
+    #[serde(default)]
+    success: bool,
+}
+
+fn map_reqwest(error: reqwest::Error) -> BackendError {
+    if error.is_timeout() {
+        BackendError::Timeout("keine vollständige Antwort innerhalb des Zeitlimits".to_owned())
+    } else if error.is_connect() {
+        BackendError::Transport("Verbindung zum Router fehlgeschlagen".to_owned())
+    } else {
+        BackendError::Transport(format!(
+            "HTTP-Anfrage fehlgeschlagen: {}",
+            error.without_url()
+        ))
+    }
+}
+
+fn read_success_body(response: Response) -> Result<String, BackendError> {
+    let status = response.status();
+    let body = response.text().map_err(map_reqwest)?;
+    if !status.is_success() {
+        return Err(BackendError::Http {
+            status: status.as_u16(),
+            message: error_message(status, &body),
+        });
+    }
+    Ok(body)
+}
+
+/// Extrahiert höchstens eine kurze Fehlermeldung; bei Auth-Fehlern bewusst ohne Body.
+fn error_message(status: StatusCode, body: &str) -> Option<String> {
+    if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        return Some("Authentifizierung fehlgeschlagen; API-Key prüfen.".to_owned());
+    }
+
+    let value: Value = serde_json::from_str(body).ok()?;
+    let message = value
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("message").and_then(Value::as_str))?
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .take(240)
+        .collect::<String>();
+    let message = message.trim();
+    if message.is_empty() {
+        None
+    } else {
+        Some(message.to_owned())
+    }
+}

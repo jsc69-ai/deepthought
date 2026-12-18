@@ -1,0 +1,353 @@
+mod common;
+
+use std::time::Duration;
+
+use common::{StubResponse, StubServer};
+use deepthought::app::{BackendError, ModelState, RouterBackend};
+use deepthought::router::HttpRouter;
+
+const TEST_KEY: &str = "synthetic-secret-key";
+
+fn router(base_url: &str, request_timeout: Duration) -> HttpRouter {
+    HttpRouter::new(
+        base_url,
+        TEST_KEY.to_owned(),
+        Duration::from_millis(500),
+        request_timeout,
+    )
+    .expect("Test-Router sollte initialisierbar sein")
+}
+
+fn models_json(models: &str) -> String {
+    format!(r#"{{"data":[{models}],"object":"list"}}"#)
+}
+
+#[test]
+fn fetch_snapshot_parses_verified_b12977_fields_and_sends_bearer_auth() {
+    let body = models_json(
+        r#"{
+            "id":"qwen-test",
+            "aliases":["qwen-alias","q"],
+            "tags":["chat"],
+            "object":"model",
+            "owned_by":"llamacpp",
+            "created":123,
+            "status":{"value":"loaded","args":["--model","x"]},
+            "architecture":{"input_modalities":["text"],"output_modalities":["text"]},
+            "source":"preset",
+            "can_remove":false
+        },
+        {
+            "id":"coder-test",
+            "aliases":[],
+            "status":{"value":"unloaded","args":[],"failed":true,"exit_code":7},
+            "source":"preset"
+        },
+        {
+            "id":"future-test",
+            "aliases":[],
+            "status":{"value":"future_state","args":[]},
+            "source":"preset"
+        }"#,
+    );
+    let stub = StubServer::start(vec![StubResponse::json(200, body)]);
+    let client = router(&stub.base_url(), Duration::from_secs(1));
+
+    let snapshot = client
+        .fetch_snapshot()
+        .expect("Statusabfrage sollte klappen");
+    assert_eq!(snapshot.models.len(), 3);
+
+    let qwen = snapshot.model("qwen-test").unwrap();
+    assert_eq!(qwen.aliases, vec!["qwen-alias", "q"]);
+    assert_eq!(qwen.state, ModelState::Loaded);
+    assert!(!qwen.failed);
+    assert_eq!(qwen.exit_code, None);
+
+    let coder = snapshot.model("coder-test").unwrap();
+    assert_eq!(coder.state, ModelState::Unloaded);
+    assert!(coder.failed);
+    assert_eq!(coder.exit_code, Some(7));
+
+    let future = snapshot.model("future-test").unwrap();
+    assert_eq!(future.state, ModelState::Unknown("future_state".to_owned()));
+    assert!(snapshot.has_unknown_states());
+
+    let requests = stub.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].path, "/models");
+    assert_eq!(
+        requests[0].header("authorization"),
+        Some("Bearer synthetic-secret-key")
+    );
+    assert!(requests[0].body.is_empty());
+}
+
+#[test]
+fn load_and_unload_post_expected_paths_bodies_and_auth() {
+    let stub = StubServer::start(vec![
+        StubResponse::json(200, r#"{"success":true}"#),
+        StubResponse::json(200, r#"{"success":true}"#),
+    ]);
+    let client = router(&stub.base_url(), Duration::from_secs(1));
+
+    client
+        .load_model("target-model")
+        .expect("Laden sollte angenommen werden");
+    client
+        .unload_model("previous-model")
+        .expect("Entladen sollte angenommen werden");
+
+    let requests = stub.requests();
+    assert_eq!(requests.len(), 2);
+
+    assert_eq!(requests[0].method, "POST");
+    assert_eq!(requests[0].path, "/models/load");
+    assert_eq!(
+        requests[0].json_body(),
+        serde_json::json!({"model":"target-model"})
+    );
+    assert_eq!(
+        requests[0].header("authorization"),
+        Some("Bearer synthetic-secret-key")
+    );
+    assert!(
+        requests[0]
+            .header("content-type")
+            .unwrap_or_default()
+            .starts_with("application/json")
+    );
+
+    assert_eq!(requests[1].method, "POST");
+    assert_eq!(requests[1].path, "/models/unload");
+    assert_eq!(
+        requests[1].json_body(),
+        serde_json::json!({"model":"previous-model"})
+    );
+    assert_eq!(
+        requests[1].header("authorization"),
+        Some("Bearer synthetic-secret-key")
+    );
+}
+
+#[test]
+fn base_url_path_prefix_is_preserved() {
+    let stub = StubServer::start(vec![StubResponse::json(200, models_json(""))]);
+    let client = router(
+        &format!("{}/llama/", stub.base_url()),
+        Duration::from_secs(1),
+    );
+
+    let snapshot = client
+        .fetch_snapshot()
+        .expect("Bestand sollte gelesen werden");
+    assert!(snapshot.models.is_empty());
+    assert_eq!(stub.requests()[0].path, "/llama/models");
+}
+
+#[test]
+fn http_error_uses_router_message_without_exposing_key() {
+    let stub = StubServer::start(vec![StubResponse::json(
+        500,
+        r#"{"error":{"message":"Modelllimit erreicht","type":"server_error","code":500}}"#,
+    )]);
+    let client = router(&stub.base_url(), Duration::from_secs(1));
+
+    let error = client.fetch_snapshot().unwrap_err();
+    assert_eq!(
+        error,
+        BackendError::Http {
+            status: 500,
+            message: Some("Modelllimit erreicht".to_owned())
+        }
+    );
+    let rendered = error.to_string();
+    assert!(rendered.contains("HTTP 500"));
+    assert!(rendered.contains("Modelllimit erreicht"));
+    assert!(!rendered.contains(TEST_KEY));
+}
+
+#[test]
+fn unauthorized_error_never_echoes_auth_response_body() {
+    let stub = StubServer::start(vec![StubResponse::json(
+        401,
+        format!(
+            r#"{{"error":{{"message":"Invalid API Key {TEST_KEY}","type":"authentication_error","code":401}}}}"#
+        ),
+    )]);
+    let client = router(&stub.base_url(), Duration::from_secs(1));
+
+    let error = client.fetch_snapshot().unwrap_err();
+    assert_eq!(
+        error,
+        BackendError::Http {
+            status: 401,
+            message: Some("Authentifizierung fehlgeschlagen; API-Key prüfen.".to_owned())
+        }
+    );
+    let rendered = error.to_string();
+    assert!(!rendered.contains(TEST_KEY));
+    assert!(!rendered.contains("Invalid API Key"));
+}
+
+#[test]
+fn router_error_message_is_redacted_if_it_echoes_the_api_key() {
+    let stub = StubServer::start(vec![StubResponse::json(
+        500,
+        format!(r#"{{"error":{{"message":"Fehler mit {TEST_KEY} im Text","code":500}}}}"#),
+    )]);
+    let client = router(&stub.base_url(), Duration::from_secs(1));
+
+    let error = client.fetch_snapshot().unwrap_err();
+    let rendered = error.to_string();
+    assert!(rendered.contains("[redacted]"));
+    assert!(!rendered.contains(TEST_KEY));
+}
+
+#[test]
+fn non_json_error_body_reduces_to_status_code() {
+    let stub = StubServer::start(vec![StubResponse {
+        status: 404,
+        content_type: "text/html".to_owned(),
+        body: "<html>geheime-seite</html>".to_owned(),
+        delay: Duration::ZERO,
+    }]);
+    let client = router(&stub.base_url(), Duration::from_secs(1));
+
+    let error = client.fetch_snapshot().unwrap_err();
+    assert_eq!(
+        error,
+        BackendError::Http {
+            status: 404,
+            message: None
+        }
+    );
+    assert!(!error.to_string().contains("geheime-seite"));
+}
+
+#[test]
+fn malformed_models_responses_are_protocol_errors() {
+    let cases = [
+        ("{", "ungültiges JSON"),
+        ("{}", "ungültiges JSON"),
+        (r#"{"data":[{"id":"a","status":{}}]}"#, "ungültiges JSON"),
+        (
+            r#"{"data":[{"id":"a","status":{"value":"unloaded"}},{"id":"a","status":{"value":"loaded"}}]}"#,
+            "mehrfach",
+        ),
+        (
+            r#"{"data":[{"id":" ","status":{"value":"unloaded"}}]}"#,
+            "leere Modell-ID",
+        ),
+    ];
+
+    for (body, expected) in cases {
+        let stub = StubServer::start(vec![StubResponse::json(200, body)]);
+        let client = router(&stub.base_url(), Duration::from_secs(1));
+        let error = client.fetch_snapshot().unwrap_err();
+        assert!(
+            matches!(error, BackendError::Protocol(_)),
+            "Fall {body:?}: {error:?}"
+        );
+        assert!(
+            error.to_string().contains(expected),
+            "Fall {body:?}: {}",
+            error
+        );
+        assert!(!error.to_string().contains(TEST_KEY));
+    }
+}
+
+#[test]
+fn post_requires_success_true_and_valid_json() {
+    let cases = [
+        (r#"{"success":false}"#, "keinen Erfolg"),
+        ("{}", "keinen Erfolg"),
+        ("kein json", "ungültiges JSON"),
+    ];
+
+    for (body, expected) in cases {
+        let stub = StubServer::start(vec![StubResponse::json(200, body)]);
+        let client = router(&stub.base_url(), Duration::from_secs(1));
+        let error = client.load_model("a").unwrap_err();
+        assert!(matches!(error, BackendError::Protocol(_)));
+        assert!(
+            error.to_string().contains(expected),
+            "Fall {body:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn request_timeout_maps_to_timeout_error() {
+    let stub = StubServer::start(vec![
+        StubResponse::json(200, r#"{"success":true}"#).delayed(Duration::from_millis(200)),
+    ]);
+    let client = router(&stub.base_url(), Duration::from_millis(40));
+
+    let error = client.unload_model("a").unwrap_err();
+    assert!(matches!(error, BackendError::Timeout(_)), "{error:?}");
+    assert!(!error.to_string().contains(TEST_KEY));
+}
+
+#[test]
+fn connection_refused_maps_to_transport_error() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("Port sollte bindbar sein");
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let client = router(&format!("http://{addr}"), Duration::from_secs(1));
+
+    let error = client.fetch_snapshot().unwrap_err();
+    assert!(matches!(error, BackendError::Transport(_)), "{error:?}");
+    assert!(!error.to_string().contains(TEST_KEY));
+}
+
+#[test]
+fn invalid_configuration_is_rejected_without_echoing_secrets() {
+    let valid_timeout = Duration::from_secs(1);
+    let invalid_urls = [
+        "not a url",
+        "ftp://127.0.0.1:8080",
+        "http://user:synthetic-secret-key@127.0.0.1:8080",
+        "http://127.0.0.1:8080/?x=1",
+        "http://127.0.0.1:8080/#fragment",
+    ];
+    for url in invalid_urls {
+        let error = HttpRouter::new(url, TEST_KEY.to_owned(), valid_timeout, valid_timeout)
+            .err()
+            .unwrap_or_else(|| panic!("URL {url:?} hätte abgelehnt werden müssen"));
+        assert!(!error.to_string().contains("synthetic-secret-key"));
+    }
+
+    for key in [
+        "".to_owned(),
+        "mit leerzeichen".to_owned(),
+        "mit\nnewline".to_owned(),
+    ] {
+        let error = HttpRouter::new("http://127.0.0.1:8080", key, valid_timeout, valid_timeout)
+            .err()
+            .expect("ungültiger Key hätte abgelehnt werden müssen");
+        assert!(!error.to_string().contains("leerzeichen"));
+        assert!(!error.to_string().contains("newline"));
+    }
+
+    assert!(
+        HttpRouter::new(
+            "http://127.0.0.1:8080",
+            TEST_KEY.to_owned(),
+            Duration::ZERO,
+            valid_timeout
+        )
+        .is_err()
+    );
+    assert!(
+        HttpRouter::new(
+            "http://127.0.0.1:8080",
+            TEST_KEY.to_owned(),
+            valid_timeout,
+            Duration::ZERO
+        )
+        .is_err()
+    );
+}

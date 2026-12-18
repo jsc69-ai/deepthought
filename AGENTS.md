@@ -6,8 +6,9 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Servers „DeepThought“ (he
 
 ## Stand
 
-- Bisher nur Anforderungen und Architektur abgestimmt.
-- Noch kein Cargo-Projekt, kein Code und keine Tests.
+- Meilenstein 1 umgesetzt: Cargo-Projekt mit Bibliothekskern (`src/app.rs`, `src/router.rs`), dünnem CLI (`src/cli.rs`, `src/main.rs`), `status` und `switch`.
+- Tests unter `tests/` (FakeRouter mit virtueller Uhr, lokale synthetische HTTP-Stubs, CLI-End-to-End) und Abnahmeunterlagen (`README.md`, `docs/abnahme.md`) vorhanden.
+- `telemetry`, `config` und `tui` sind noch nicht angelegt.
 - Rust ist benutzerseitig per rustup installiert: Stable 1.100.1 mit `rustfmt` und Clippy unter `~/.cargo/bin`. `~/.bashrc` und `~/.profile` laden `~/.cargo/env`; nicht-interaktive Shells gegebenenfalls mit `$HOME/.cargo/bin/cargo` aufrufen.
 
 ## Architektur
