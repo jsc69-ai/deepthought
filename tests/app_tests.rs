@@ -620,3 +620,61 @@ fn status_returns_router_error_unchanged() {
         Err(BackendError::Protocol("kaputt".to_owned()))
     );
 }
+
+#[test]
+fn switch_observed_reports_phases_in_order_without_changing_the_flow() {
+    let router = FakeRouter::new()
+        .fetch(simple_snap(&[
+            ("a", ModelState::Loaded),
+            ("b", ModelState::Unloaded),
+        ]))
+        .unload_ok()
+        .fetch(simple_snap(&[
+            ("a", ModelState::Unloaded),
+            ("b", ModelState::Unloaded),
+        ]))
+        .load_ok()
+        .fetch(simple_snap(&[
+            ("a", ModelState::Unloaded),
+            ("b", ModelState::Loaded),
+        ]));
+    let clock = FakeClock::new();
+    let manager = Manager::new(&router, &clock, options());
+    let phases = std::cell::RefCell::new(Vec::new());
+
+    let outcome = manager
+        .switch_observed("b", |phase| phases.borrow_mut().push(phase))
+        .expect("Wechsel sollte bestätigt sein");
+
+    assert!(matches!(outcome, SwitchOutcome::Switched { .. }));
+    assert_eq!(
+        *phases.borrow(),
+        vec![
+            Phase::Preflight,
+            Phase::UnloadRequest,
+            Phase::UnloadConfirm,
+            Phase::LoadRequest,
+            Phase::LoadConfirm,
+        ]
+    );
+    assert_eq!(
+        router.state_calls(),
+        vec![Call::Unload("a".to_owned()), Call::Load("b".to_owned())]
+    );
+}
+
+#[test]
+fn switch_observed_reports_preflight_only_for_already_loaded_target() {
+    let router = FakeRouter::new().fetch(simple_snap(&[("a", ModelState::Loaded)]));
+    let clock = FakeClock::new();
+    let manager = Manager::new(&router, &clock, options());
+    let phases = std::cell::RefCell::new(Vec::new());
+
+    let outcome = manager
+        .switch_observed("a", |phase| phases.borrow_mut().push(phase))
+        .expect("bereits geladen ist Erfolg");
+
+    assert!(matches!(outcome, SwitchOutcome::AlreadyLoaded { .. }));
+    assert_eq!(*phases.borrow(), vec![Phase::Preflight]);
+    assert!(router.state_calls().is_empty());
+}

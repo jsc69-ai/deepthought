@@ -1,4 +1,4 @@
-# Abnahme – Meilenstein 1
+# Abnahme – Meilensteine 1 und 2
 
 Diese Abnahme wird nur nach ausdrücklicher Freigabe durchgeführt. Automatisierte
 Tests (`cargo test`) benötigen weder GPU noch echten Router und sind separat
@@ -81,7 +81,52 @@ den produktiven Dienst belasten, aber nicht neu starten oder umkonfigurieren.
    `FakeRouter`, virtueller Uhr und Timeouts abgedeckt (unbekannter oder
    abweichender Endzustand, Entlade-/Ladefehler, nicht bestätigtes Entladen).
 
-## 4. Abschluss
+## 4. TUI-Abnahme (separate Freigabe erforderlich)
+
+Die TUI wird in einem interaktiven Terminal (per SSH oder lokal) gestartet.
+Nicht-interaktive Aufrufe sind bereits automatisiert abgedeckt (Exitcode `2`
+vor API-Key-Auflösung und ohne HTTP-Anfrage).
+
+```bash
+deepthought --api-key-file /etc/llm/llama.env tui
+```
+
+Lesende Prüfung (keine Zustandsänderung):
+
+- Oberfläche startet nur im Terminal und zeigt Router-URL, Status, Bestand mit
+  Zustand/Aliassen/Hinweisen und Tastenhilfe; keine API-Key-Ausgabe.
+- `r`/`F5` aktualisiert; `↑`/`↓`, `j`/`k`, `Bild auf`/`Bild ab`, `Pos1`/`Ende`
+  ändern die Auswahl; `q`/`Esc` beendet und stellt das Terminal wieder her.
+- `Enter` öffnet den Bestätigungsdialog; `n`/`Esc` schließt ihn ohne Änderung.
+- Router vorübergehend nicht erreichbar: Anzeige wechselt deutlich zu
+  `Status unbekannt`, der letzte bekannte Bestand bleibt sichtbar, und `Enter`
+  öffnet keinen Bestätigungsdialog. Nach erneutem `r` mit erreichbarem Router
+  ist der Status wieder normal.
+- Ist kein Modell geladen, erscheint `Kein Modell geladen` und nicht
+  `Status unbekannt`.
+
+Zustandsändernde Prüfung (nur nach eigener Freigabe und mit verabredetem Ziel):
+
+1. **Bereits geladenes Ziel**: im Bestätigungsdialog wird „nichts geändert“
+   angekündigt; nach `y` erscheint die Meldung „bereits geladen; nichts
+   geändert“. Keine Zustandsänderung, `status` bleibt gleich.
+2. **Echter Wechsel**: anderes Modell auswählen, `Enter`, dann `y`. Der Dialog
+   zeigt Ziel, Phase und Laufzeit; währenddessen werden `q`/`Esc`/`Strg+C`
+   ignoriert. Erfolg wird nur nach bestätigtem Endzustand gemeldet; danach
+   zeigt die Oberfläche das Ziel als `loaded`, und `deepthought status` bestätigt
+   denselben Zustand.
+3. **Gemeinsame Sperre**: Während eines laufenden TUI-Wechsels blockiert ein
+   paralleles `deepthought switch ...` mit Exitcode `6`, ohne den Router zu
+   kontaktieren; umgekehrt verweigert die TUI den Start mit Hinweis auf einen
+   bereits laufenden eigenen Wechsel. Ein beendeter Wechsel gibt die Sperre
+   wieder frei; Open WebUI bleibt erreichbar.
+4. Fehler- und Timeout-Pfade werden wie bei Meilenstein 1 nicht künstlich am
+   echten Dienst provoziert; sie sind durch die Unit-Tests der TUI und des
+   `FakeRouter` abgedeckt. Ein Abbruch des Terminals während eines Wechsels ist
+   kein unterstützter Abnahmefall; die TUI weist währenddessen darauf hin,
+   das Terminal nicht zu schließen.
+
+## 5. Abschluss
 
 - Ergebnisse, Exitcodes und Abweichungen dokumentieren.
 - Keine Secrets in Protokollen oder Commits.

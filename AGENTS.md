@@ -7,8 +7,9 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Servers „DeepThought“ (he
 ## Stand
 
 - Meilenstein 1 umgesetzt: Cargo-Projekt mit Bibliothekskern (`src/app.rs`, `src/router.rs`), dünnem CLI (`src/cli.rs`, `src/main.rs`), `status` und `switch`.
-- Tests unter `tests/` (FakeRouter mit virtueller Uhr, lokale synthetische HTTP-Stubs, CLI-End-to-End) und Abnahmeunterlagen (`README.md`, `docs/abnahme.md`) vorhanden.
-- `telemetry`, `config` und `tui` sind noch nicht angelegt.
+- Meilenstein 2 umgesetzt: SSH-TUI mit `ratatui` (`src/tui.rs`) auf derselben `app`-Logik und gemeinsamer Wechselsperre (`src/lock.rs`); Start nur an einem Terminal, Hintergrund-Worker ohne Async-Runtime.
+- Tests unter `tests/` (FakeRouter mit virtueller Uhr, lokale synthetische HTTP-Stubs, CLI-End-to-End) sowie Unit-/Render-/Worker-Tests in `src/tui.rs` und `src/lock.rs`; Abnahmeunterlagen (`README.md`, `docs/abnahme.md`) vorhanden.
+- `telemetry` und `config` sind noch nicht angelegt.
 - Rust ist benutzerseitig per rustup installiert: Stable 1.100.1 mit `rustfmt` und Clippy unter `~/.cargo/bin`. `~/.bashrc` und `~/.profile` laden `~/.cargo/env`; nicht-interaktive Shells gegebenenfalls mit `$HOME/.cargo/bin/cargo` aufrufen.
 
 ## Architektur
@@ -16,8 +17,10 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Servers „DeepThought“ (he
 - `app`: koordiniert Statusabfragen und Modellwechsel; enthält keine HTTP- oder UI-Details.
 - `router`: kapselt HTTP, JSON und die Eigenheiten des llama.cpp-Routers mit `reqwest::blocking` und `serde`. Die Anwendungslogik muss über ein Backend-Trait mit einem FakeRouter ohne GPU und ohne Produktivdienst testbar sein.
 - CLI: Argumente parsen, Ergebnisse formatieren, sinnvolle Exitcodes liefern.
-- `telemetry`, `config` und `tui` erst anlegen, wenn die jeweilige Funktion umgesetzt wird. TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik wie das CLI.
-- Keine eigene Async-Runtime für den Einstieg, kein Plugin-System, keine allgemeine Job-Engine.
+- `tui`: `ratatui`-Oberfläche mit Zustandsmaschine und Hintergrundthreads für Statusabfrage und Modellwechsel; nutzt denselben `Manager` und dieselbe `SwitchLock` wie das CLI, zeigt Phasen/Rückmeldungen an und blockiert Beenden während eines Wechsels. Bestätigungsdialog vor jedem Wechsel; Statusfehler als „Status unbekannt“ mit letztem bekanntem Bestand.
+- `lock`: gemeinsame prozessübergreifende Sperrdatei für eigene Wechsel von CLI und TUI; fremde Clients wie Open WebUI werden nicht gesperrt.
+- `telemetry` und `config` erst anlegen, wenn die jeweilige Funktion umgesetzt wird. TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik wie das CLI.
+- Keine eigene Async-Runtime für den Einstieg oder die TUI, kein Plugin-System, keine allgemeine Job-Engine.
 
 ## Router und Umgebung
 

@@ -440,3 +440,22 @@ fn empty_target_and_missing_command_are_usage_errors() {
     let output = output_of(binary());
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn tui_without_interactive_terminal_exits_two_before_key_or_http() {
+    let stub = StubServer::start(Vec::new());
+    let mut cmd = binary();
+    cmd.env_remove("LLAMA_API_KEY")
+        .args(["--url", &stub.base_url(), "tui"]);
+    let output = output_of(cmd);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    let err = stderr(&output);
+    assert!(err.contains("interaktives Terminal"), "stderr: {err}");
+    assert!(!err.contains(TEST_KEY));
+    assert!(
+        stub.requests().is_empty(),
+        "TUI ohne Terminal darf weder API-Key lesen noch HTTP senden"
+    );
+}

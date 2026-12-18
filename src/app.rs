@@ -306,6 +306,22 @@ impl<'a, B: RouterBackend + ?Sized, C: Clock + ?Sized> Manager<'a, B, C> {
     /// einem Timeout einer zustandsändernden Anfrage wird nur beobachtet und
     /// die Anfrage nie wiederholt.
     pub fn switch(&self, requested: &str) -> Result<SwitchOutcome, SwitchFailure> {
+        self.switch_observed(requested, |_| {})
+    }
+
+    /// Wie [`Manager::switch`], meldet aber jede beginnende [`Phase`] an `on_phase`.
+    ///
+    /// Die Rückrufe dienen nur der Anzeige (z. B. in der TUI) und ändern nichts
+    /// an Ablauf, Validierung oder Bestätigungsregeln.
+    pub fn switch_observed<F>(
+        &self,
+        requested: &str,
+        mut on_phase: F,
+    ) -> Result<SwitchOutcome, SwitchFailure>
+    where
+        F: FnMut(Phase),
+    {
+        on_phase(Phase::Preflight);
         let preflight = match self.backend.fetch_snapshot() {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -405,22 +421,27 @@ impl<'a, B: RouterBackend + ?Sized, C: Clock + ?Sized> Manager<'a, B, C> {
         let previous = active.first().map(|model| model.id.clone());
 
         if let Some(previous_id) = previous.clone() {
+            on_phase(Phase::UnloadRequest);
             match self.backend.unload_model(&previous_id) {
-                Ok(()) => match self.confirm_unloaded(&previous_id, None) {
-                    Ok(snapshot) => last_confirmed = Some(snapshot),
-                    Err(confirm) => {
-                        return Err(failure(
-                            Phase::UnloadConfirm,
-                            FailureKind::Unconfirmed,
-                            confirm.detail,
-                            confirm.last_confirmed.or(last_confirmed),
-                        ));
+                Ok(()) => {
+                    on_phase(Phase::UnloadConfirm);
+                    match self.confirm_unloaded(&previous_id, None) {
+                        Ok(snapshot) => last_confirmed = Some(snapshot),
+                        Err(confirm) => {
+                            return Err(failure(
+                                Phase::UnloadConfirm,
+                                FailureKind::Unconfirmed,
+                                confirm.detail,
+                                confirm.last_confirmed.or(last_confirmed),
+                            ));
+                        }
                     }
-                },
+                }
                 Err(BackendError::Timeout(detail)) => {
                     let context = format!(
                         "Entlade-Anfrage für '{previous_id}' lief in eine Zeitüberschreitung ({detail})"
                     );
+                    on_phase(Phase::UnloadConfirm);
                     match self.confirm_unloaded(&previous_id, Some(&context)) {
                         Ok(snapshot) => last_confirmed = Some(snapshot),
                         Err(confirm) => {
@@ -450,25 +471,30 @@ impl<'a, B: RouterBackend + ?Sized, C: Clock + ?Sized> Manager<'a, B, C> {
             }
         }
 
+        on_phase(Phase::LoadRequest);
         match self.backend.load_model(&target.id) {
-            Ok(()) => match self.confirm_loaded(&target.id, None) {
-                Ok(snapshot) => Ok(SwitchOutcome::Switched {
-                    previous,
-                    target: target.id,
-                    snapshot,
-                }),
-                Err(confirm) => Err(failure(
-                    Phase::LoadConfirm,
-                    FailureKind::Unconfirmed,
-                    confirm.detail,
-                    confirm.last_confirmed.or(last_confirmed),
-                )),
-            },
+            Ok(()) => {
+                on_phase(Phase::LoadConfirm);
+                match self.confirm_loaded(&target.id, None) {
+                    Ok(snapshot) => Ok(SwitchOutcome::Switched {
+                        previous,
+                        target: target.id,
+                        snapshot,
+                    }),
+                    Err(confirm) => Err(failure(
+                        Phase::LoadConfirm,
+                        FailureKind::Unconfirmed,
+                        confirm.detail,
+                        confirm.last_confirmed.or(last_confirmed),
+                    )),
+                }
+            }
             Err(BackendError::Timeout(detail)) => {
                 let context = format!(
                     "Lade-Anfrage für '{}' lief in eine Zeitüberschreitung ({detail})",
                     target.id
                 );
+                on_phase(Phase::LoadConfirm);
                 match self.confirm_loaded(&target.id, Some(&context)) {
                     Ok(snapshot) => Ok(SwitchOutcome::Switched {
                         previous,

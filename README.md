@@ -5,9 +5,10 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Routers **DeepThought**
 Bedarf: ein Bibliothekskern mit dünnem CLI, kein Verwaltungsdienst, kein
 Webfrontend und kein Proxy.
 
-**Stand:** Meilenstein 1 ist umgesetzt: `deepthought status` und
-`deepthought switch <MODELL>`. SSH-TUI, Telemetrie und Konfigurationsbearbeitung
-sind spätere Meilensteine.
+**Stand:** Meilensteine 1 und 2 sind umgesetzt: `deepthought status`,
+`deepthought switch <MODELL>` und die interaktive SSH-TUI
+`deepthought tui` (`ratatui`). Telemetrie und Konfigurationsbearbeitung sind
+spätere Meilensteine.
 
 ## Sicherheits- und Verhaltensregeln
 
@@ -60,6 +61,7 @@ Das Binary liegt danach unter `target/release/deepthought`.
 ```text
 deepthought [OPTIONEN] status
 deepthought [OPTIONEN] switch <MODELL>
+deepthought [OPTIONEN] tui
 ```
 
 | Option | Standard | Bedeutung |
@@ -83,6 +85,9 @@ deepthought --api-key-file /etc/llm/llama.env status
 
 # Modellwechsel mit denselben Optionen
 deepthought --api-key-file /etc/llm/llama.env switch qwen3-8b
+
+# Interaktive TUI (benötigt stdin und stdout an einem Terminal, z. B. per SSH)
+deepthought --api-key-file /etc/llm/llama.env tui
 ```
 
 Modellnamen sind nicht fest verdrahtet. Als Ziel werden exakte Modell-IDs und
@@ -126,6 +131,36 @@ Ablauf und Fehlerphasen:
    unerwartet aktives anderes Modell bricht sofort ab; ein abweichender oder
    unbekannter Endzustand läuft in den Timeout.
 
+### `tui`
+
+Startet eine interaktive Terminal-Oberfläche für denselben Bestand und
+dieselben bestätigten Modellwechsel wie das CLI. Sie verweigert den Start mit
+Exitcode `2`, wenn `stdin` oder `stdout` kein Terminal ist; diese Prüfung
+erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
+
+- Status und Modellbestand werden im Hintergrund geladen und im Leerlauf
+  regelmäßig aktualisiert; die Oberfläche bleibt während Netzwerk- und
+  Wechselarbeit bedienbar.
+- Navigation: `↑`/`↓` oder `j`/`k`, `Seite auf`/`Seite ab`, `Pos1`/`Ende`.
+  `r` oder `F5` aktualisiert sofort, `q`/`Esc` beendet (außer während eines
+  Wechsels oder Dialogs).
+- `Enter` öffnet für das ausgewählte Modell einen Bestätigungsdialog mit Ziel,
+  Zustand und geplanter Aktion. `y`/`Enter` startet den Wechsel, `n`/`Esc`
+  bricht ohne Änderung ab. Erst diese ausdrückliche Bestätigung ruft
+  zustandsändernde Endpunkte auf.
+- Der Wechsel läuft in einem Hintergrundthread über dieselbe `Manager`-Logik
+  und dieselbe prozessübergreifende Wechselsperre wie das CLI. Ein laufender
+  Wechsel zeigt Ziel, aktuelle Phase und Laufzeit und kann nicht durch Tastatur
+  abgebrochen oder beendet werden; das Ergebnis wird nach bestätigtem
+  Endzustand angezeigt.
+- Nach Statusfehlern bleibt der letzte bekannte Bestand sichtbar, wird aber
+  deutlich als `Status unbekannt` gekennzeichnet; ein Wechsel ist dann erst
+  nach erfolgreicher Aktualisierung wieder möglich. Fehlschläge nennen Phase
+  und zuletzt bestätigten Zustand. Ein bereits geladenes Ziel wird als
+  „nichts geändert“ gemeldet.
+- Terminal-/Laufzeitfehler der TUI führen zu Exitcode `2`; das Terminal wird
+  beim Beenden wiederhergestellt. Es wird keine eigene Async-Runtime verwendet.
+
 ### Exitcodes
 
 | Code | Bedeutung |
@@ -161,14 +196,16 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 
 | Datei | Aufgabe |
 | --- | --- |
-| `src/app.rs` | Domänentypen, `RouterBackend`-Trait, `Clock`-Trait, Status- und Wechselorchestrierung; kein HTTP, keine UI |
+| `src/app.rs` | Domänentypen, `RouterBackend`-Trait, `Clock`-Trait, Status- und Wechselorchestrierung inklusive optionaler Phasenmeldung; kein HTTP, keine UI |
 | `src/router.rs` | `HttpRouter` mit `reqwest::blocking` und `serde`; kapselt Endpunkte, JSON-Vertrag und Fehlerabbildung |
-| `src/cli.rs` | Argumente, API-Key-Quelle, Wechselsperre, Formatierung und Exitcodes |
+| `src/cli.rs` | Argumente, API-Key-Quelle, gemeinsame Statusformatierung und Exitcodes |
+| `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
+| `src/tui.rs` | `ratatui`-Oberfläche, Zustandsmaschine, Hintergrund-Worker für Status/Wechsel und Terminal-Ereignisschleife |
 | `src/main.rs` | Dünner Einstieg |
 
-Die Module `telemetry`, `config` und `tui` werden erst angelegt, wenn die
-jeweilige Funktion umgesetzt wird. TUI und spätere Benchmark-/Testläufe sollen
-dieselbe Verwaltungslogik (`app`) wie das CLI verwenden.
+Die Module `telemetry` und `config` werden erst angelegt, wenn die jeweilige
+Funktion umgesetzt wird. TUI und spätere Benchmark-/Testläufe verwenden
+dieselbe Verwaltungslogik (`app`) wie das CLI.
 
 ## Tests
 
@@ -184,11 +221,16 @@ und benötigen keine Zugangsdaten:
   Methoden, JSON-Körpern, Bearer-Header, Fehlerabbildung, Timeout, ungültiger
   Antworten und Redaktion des API-Keys.
 - `tests/cli_tests.rs`: End-to-End-Aufrufe des Binaries mit synthetischem
-  Router, API-Key-Datei, Exitcodes, Ausgabe und eigener Wechselsperre.
+  Router, API-Key-Datei, Exitcodes, Ausgabe, eigener Wechselsperre und
+  Nicht-Terminal-Prüfung der TUI.
+- Unit-Tests in `src/tui.rs`: Zustandsmaschine, Tastatursteuerung,
+  Bestätigungs-/Fortschrittsdialoge, Statusfehler, veraltete Refresh-Antworten,
+  Darstellung mit `TestBackend` sowie Hintergrund-Worker mit Fake-Backend.
+- Unit-Tests in `src/lock.rs`: gegenseitiger Ausschluss, Freigabe und private
+  Dateirechte.
 
 ## Später geplante Meilensteine
 
-- **SSH-TUI** mit `ratatui` auf derselben `app`-Logik.
 - **Telemetrie** (z. B. Auslastung, Speicher, Laufzeit) ohne dauerhaften Dienst.
 - **Konfiguration** anzeigen und formatwahrend bearbeiten; Dienst- und
   Produktivkonfiguration werden nicht eigenmächtig geändert oder neu gestartet.

@@ -1,11 +1,11 @@
-//! Dünnes CLI: Argumente, API-Key-Quelle, eigene Wechselsperre, Ausgabe und Exitcodes.
+//! Dünnes CLI: Argumente, API-Key-Quelle, Formatierung und Exitcodes.
 
 use std::env;
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -14,7 +14,9 @@ use crate::app::{
     FailureKind, Manager, ModelState, Snapshot, SwitchFailure, SwitchOptions, SwitchOutcome,
     SystemClock,
 };
+use crate::lock::{LockError, SwitchLock};
 use crate::router::HttpRouter;
+use crate::tui::{self, TuiOptions};
 
 pub const EXIT_OK: u8 = 0;
 pub const EXIT_CONFIG: u8 = 2;
@@ -97,6 +99,8 @@ pub enum Command {
         #[arg(value_name = "MODELL")]
         model: String,
     },
+    /// Interaktive Terminal-Oberfläche für Status und bestätigte Modellwechsel
+    Tui,
 }
 
 pub fn run() -> ExitCode {
@@ -116,6 +120,11 @@ fn execute(cli: Cli) -> u8 {
         && model.trim().is_empty()
     {
         eprintln!("Ungültiger Modellname: darf nicht leer sein.");
+        return EXIT_CONFIG;
+    }
+
+    if matches!(&cli.command, Command::Tui) && !tui::terminal_is_interactive() {
+        eprintln!("{}", tui::NOT_INTERACTIVE_MESSAGE);
         return EXIT_CONFIG;
     }
 
@@ -202,6 +211,21 @@ fn execute(cli: Cli) -> u8 {
                 }
             }
         }
+        Command::Tui => {
+            let router_url = cli.url.clone();
+            let tui_options = TuiOptions {
+                router_url,
+                switch: options,
+                refresh_interval: Duration::from_secs(5),
+            };
+            match tui::run(Arc::new(router), tui_options) {
+                Ok(()) => EXIT_OK,
+                Err(message) => {
+                    eprintln!("TUI-Fehler: {message}");
+                    EXIT_CONFIG
+                }
+            }
+        }
     }
 }
 
@@ -229,7 +253,7 @@ fn print_failure(failure: &SwitchFailure) {
 
 fn format_last_state(snapshot: Option<&Snapshot>) -> String {
     match snapshot {
-        Some(snapshot) => summarize(snapshot),
+        Some(snapshot) => summarize_snapshot(snapshot),
         None => "Status unbekannt (keine erfolgreiche Statusabfrage)".to_owned(),
     }
 }
@@ -256,11 +280,11 @@ fn format_inventory(snapshot: &Snapshot) -> String {
             output.push('\n');
         }
     }
-    let _ = writeln!(output, "Status: {}", summarize(snapshot));
+    let _ = writeln!(output, "Status: {}", summarize_snapshot(snapshot));
     output
 }
 
-fn summarize(snapshot: &Snapshot) -> String {
+pub(crate) fn summarize_snapshot(snapshot: &Snapshot) -> String {
     let active = snapshot.active_models();
     match active.as_slice() {
         [] => "Kein Modell geladen".to_owned(),
@@ -283,7 +307,7 @@ fn summarize(snapshot: &Snapshot) -> String {
     }
 }
 
-fn describe_unknown(snapshot: &Snapshot) -> String {
+pub(crate) fn describe_unknown(snapshot: &Snapshot) -> String {
     snapshot
         .unknown_models()
         .iter()
@@ -426,105 +450,6 @@ fn parse_dotenv_value(raw: &str) -> Result<String, &'static str> {
             .unwrap_or_default()
             .trim_end()
             .to_owned())
-    }
-}
-
-enum LockError {
-    Busy,
-    Io(String),
-}
-
-/// Prozessübergreifende, nicht blockierende Sperre nur für eigene Wechsel.
-struct SwitchLock {
-    file: File,
-}
-
-impl SwitchLock {
-    fn acquire() -> Result<Self, LockError> {
-        let directory = lock_directory()?;
-        Self::acquire_in(&directory)
-    }
-
-    fn acquire_in(directory: &Path) -> Result<Self, LockError> {
-        create_private_dir(directory).map_err(LockError::Io)?;
-        let path = directory.join("switch.lock");
-        let mut options = OpenOptions::new();
-        options.create(true).truncate(false).read(true).write(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let file = options.open(&path).map_err(|error| {
-            LockError::Io(format!(
-                "Sperrdatei '{}' kann nicht geöffnet werden: {error}",
-                path.display()
-            ))
-        })?;
-        match fs2::FileExt::try_lock_exclusive(&file) {
-            Ok(()) => Ok(Self { file }),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Err(LockError::Busy),
-            Err(error) => Err(LockError::Io(format!(
-                "Sperrdatei '{}' kann nicht gesperrt werden: {error}",
-                path.display()
-            ))),
-        }
-    }
-}
-
-impl Drop for SwitchLock {
-    fn drop(&mut self) {
-        let _ = fs2::FileExt::unlock(&self.file);
-    }
-}
-
-fn lock_directory() -> Result<PathBuf, LockError> {
-    if let Some(runtime) = env::var_os("XDG_RUNTIME_DIR")
-        && !runtime.is_empty()
-    {
-        return Ok(PathBuf::from(runtime).join("deepthought"));
-    }
-    if let Some(home) = env::var_os("HOME")
-        && !home.is_empty()
-    {
-        return Ok(PathBuf::from(home).join(".cache").join("deepthought"));
-    }
-    Err(LockError::Io(
-        "Weder XDG_RUNTIME_DIR noch HOME gesetzt; Sperrdatei kann nicht angelegt werden."
-            .to_owned(),
-    ))
-}
-
-fn create_private_dir(directory: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(directory)
-            .map_err(|error| {
-                format!(
-                    "Sperrverzeichnis '{}' kann nicht angelegt werden: {error}",
-                    directory.display()
-                )
-            })?;
-        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).map_err(|error| {
-            format!(
-                "Rechte des Sperrverzeichnisses '{}' können nicht gesetzt werden: {error}",
-                directory.display()
-            )
-        })?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(directory).map_err(|error| {
-            format!(
-                "Sperrverzeichnis '{}' kann nicht angelegt werden: {error}",
-                directory.display()
-            )
-        })
     }
 }
 
