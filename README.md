@@ -9,9 +9,12 @@ Webfrontend und kein Proxy.
 `deepthought status`, `deepthought switch <MODELL>`, die interaktive SSH-TUI
 `deepthought tui` (`ratatui`, inklusive bestätigtem Modellwechsel) und eine
 lokale Tool-Konfigurationsdatei mit API-Key und Pfaden (`deepthought config`;
-`status` nutzt den Schlüssel aus der Konfigurationsdatei). Einzelheiten zur
-Abnahme stehen in [docs/abnahme.md](docs/abnahme.md). Telemetrie und die
-Bearbeitung von `models.ini` bzw. `opencode.jsonc` sind spätere Meilensteine.
+`status` nutzt den Schlüssel aus der Konfigurationsdatei). Meilenstein 4 ist
+umgesetzt und automatisiert geprüft: `deepthought models ...` und
+`deepthought opencode ...` zeigen die konfigurierten Dateien an und bearbeiten
+sie formatwahrend; die Live-Abnahme an den produktiven Dateien steht noch aus.
+Einzelheiten zur Abnahme stehen in [docs/abnahme.md](docs/abnahme.md).
+Telemetrie ist ein späterer Meilenstein.
 
 ## Sicherheits- und Verhaltensregeln
 
@@ -45,6 +48,12 @@ Bearbeitung von `models.ini` bzw. `opencode.jsonc` sind spätere Meilensteine.
   `$XDG_CONFIG_HOME/deepthought/config.toml` bzw.
   `~/.config/deepthought/config.toml`.
 - Es werden keine Redirects und keine HTTP-Proxys verwendet.
+- `models` und `opencode` benötigen weder API-Key noch HTTP. Sensible Werte
+  (z. B. `api_key`, `apiKey`, `token`, `secret`, `password`) werden bei `show`
+  und `get` maskiert und bei `set` nur über `--stdin` angenommen, nie als
+  Argument oder in Ausgaben. Änderungen erfolgen atomar und bewahren
+  Dateirechte sowie Kommentare, Leerzeilen und Zeilenenden; JSONC behält
+  Kommentare, Einrückung und Reihenfolge der übrigen Felder.
 
 ## Voraussetzungen
 
@@ -76,6 +85,8 @@ deepthought [OPTIONEN] status
 deepthought [OPTIONEN] switch <MODELL>
 deepthought [OPTIONEN] tui
 deepthought [OPTIONEN] config
+deepthought [OPTIONEN] models <show|get|set|unset> ...
+deepthought [OPTIONEN] opencode <show|get|set|unset> ...
 ```
 
 | Option | Standard | Bedeutung |
@@ -143,6 +154,58 @@ Gibt die geladene Konfigurationsdatei, die Quelle des API-Keys (ohne dessen
 Wert), den aufgelösten Pfad zu `models_ini` und den zu `opencode_jsonc` aus.
 Das Kommando benötigt keinen API-Key und sendet keine HTTP-Anfrage; ohne
 Konfigurationsdatei meldet es die Felder als nicht konfiguriert.
+
+### `models` und `opencode`
+
+Bearbeiten die in der Tool-Konfiguration gesetzten Pfade `models_ini` bzw.
+`opencode_jsonc`; ohne konfigurierten Pfad oder bei ungültiger Datei endet das
+Kommando mit Exitcode `2`. Es wird kein API-Key benötigt und keine HTTP-Anfrage
+gesendet. Fehlermeldungen enthalten keine Dateiinhalte oder Schlüsselwerte.
+
+```bash
+deepthought models show
+deepthought models get <SEKTION> <SCHLÜSSEL>
+deepthought models set <SEKTION> <SCHLÜSSEL> <WERT>
+deepthought models set <SEKTION> <SCHLÜSSEL> --stdin
+deepthought models unset <SEKTION> <SCHLÜSSEL>
+
+deepthought opencode show
+deepthought opencode get <JSON-POINTER>
+deepthought opencode set <JSON-POINTER> <WERT>
+deepthought opencode set <JSON-POINTER> --stdin
+deepthought opencode unset <JSON-POINTER>
+```
+
+- **`models`**: Die llama.cpp-INI-Grammatik (`common/preset.cpp` des geprüften
+  `b12977`) wird formatwahrend gelesen und bearbeitet. Kommentare mit `;` oder
+  `#`, Leerzeilen, Leerzeichen um `=`, Inline-Kommentare und CRLF/LF/CR bleiben
+  erhalten. Schlüssel vor der ersten Sektion gehören zur Sektion `default`
+  (z. B. `version`), `[*]` ist die globale Sektion. `set` ändert nur den Wert
+  einer vorhandenen Zeile oder fügt Schlüssel beziehungsweise eine neue Sektion
+  am passenden Ende hinzu; `unset` entfernt die Schlüsselzeile. Doppelte
+  Schlüssel werden als mehrdeutig abgelehnt (Exitcode `2`), statt still eine
+  Zeile zu ändern. Werte dürfen keine Zeilenumbrüche, Steuerzeichen, `;` oder
+  `#` enthalten (für `#`/`;` gibt es in der INI-Grammatik keine Escapes).
+- **`opencode`**: Die JSONC-Datei wird mit Kommentaren und abschließenden Kommas
+  akzeptiert; JSON-Pointer adressieren Felder und Array-Indizes (z. B.
+  `/provider/llama/models/qwen3-8b/name`, `~0` für `~`, `~1` für `/`). Ein
+  fehlendes Objektfeld wird angelegt; Array-Elemente lassen sich ersetzen oder
+  am Ende anhängen, nicht über die Länge hinaus setzen. Bei `set` wird das
+  Argument als JSON-Wert interpretiert, wenn es gültiges JSON ist (`true`,
+  `16384`, `"text"`, `{...}`), sonst als Zeichenkette; mit `--stdin` wird immer
+  eine Zeichenkette gelesen. Änderungen laufen über den JSONC-CST und erhalten
+  Kommentare, Einrückung und die übrigen Felder; neu angelegte Objekte werden
+  mehrzeilig formatiert.
+- **Geheimnisschutz**: `show` und `get` ersetzen Werte sensibler Schlüssel durch
+  `<redacted>`. `get` maskiert außerdem Container, die sensible Felder enthalten,
+  und Pfade unterhalb eines sensiblen Pfadsegments. Bei `set` auf sensible
+  Schlüssel ist `--stdin` Pflicht; der Wert erscheint weder in Argumenten noch in
+  Ausgaben, Erfolgsmeldungen oder Fehlern. `unset` ist auch für sensible
+  Schlüssel erlaubt.
+- **Schreiben**: Nur bei tatsächlicher Änderung wird die Datei atomar über eine
+  temporäre Datei im selben Verzeichnis ersetzt; Dateirechte bleiben erhalten,
+  symbolische Links werden auf ihr Ziel aufgelöst. Vor dem Schreiben wird die
+  geänderte JSONC-Datei erneut als gültiges JSONC geparst.
 
 Modellnamen sind nicht fest verdrahtet. Als Ziel werden exakte Modell-IDs und
 Aliase aus `GET /models` akzeptiert; der Router-Aufruf verwendet die kanonische
@@ -225,6 +288,7 @@ erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
 | `4` | Zielmodell unbekannt oder mehrdeutig |
 | `5` | Modellwechsel nicht bestätigt bzw. ungültiger Ausgangszustand |
 | `6` | Ein eigener Modellwechsel läuft bereits |
+| `7` | Angegebener Eintrag in `models.ini` oder `opencode.jsonc` nicht gefunden |
 
 Bei Fehlern im Wechsel erscheinen `Fehler in Phase <Phase>: <Detail>` und
 `Zuletzt bestätigter Zustand: <Zusammenfassung>` auf `stderr`.
@@ -253,6 +317,9 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | `src/app.rs` | Domänentypen, `RouterBackend`-Trait, `Clock`-Trait, Status- und Wechselorchestrierung inklusive optionaler Phasenmeldung; kein HTTP, keine UI |
 | `src/router.rs` | `HttpRouter` mit `reqwest::blocking` und `serde`; kapselt Endpunkte, JSON-Vertrag und Fehlerabbildung |
 | `src/config.rs` | Tool-Konfiguration (TOML), Standardpfad, Pfadauflösung (absolut, relativ, `~/`), Rechteprüfung und schlüsselgeschützte Fehlerausgaben |
+| `src/edit.rs` | Gemeinsame Helfer für Dateibearbeitung: sensibler Schlüsselabgleich, Lesen/Schreiben mit erhaltenen Dateirechten und atomarem Ersetzen, `stdin`-Wert |
+| `src/models_ini.rs` | Formatwahrendes INI-Lesen/-Bearbeiten gemäß llama.cpp `b12977` inklusive Sektionen, Kommentaren und Maskierung |
+| `src/opencode.rs` | JSONC-Lesen/-Bearbeiten über den CST (`jsonc-parser`), JSON-Pointer, Typinterpretation und Maskierung sensibler Felder |
 | `src/cli.rs` | Argumente, API-Key-Quelle, gemeinsame Statusformatierung und Exitcodes |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
 | `src/tui.rs` | `ratatui`-Oberfläche, Zustandsmaschine, Hintergrund-Worker für Status/Wechsel und Terminal-Ereignisschleife |
@@ -276,8 +343,12 @@ und benötigen keine Zugangsdaten:
   Methoden, JSON-Körpern, Bearer-Header, Fehlerabbildung, Timeout, ungültiger
   Antworten und Redaktion des API-Keys.
 - `tests/cli_tests.rs`: End-to-End-Aufrufe des Binaries mit synthetischem
-  Router, API-Key-Datei, Exitcodes, Ausgabe, eigener Wechselsperre und
-  Nicht-Terminal-Prüfung der TUI.
+  Router, API-Key-Datei, Exitcodes, Ausgabe, eigener Wechselsperre,
+  Nicht-Terminal-Prüfung der TUI sowie `models`-/`opencode`-Bearbeitung mit
+  synthetischen Dateien (Format-/Rechteerhalt, Maskierung, `--stdin`).
+- Unit-Tests in `src/models_ini.rs`, `src/opencode.rs` und `src/edit.rs`:
+  INI-Grammatik und Sektionen, JSONC-Pointer und CST-Erhalt, Maskierung und
+  Erkennung sensibler Schlüssel.
 - Unit-Tests in `src/tui.rs`: Zustandsmaschine, Tastatursteuerung,
   Bestätigungs-/Fortschrittsdialoge, Statusfehler, veraltete Refresh-Antworten,
   Darstellung mit `TestBackend` sowie Hintergrund-Worker mit Fake-Backend.
@@ -290,13 +361,11 @@ und benötigen keine Zugangsdaten:
 ## Später geplante Meilensteine
 
 - **Telemetrie** (z. B. Auslastung, Speicher, Laufzeit) ohne dauerhaften Dienst.
-- **Konfigurationsbearbeitung** der konfigurierten `models.ini` und
-  `opencode.jsonc` anzeigen und formatwahrend bearbeiten; Dienst- und
-  Produktivkonfiguration werden nicht eigenmächtig geändert oder neu gestartet.
 
 ## Abnahme
 
 Der aktuelle Abnahmestand (automatisierte Prüfung sowie lesende, wechselnde,
 TUI- und Konfigurationsprüfungen am echten Router) ist in
 [docs/abnahme.md](docs/abnahme.md) festgehalten. Weitere zustandsändernde
-Aufrufe gegen den echten Router erfolgen nur nach ausdrücklicher Freigabe.
+Aufrufe gegen den echten Router sowie Änderungen an den produktiven Dateien
+`models.ini` und `opencode.jsonc` erfolgen nur nach ausdrücklicher Freigabe.

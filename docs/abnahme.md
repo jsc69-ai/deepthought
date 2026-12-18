@@ -1,16 +1,17 @@
-# Abnahme – Meilensteine 1 bis 3
+# Abnahme – Meilensteine 1 bis 4
 
 Diese Abnahme wird nur nach ausdrücklicher Freigabe durchgeführt. Automatisierte
 Tests (`cargo test`) benötigen weder GPU noch echten Router und sind separat
 bereits ausgeführt. Der echte Router wird in folgenden Stufen geprüft; jede
-zustandsändernde Stufe braucht eine eigene Freigabe.
+zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
+`models.ini` beziehungsweise `opencode.jsonc` braucht eine eigene Freigabe.
 
 ## Stand der Abnahme (18.12.2026)
 
 - **Automatisierte Prüfung:** `cargo fmt --check`,
-  `cargo clippy --all-targets -- -D warnings`, `cargo test` (95 Tests) und
-  `cargo build --release` erfolgreich; Tests nutzen ausschließlich Fakes und
-  lokale synthetische Stubs.
+  `cargo clippy --all-targets -- -D warnings`, `cargo test` (114 Tests) und
+  `cargo build --release` erfolgreich; Tests nutzen ausschließlich Fakes,
+  lokale synthetische Stubs und synthetische Temporärdateien.
 - **Milestone 1 (CLI):** Am echten Router erfolgreich geprüft: `status`,
   unbekanntes Ziel (Exitcode `4`), bereits geladenes Ziel (Exitcode `0`, keine
   Änderung) und ein bestätigter Modellwechsel mit anschließender
@@ -26,10 +27,16 @@ zustandsändernde Stufe braucht eine eigene Freigabe.
   `api_key` der Konfigurationsdatei, wurde nicht ausgegeben, und die Pfade zu
   `models.ini` sowie `opencode_jsonc` (inklusive `~/`-Auflösung) wurden korrekt
   angezeigt.
+- **Milestone 4 (Dateianzeige und -bearbeitung):** umgesetzt und automatisiert
+  geprüft (`models`/`opencode` mit `show`, `get`, `set`, `unset`, Maskierung,
+  `--stdin` für sensible Werte, Format- und Rechteerhalt, atomares Schreiben).
+  Die produktiven Dateien wurden dafür nicht gelesen oder verändert; die
+  Live-Abnahme steht noch aus (siehe Abschnitt 6).
 - Noch nicht live geprüft (nur automatisiert bzw. optionale Abnahmeschritte):
-  Fehler- und Timeout-Pfade gegen den echten Dienst sowie die weiteren
-  optionalen TUI-/Konfigurationsprüfpunkte unten. Zustandsändernde Aufrufe
-  erfolgen weiterhin nur nach ausdrücklicher Freigabe.
+  Fehler- und Timeout-Pfade gegen den echten Dienst, die weiteren optionalen
+  TUI-/Konfigurationsprüfpunkte unten sowie die Dateianzeige/-bearbeitung.
+  Zustandsändernde Aufrufe und Änderungen an produktiven Dateien erfolgen
+  weiterhin nur nach ausdrücklicher Freigabe.
 
 ## Sicherheitsrahmen
 
@@ -39,8 +46,10 @@ zustandsändernde Stufe braucht eine eigene Freigabe.
   Tool-Konfigurationsdatei oder `LLAMA_API_KEY` bereitgestellt. Eine
   Konfigurationsdatei mit `api_key` muss `chmod 600` haben; in Git liegt nur die
   schlüsselfreie Vorlage `config.example.toml`.
-- Keine Änderungen an Dienst, Konfiguration, `models.ini` oder Start/Neustart
-  des Routers.
+- Keine Änderungen an Dienst, Konfiguration, `models.ini`, `opencode.jsonc`
+  oder Start/Neustart des Routers ohne ausdrückliche Freigabe. Die
+  `models`-/`opencode`-Befehle werden für die Abnahme zunächst nur auf
+  synthetischen Kopien/Temporärdateien mit eigener `--config` ausgeführt.
 - Bei unerwartetem Verhalten abbrechen und den beobachteten Zustand melden;
   nichts wiederholt laden oder entladen.
 - Parallele fremde Anfragen (z. B. Open WebUI) dürfen nicht absichtlich
@@ -196,7 +205,50 @@ Erwartung:
   `~/.config/deepthought/config.toml`); lokale `config.toml` im Repository ist
   durch `.gitignore` ausgeschlossen.
 
-## 6. Abschluss
+## 6. Dateianzeige und -bearbeitung (synthetische Dateien; produktive Dateien nur nach Freigabe)
+
+Automatisiert abgedeckt sind `show`, `get`, `set`, `unset`, Maskierung sensibler
+Werte, `--stdin`-Pflicht, Format-/Rechteerhalt, atomares Schreiben und
+Fehlerfälle (Exitcode `2` bei unkonfiguriertem Pfad/ungültiger Datei, `7` bei
+fehlendem Eintrag). Für eine manuelle Prüfung ohne Berührung der produktiven
+Dateien:
+
+```bash
+# Temporäre Kopien anlegen (Originale werden nicht gelesen oder verändert)
+work="$(mktemp -d)"
+cp -- /opt/llm/models/models.ini "$work/models.ini"
+cp -- "$HOME/.config/opencode/opencode.jsonc" "$work/opencode.jsonc"
+cat > "$work/config.toml" <<EOF
+models_ini = "$work/models.ini"
+opencode_jsonc = "$work/opencode.jsonc"
+EOF
+chmod 600 "$work/config.toml"
+
+deepthought --config "$work/config.toml" models show
+deepthought --config "$work/config.toml" opencode show
+```
+
+Hinweis: Das Kopieren der produktiven Dateien setzt eine ausdrückliche Freigabe
+voraus; ohne diese nur mit vollständig synthetischen Beispieldateien testen.
+Erwartung:
+
+- `show` zeigt Kommentare und Struktur; sensible Werte wie `api-key`, `apiKey`,
+  `token`, `secret` oder `password` erscheinen als `<redacted>`, nie im
+  Klartext. Kein API-Key wird benötigt, keine HTTP-Anfrage gesendet.
+- `get <SEKTION> <SCHLÜSSEL>` beziehungsweise `get <JSON-POINTER>` liefert den
+  Wert; fehlende Einträge enden mit Exitcode `7`.
+- `set`/`unset` ändern nur die betroffene Stelle; Kommentare, Leerzeilen,
+  Leerzeichen, Zeilenenden, JSONC-Einrückung und übrige Felder bleiben erhalten,
+  Dateirechte bleiben gleich. Sensible Werte werden nur mit `--stdin`
+  angenommen; der Wert erscheint nicht in Ausgabe oder Fehlern.
+- Ungültige INI-/JSONC-Dateien enden mit Exitcode `2`, ohne Dateiinhalte in der
+  Fehlermeldung auszugeben.
+- Produktive `models.ini` oder `opencode.jsonc` werden für diese Prüfung nicht
+  geändert. Ein Test an den produktiven Dateien (mit vorheriger Sicherung und
+  separater Freigabe) ist ein eigener Abnahmeschritt; ein Neustart des Routers
+  gehört nicht dazu.
+
+## 7. Abschluss
 
 - Ergebnisse, Exitcodes und Abweichungen dokumentieren.
 - Keine Secrets in Protokollen oder Commits.

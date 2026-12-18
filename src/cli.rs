@@ -15,7 +15,12 @@ use crate::app::{
     SystemClock,
 };
 use crate::config::Config;
+use crate::edit::{
+    FileEditError, is_sensitive_key, read_stdin_value, read_text, write_text_preserving_format,
+};
 use crate::lock::{LockError, SwitchLock};
+use crate::models_ini;
+use crate::opencode;
 use crate::router::HttpRouter;
 use crate::tui::{self, TuiOptions};
 
@@ -25,6 +30,7 @@ pub const EXIT_STATUS_UNKNOWN: u8 = 3;
 pub const EXIT_UNKNOWN_TARGET: u8 = 4;
 pub const EXIT_SWITCH_UNCONFIRMED: u8 = 5;
 pub const EXIT_SWITCH_IN_PROGRESS: u8 = 6;
+pub const EXIT_ENTRY_NOT_FOUND: u8 = 7;
 
 const DEFAULT_URL: &str = "http://192.168.178.72:8080";
 
@@ -36,7 +42,8 @@ const DEFAULT_URL: &str = "http://192.168.178.72:8080";
     after_help = "API-Key: --api-key-file hat Vorrang vor api_key in der Konfigurationsdatei,\n\
                   danach gilt die Umgebungsvariable LLAMA_API_KEY.\n\
                   Exitcodes: 0 Erfolg, 2 ungültige Argumente/Konfiguration, 3 Status unbekannt,\n\
-                  4 Zielmodell unbekannt, 5 Modellwechsel nicht bestätigt, 6 eigener Wechsel läuft bereits."
+                  4 Zielmodell unbekannt, 5 Modellwechsel nicht bestätigt, 6 eigener Wechsel läuft bereits,\n\
+                  7 Eintrag in models.ini/opencode.jsonc nicht gefunden."
 )]
 pub struct Cli {
     /// Basis-URL des Routers
@@ -109,6 +116,93 @@ pub enum Command {
     Tui,
     /// Wirksame Tool-Konfiguration ohne API-Key-Wert anzeigen
     Config,
+    /// Konfigurierte models.ini anzeigen oder formatwahrend bearbeiten
+    Models {
+        #[command(subcommand)]
+        command: ModelsCommand,
+    },
+    /// Konfigurierte opencode.jsonc anzeigen oder formatwahrend bearbeiten
+    Opencode {
+        #[command(subcommand)]
+        command: OpencodeCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ModelsCommand {
+    /// Datei anzeigen (sensible Werte maskiert)
+    Show,
+    /// Wert eines Schlüssels anzeigen (sensible Werte maskiert)
+    Get {
+        /// Sektionsname, z. B. [*] oder ein Modellname
+        #[arg(value_name = "SEKTION")]
+        section: String,
+        /// Schlüsselname in der Sektion
+        #[arg(value_name = "SCHLÜSSEL")]
+        key: String,
+    },
+    /// Wert setzen oder Schlüssel beziehungsweise Sektion anlegen
+    Set {
+        /// Sektionsname, z. B. [*] oder ein Modellname
+        #[arg(value_name = "SEKTION")]
+        section: String,
+        /// Schlüsselname in der Sektion
+        #[arg(value_name = "SCHLÜSSEL")]
+        key: String,
+        /// Neuer Wert; bei sensiblen Schlüsseln nur über --stdin
+        #[arg(
+            value_name = "WERT",
+            required_unless_present = "stdin",
+            conflicts_with = "stdin"
+        )]
+        value: Option<String>,
+        /// Wert von stdin lesen (bei sensiblen Schlüsseln Pflicht)
+        #[arg(long)]
+        stdin: bool,
+    },
+    /// Schlüssel samt Zeile entfernen
+    Unset {
+        /// Sektionsname, z. B. [*] oder ein Modellname
+        #[arg(value_name = "SEKTION")]
+        section: String,
+        /// Schlüsselname in der Sektion
+        #[arg(value_name = "SCHLÜSSEL")]
+        key: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OpencodeCommand {
+    /// Datei anzeigen (sensible Werte maskiert)
+    Show,
+    /// Wert an einem JSON-Pointer anzeigen (sensible Werte maskiert)
+    Get {
+        /// JSON-Pointer, z. B. /provider/llama/models/qwen3-8b/name
+        #[arg(value_name = "JSON-POINTER")]
+        pointer: String,
+    },
+    /// Wert setzen oder Objektfeld anlegen
+    Set {
+        /// JSON-Pointer, z. B. /provider/llama/models/qwen3-8b/name
+        #[arg(value_name = "JSON-POINTER")]
+        pointer: String,
+        /// Gültiger JSON-Wert (true, 123, "text", {...}) oder Zeichenkette; bei sensiblen Feldern nur über --stdin
+        #[arg(
+            value_name = "WERT",
+            required_unless_present = "stdin",
+            conflicts_with = "stdin"
+        )]
+        value: Option<String>,
+        /// Wert als Zeichenkette von stdin lesen (bei sensiblen Feldern Pflicht)
+        #[arg(long)]
+        stdin: bool,
+    },
+    /// Objektfeld oder Array-Element entfernen
+    Unset {
+        /// JSON-Pointer, z. B. /provider/llama/models/qwen3-8b/name
+        #[arg(value_name = "JSON-POINTER")]
+        pointer: String,
+    },
 }
 
 pub fn run() -> ExitCode {
@@ -147,6 +241,13 @@ fn execute(cli: Cli) -> u8 {
     if matches!(&cli.command, Command::Config) {
         print_config_summary(&config, &cli);
         return EXIT_OK;
+    }
+
+    if let Command::Models { command } = &cli.command {
+        return execute_models(&config, command);
+    }
+    if let Command::Opencode { command } = &cli.command {
+        return execute_opencode(&config, command);
     }
 
     let api_key = match resolve_api_key(&cli, &config) {
@@ -248,6 +349,213 @@ fn execute(cli: Cli) -> u8 {
             }
         }
         Command::Config => unreachable!("config wird vor der API-Key-Auflösung behandelt"),
+        Command::Models { .. } | Command::Opencode { .. } => {
+            unreachable!("Dateibearbeitung wird vor der API-Key-Auflösung behandelt")
+        }
+    }
+}
+
+fn configured_file<'a>(path: Option<&'a PathBuf>, field: &str) -> Result<&'a Path, u8> {
+    match path {
+        Some(path) => Ok(path.as_path()),
+        None => {
+            eprintln!(
+                "Konfigurationsfehler: {field} ist in der Tool-Konfiguration nicht konfiguriert."
+            );
+            Err(EXIT_CONFIG)
+        }
+    }
+}
+
+fn report_file_error(error: FileEditError) -> u8 {
+    match error {
+        FileEditError::Invalid(message) => {
+            eprintln!("Konfigurationsfehler: {message}");
+            EXIT_CONFIG
+        }
+        FileEditError::NotFound(message) => {
+            eprintln!("Nicht gefunden: {message}");
+            EXIT_ENTRY_NOT_FOUND
+        }
+    }
+}
+
+fn commit_file(
+    path: &Path,
+    label: &str,
+    original: &str,
+    updated: &str,
+    success_message: &str,
+) -> u8 {
+    match write_text_preserving_format(path, label, original, updated) {
+        Ok(true) => {
+            println!("{success_message}");
+            EXIT_OK
+        }
+        Ok(false) => {
+            println!("{success_message} (unverändert)");
+            EXIT_OK
+        }
+        Err(error) => report_file_error(error),
+    }
+}
+
+fn value_for_set(
+    raw: Option<&str>,
+    use_stdin: bool,
+    sensitive: bool,
+    field_label: &str,
+) -> Result<(String, bool), FileEditError> {
+    if sensitive && !use_stdin {
+        return Err(FileEditError::Invalid(format!(
+            "Sensible Werte für '{field_label}' werden nur über --stdin gelesen, nicht als Argument."
+        )));
+    }
+    if use_stdin {
+        Ok((read_stdin_value()?, true))
+    } else {
+        Ok((raw.unwrap_or_default().to_owned(), false))
+    }
+}
+
+fn execute_models(config: &Config, command: &ModelsCommand) -> u8 {
+    const LABEL: &str = "models.ini";
+    let path = match configured_file(config.models_ini.as_ref(), "models_ini") {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    let content = match read_text(path, LABEL) {
+        Ok(content) => content,
+        Err(error) => return report_file_error(error),
+    };
+
+    match command {
+        ModelsCommand::Show => match models_ini::show(&content, LABEL) {
+            Ok(shown) => {
+                print!("{shown}");
+                EXIT_OK
+            }
+            Err(error) => report_file_error(error),
+        },
+        ModelsCommand::Get { section, key } => {
+            match models_ini::get(&content, LABEL, section, key) {
+                Ok(value) => {
+                    println!("{value}");
+                    EXIT_OK
+                }
+                Err(error) => report_file_error(error),
+            }
+        }
+        ModelsCommand::Set {
+            section,
+            key,
+            value,
+            stdin,
+        } => {
+            let sensitive = is_sensitive_key(key);
+            let field_label = format!("{section}.{key}");
+            let (value, _from_stdin) =
+                match value_for_set(value.as_deref(), *stdin, sensitive, &field_label) {
+                    Ok(value) => value,
+                    Err(error) => return report_file_error(error),
+                };
+            let updated = match models_ini::set(&content, LABEL, section, key, &value) {
+                Ok(updated) => updated,
+                Err(error) => return report_file_error(error),
+            };
+            commit_file(
+                path,
+                LABEL,
+                &content,
+                &updated,
+                &format!("{LABEL}: {section}.{key} gesetzt (Wert nicht angezeigt)."),
+            )
+        }
+        ModelsCommand::Unset { section, key } => {
+            let updated = match models_ini::unset(&content, LABEL, section, key) {
+                Ok(updated) => updated,
+                Err(error) => return report_file_error(error),
+            };
+            commit_file(
+                path,
+                LABEL,
+                &content,
+                &updated,
+                &format!("{LABEL}: {section}.{key} entfernt."),
+            )
+        }
+    }
+}
+
+fn execute_opencode(config: &Config, command: &OpencodeCommand) -> u8 {
+    const LABEL: &str = "opencode.jsonc";
+    let path = match configured_file(config.opencode_jsonc.as_ref(), "opencode_jsonc") {
+        Ok(path) => path,
+        Err(code) => return code,
+    };
+    let content = match read_text(path, LABEL) {
+        Ok(content) => content,
+        Err(error) => return report_file_error(error),
+    };
+
+    match command {
+        OpencodeCommand::Show => match opencode::show(&content, LABEL) {
+            Ok(shown) => {
+                print!("{shown}");
+                EXIT_OK
+            }
+            Err(error) => report_file_error(error),
+        },
+        OpencodeCommand::Get { pointer } => match opencode::get(&content, LABEL, pointer) {
+            Ok(value) => {
+                println!("{value}");
+                EXIT_OK
+            }
+            Err(error) => report_file_error(error),
+        },
+        OpencodeCommand::Set {
+            pointer,
+            value,
+            stdin,
+        } => {
+            let sensitive = match opencode::pointer_targets_sensitive(pointer, LABEL) {
+                Ok(sensitive) => sensitive,
+                Err(error) => return report_file_error(error),
+            };
+            let (raw_value, from_stdin) =
+                match value_for_set(value.as_deref(), *stdin, sensitive, pointer) {
+                    Ok(value) => value,
+                    Err(error) => return report_file_error(error),
+                };
+            let parsed = match opencode::parse_value(&raw_value, from_stdin) {
+                Ok(value) => value,
+                Err(error) => return report_file_error(error),
+            };
+            let updated = match opencode::set(&content, LABEL, pointer, parsed) {
+                Ok(updated) => updated,
+                Err(error) => return report_file_error(error),
+            };
+            commit_file(
+                path,
+                LABEL,
+                &content,
+                &updated,
+                &format!("{LABEL}: {pointer} gesetzt (Wert nicht angezeigt)."),
+            )
+        }
+        OpencodeCommand::Unset { pointer } => {
+            let updated = match opencode::unset(&content, LABEL, pointer) {
+                Ok(updated) => updated,
+                Err(error) => return report_file_error(error),
+            };
+            commit_file(
+                path,
+                LABEL,
+                &content,
+                &updated,
+                &format!("{LABEL}: {pointer} entfernt."),
+            )
+        }
     }
 }
 

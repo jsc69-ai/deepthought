@@ -1,9 +1,10 @@
 mod common;
 
 use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 use common::{StubResponse, StubServer};
@@ -649,6 +650,326 @@ fn config_errors_exit_two_without_echoing_secret_content() {
     assert!(err.contains("kein gültiges TOML"));
     assert!(!err.contains("synthetic-secret-key"));
     assert!(!stdout(&output).contains("synthetic-secret-key"));
+}
+
+fn output_with_stdin(mut cmd: Command, input: &str) -> Output {
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("CLI konnte nicht gestartet werden");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(input.as_bytes())
+        .expect("stdin schreiben");
+    child.wait_with_output().expect("auf CLI warten")
+}
+
+fn file_tool_command(config_path: &Path, args: &[&str]) -> Command {
+    let mut cmd = binary();
+    cmd.env_remove("LLAMA_API_KEY")
+        .arg("--config")
+        .arg(config_path)
+        .args(args);
+    cmd
+}
+
+#[test]
+fn models_commands_preserve_format_redact_secrets_and_edit_safely() {
+    let directory = TempDir::new().expect("Tempdir");
+    let models_path = directory.path().join("models.ini");
+    let config_path = directory.path().join("config.toml");
+    write_private_config(
+        &config_path,
+        &format!("models_ini = \"{}\"\n", models_path.display()),
+    );
+    let original = "; Kopfkommentar\r\nversion = 1\r\n\r\n[*]\r\nc = 4096\r\napi-key = synthetisches-ini-geheimnis ; inline\r\n\r\n[qwen3-8b]\r\nmodel = /models/qwen.gguf\r\nalias = qwen\r\n";
+    fs::write(&models_path, original).unwrap();
+    fs::set_permissions(&models_path, fs::Permissions::from_mode(0o640)).unwrap();
+
+    let output = output_of(file_tool_command(&config_path, &["models", "show"]));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let out = stdout(&output);
+    assert!(out.contains("; Kopfkommentar\r\n"));
+    assert!(out.contains("api-key = <redacted> ; inline\r\n"));
+    assert!(!out.contains("synthetisches-ini-geheimnis"));
+    assert_eq!(stderr(&output), "");
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["models", "get", "*", "c"],
+    ));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "4096\n");
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["models", "get", "*", "api-key"],
+    ));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "<redacted>\n");
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["models", "get", "qwen3-8b", "fehlt"],
+    ));
+    assert_eq!(output.status.code(), Some(7));
+    assert!(stderr(&output).contains("nicht gefunden"));
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["models", "set", "qwen3-8b", "alias", "qwen-neu"],
+    ));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let after_set = fs::read_to_string(&models_path).unwrap();
+    assert!(after_set.contains("alias = qwen-neu\r\n"));
+    assert!(after_set.contains("; Kopfkommentar\r\n"));
+    assert!(after_set.contains("api-key = synthetisches-ini-geheimnis ; inline\r\n"));
+    assert_eq!(
+        fs::metadata(&models_path).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["models", "set", "*", "threads", "8"],
+    ));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let after_add = fs::read_to_string(&models_path).unwrap();
+    assert!(after_add.contains("threads = 8\r\n"));
+    assert!(after_add.contains("api-key = synthetisches-ini-geheimnis ; inline\r\n"));
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["models", "unset", "qwen3-8b", "alias"],
+    ));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert!(!fs::read_to_string(&models_path).unwrap().contains("alias"));
+
+    let before_refused = fs::read_to_string(&models_path).unwrap();
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["models", "set", "*", "api-key", "argument-geheimnis"],
+    ));
+    assert_eq!(output.status.code(), Some(2));
+    let err = stderr(&output);
+    assert!(err.contains("--stdin"));
+    assert!(!err.contains("argument-geheimnis"));
+    assert_eq!(fs::read_to_string(&models_path).unwrap(), before_refused);
+
+    let output = output_with_stdin(
+        file_tool_command(&config_path, &["models", "set", "*", "api-key", "--stdin"]),
+        "neues-ini-geheimnis\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert!(!stdout(&output).contains("neues-ini-geheimnis"));
+    assert!(!stderr(&output).contains("neues-ini-geheimnis"));
+    let after_secret = fs::read_to_string(&models_path).unwrap();
+    assert!(after_secret.contains("api-key = neues-ini-geheimnis ; inline\r\n"));
+    assert!(after_secret.contains("; Kopfkommentar\r\n"));
+    assert_eq!(
+        fs::metadata(&models_path).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+
+    let output = output_of(file_tool_command(&config_path, &["models", "show"]));
+    assert!(!stdout(&output).contains("neues-ini-geheimnis"));
+}
+
+#[test]
+fn opencode_commands_preserve_jsonc_comments_and_edit_safely() {
+    let directory = TempDir::new().expect("Tempdir");
+    let jsonc_path = directory.path().join("opencode.jsonc");
+    let config_path = directory.path().join("config.toml");
+    write_private_config(
+        &config_path,
+        &format!("opencode_jsonc = \"{}\"\n", jsonc_path.display()),
+    );
+    let original = r#"{
+  // Provider-Konfiguration
+  "provider": {
+    "llama": {
+      "options": {
+        "baseURL": "http://192.168.178.72:8080/v1",
+        "apiKey": "synthetisches-jsonc-geheimnis",
+        "timeout": 30000,
+      },
+      "models": {
+        "qwen3-8b": {
+          "name": "Qwen3 8B",
+          "limit": { "output": 16384 },
+        },
+      },
+    },
+  },
+}
+"#;
+    fs::write(&jsonc_path, original).unwrap();
+    fs::set_permissions(&jsonc_path, fs::Permissions::from_mode(0o640)).unwrap();
+
+    let output = output_of(file_tool_command(&config_path, &["opencode", "show"]));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let out = stdout(&output);
+    assert!(out.contains("// Provider-Konfiguration"));
+    assert!(out.contains("\"apiKey\": \"<redacted>\""));
+    assert!(out.contains("\"timeout\": 30000,"));
+    assert!(!out.contains("synthetisches-jsonc-geheimnis"));
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["opencode", "get", "/provider/llama/options/baseURL"],
+    ));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "http://192.168.178.72:8080/v1\n");
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["opencode", "get", "/provider/llama/options/apiKey"],
+    ));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "<redacted>\n");
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["opencode", "get", "/provider/llama/models/fehlt/name"],
+    ));
+    assert_eq!(output.status.code(), Some(7));
+    assert!(stderr(&output).contains("nicht gefunden"));
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &[
+            "opencode",
+            "set",
+            "/provider/llama/models/qwen3-8b/name",
+            "Qwen3 8B neu",
+        ],
+    ));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let after_set = fs::read_to_string(&jsonc_path).unwrap();
+    assert!(after_set.contains("// Provider-Konfiguration"));
+    assert!(after_set.contains("\"name\": \"Qwen3 8B neu\""));
+    assert!(after_set.contains("\"apiKey\": \"synthetisches-jsonc-geheimnis\""));
+    assert!(after_set.contains("\"timeout\": 30000,"));
+    assert_eq!(
+        fs::metadata(&jsonc_path).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &[
+            "opencode",
+            "set",
+            "/provider/llama/models/qwen3-8b/limit/input",
+            "65536",
+        ],
+    ));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let after_add = fs::read_to_string(&jsonc_path).unwrap();
+    assert!(after_add.contains("\"input\": 65536"));
+    assert!(after_add.contains("\"output\": 16384"));
+    assert!(after_add.contains("// Provider-Konfiguration"));
+
+    let output = output_of(file_tool_command(
+        &config_path,
+        &["opencode", "unset", "/provider/llama/options/timeout"],
+    ));
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let after_unset = fs::read_to_string(&jsonc_path).unwrap();
+    assert!(!after_unset.contains("\"timeout\""));
+    assert!(after_unset.contains("\"apiKey\": \"synthetisches-jsonc-geheimnis\""));
+    assert!(after_unset.contains("// Provider-Konfiguration"));
+
+    let before_refused = fs::read_to_string(&jsonc_path).unwrap();
+    let output = output_of(file_tool_command(
+        &config_path,
+        &[
+            "opencode",
+            "set",
+            "/provider/llama/options/apiKey",
+            "argument-geheimnis",
+        ],
+    ));
+    assert_eq!(output.status.code(), Some(2));
+    let err = stderr(&output);
+    assert!(err.contains("--stdin"));
+    assert!(!err.contains("argument-geheimnis"));
+    assert_eq!(fs::read_to_string(&jsonc_path).unwrap(), before_refused);
+
+    let output = output_with_stdin(
+        file_tool_command(
+            &config_path,
+            &[
+                "opencode",
+                "set",
+                "/provider/llama/options/apiKey",
+                "--stdin",
+            ],
+        ),
+        "neues-jsonc-geheimnis\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert!(!stdout(&output).contains("neues-jsonc-geheimnis"));
+    assert!(!stderr(&output).contains("neues-jsonc-geheimnis"));
+    let after_secret = fs::read_to_string(&jsonc_path).unwrap();
+    assert!(after_secret.contains("\"apiKey\": \"neues-jsonc-geheimnis\""));
+    assert!(after_secret.contains("// Provider-Konfiguration"));
+    assert_eq!(
+        fs::metadata(&jsonc_path).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+
+    let output = output_of(file_tool_command(&config_path, &["opencode", "show"]));
+    assert!(!stdout(&output).contains("neues-jsonc-geheimnis"));
+}
+
+#[test]
+fn file_commands_report_missing_configuration_and_invalid_jsonc_without_leaks() {
+    let directory = TempDir::new().expect("Tempdir");
+    let config_path = directory.path().join("config.toml");
+    write_private_config(&config_path, "");
+
+    let output = output_of(file_tool_command(&config_path, &["models", "show"]));
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("models_ini"));
+    assert_eq!(stdout(&output), "");
+
+    let output = output_of(file_tool_command(&config_path, &["opencode", "show"]));
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("opencode_jsonc"));
+    assert_eq!(stdout(&output), "");
+
+    let invalid_path = directory.path().join("invalid.jsonc");
+    fs::write(
+        &invalid_path,
+        "{ \"apiKey\": 'synthetischer-inhalt-geheim' }",
+    )
+    .unwrap();
+    write_private_config(
+        &config_path,
+        &format!("opencode_jsonc = \"{}\"\n", invalid_path.display()),
+    );
+    let output = output_of(file_tool_command(&config_path, &["opencode", "show"]));
+    assert_eq!(output.status.code(), Some(2));
+    let err = stderr(&output);
+    assert!(err.contains("kein gültiges JSONC"));
+    assert!(err.contains("Zeile 1"));
+    assert!(!err.contains("synthetischer-inhalt-geheim"));
+    assert!(!stdout(&output).contains("synthetischer-inhalt-geheim"));
+
+    let models_path = directory.path().join("models.ini");
+    fs::write(&models_path, "keine gueltige zeile synthetischer-inhalt\n").unwrap();
+    write_private_config(
+        &config_path,
+        &format!("models_ini = \"{}\"\n", models_path.display()),
+    );
+    let output = output_of(file_tool_command(&config_path, &["models", "show"]));
+    assert_eq!(output.status.code(), Some(2));
+    let err = stderr(&output);
+    assert!(err.contains("Zeile 1"));
+    assert!(!err.contains("synthetischer-inhalt"));
 }
 
 #[test]
