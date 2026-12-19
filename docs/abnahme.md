@@ -1,4 +1,4 @@
-# Abnahme – Meilensteine 1 bis 4
+# Abnahme – Meilensteine 1 bis 5
 
 Diese Abnahme wird nur nach ausdrücklicher Freigabe durchgeführt. Automatisierte
 Tests (`cargo test`) benötigen weder GPU noch echten Router und sind separat
@@ -6,10 +6,10 @@ bereits ausgeführt. Der echte Router wird in folgenden Stufen geprüft; jede
 zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
 `models.ini` beziehungsweise `opencode.jsonc` braucht eine eigene Freigabe.
 
-## Stand der Abnahme (18.12.2026)
+## Stand der Abnahme (19.12.2026)
 
 - **Automatisierte Prüfung:** `cargo fmt --check`,
-  `cargo clippy --all-targets -- -D warnings`, `cargo test` (114 Tests) und
+  `cargo clippy --all-targets -- -D warnings`, `cargo test` (155 Tests) und
   `cargo build --release` erfolgreich; Tests nutzen ausschließlich Fakes,
   lokale synthetische Stubs und synthetische Temporärdateien.
 - **Milestone 1 (CLI):** Am echten Router erfolgreich geprüft: `status`,
@@ -18,9 +18,13 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
   Statusbestätigung.
 - **Milestone 2 (TUI):** Bestätigter Modellwechsel in der TUI am echten Router
   erfolgreich durchgeführt; die Erfolgsmeldung erschien erst nach bestätigtem
-  Endzustand und nannte das vorherige Modell. Weitere optionale Prüfpunkte
-  (z. B. gemeinsame Sperre zwischen TUI und CLI, Fehleranzeige bei nicht
-  erreichbarem Router) sind automatisiert abgedeckt und können bei Bedarf
+  Endzustand und nannte das vorherige Modell. Die Oberfläche ist inzwischen zu
+  einem Hauptfenster zusammengeführt (links Modellliste mit Lade-/Entlade-
+  Schaltflächen, rechts Infos und Parameter des ausgewählten Modells) und
+  unterstützt zusätzlich bestätigtes Entladen sowie `unload` im CLI; automatisiert
+  geprüft, ein Live-Lauf der neuen Ansicht steht aus. Weitere optionale
+  Prüfpunkte (z. B. gemeinsame Sperre zwischen TUI und CLI, Fehleranzeige bei
+  nicht erreichbarem Router) sind automatisiert abgedeckt und können bei Bedarf
   separat live wiederholt werden.
 - **Milestone 3 (Konfiguration):** `deepthought config` und `deepthought status`
   mit der lokalen Konfigurationsdatei erfolgreich geprüft; der API-Key kam aus
@@ -32,10 +36,11 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
   `--stdin` für sensible Werte, Format- und Rechteerhalt, atomares Schreiben).
   Die produktiven Dateien wurden dafür nicht gelesen oder verändert; die
   Live-Abnahme steht noch aus (siehe Abschnitt 6).
-- **Milestone 5 (Konfigurationsansicht in der TUI):** umgesetzt und automatisiert
-  geprüft (`c` in der TUI, Maskierung sensibler Werte, Bestätigung vor dem
-  Schreiben, Ablehnung bei extern geänderter Datei). Nicht live geprüft; die
-  produktiven Dateien wurden nicht geöffnet.
+- **Milestone 5 (Parameter in der TUI):** umgesetzt und automatisiert geprüft
+  (Parameterbereiche im zusammengeführten Hauptfenster, Filterung nach
+  ausgewähltem Modell, Maskierung sensibler Werte, Bearbeiten mit Bestätigung,
+  Ablehnung bei extern geänderter Datei, Mausbedienung und Scrollbars). Nicht
+  live geprüft; die produktiven Dateien wurden nicht geöffnet.
 - Noch nicht live geprüft (nur automatisiert bzw. optionale Abnahmeschritte):
   Fehler- und Timeout-Pfade gegen den echten Dienst, die weiteren optionalen
   TUI-/Konfigurationsprüfpunkte unten sowie die Dateianzeige/-bearbeitung.
@@ -134,14 +139,37 @@ deepthought --api-key-file /etc/llm/llama.env tui
 
 Lesende Prüfung (keine Zustandsänderung):
 
-- Oberfläche startet nur im Terminal und zeigt Router-URL, Status, Bestand mit
-  Zustand/Aliassen/Hinweisen und Tastenhilfe; keine API-Key-Ausgabe.
-- `r`/`F5` aktualisiert; `↑`/`↓`, `j`/`k`, `Bild auf`/`Bild ab`, `Pos1`/`Ende`
-  ändern die Auswahl; `q`/`Esc` beendet und stellt das Terminal wieder her.
-- `Enter` öffnet den Bestätigungsdialog; `n`/`Esc` schließt ihn ohne Änderung.
+- Oberfläche startet nur im Terminal und zeigt Router-URL, Status und im linken
+  Bereich die Modellliste mit Zustand; das geladene Modell ist mit `●`
+  gekennzeichnet und vorausgewählt. Darunter stehen die Schaltflächen
+  `[ Laden/Wechseln ]` und `[ Entladen ]`. Rechts erscheinen Infos zum
+  ausgewählten Modell, darunter die llama-Parameter aus `models.ini`
+  (Modellsektion und `[*]`) und darunter die OpenCode-Parameter aus
+  `opencode.jsonc` für dieses Modell; sensible Werte sind maskiert, die
+  Tastenhilfe ist sichtbar und der API-Key erscheint nirgends.
+- `r`/`F5` aktualisiert Status und Dateien; `↑`/`↓`, `j`/`k`, `Bild auf`/`Bild
+  ab`, `Pos1`/`Ende` ändern in der Modellliste die Auswahl und damit die
+  Parameter rechts; `Tab`/`Umschalt+Tab` wechseln den Fokus zwischen Liste,
+  Schaltflächen und Parameterbereichen; `q`/`Esc` beendet und stellt das
+  Terminal wieder her.
+- Mausbedienung: Klick auf eine Modellzeile wählt sie aus; Klick auf
+  `[ Laden/Wechseln ]` beziehungsweise `[ Entladen ]` öffnet den
+  Bestätigungsdialog, dessen Schaltflächen anklickbar sind. In den
+  Parameterlisten wählt ein Klick die Zeile, ein weiterer Klick auf die
+  ausgewählte Zeile öffnet die Bearbeitung; Mausrad scrollt die Listen. Nach
+  dem Beenden ist die normale Terminal-Mausauswahl wieder aktiv.
+- Die Fußzeile und feste Hinweistexte sind hell (Weiß bzw. helles Grau) und
+  nicht mehr dunkelgrau.
+- Überlaufende Auflistungen (Modelle, llama-Parameter, OpenCode-Parameter)
+  zeigen rechts einen Scrollbar; bei vollständig sichtbaren Einträgen fehlt
+  er. Der Scrollbar springt bei Klick auf die Schiene zur geklickten Position
+  und lässt sich mit gedrückter linker Maustaste am Daumen ziehen.
+- `Enter` in der Modellliste öffnet den Lade-/Wechseldialog, `u` beziehungsweise
+  `Enter` auf `[ Entladen ]` den Entladedialog; `n`/`Esc` schließt ihn ohne
+  Änderung.
 - Router vorübergehend nicht erreichbar: Anzeige wechselt deutlich zu
-  `Status unbekannt`, der letzte bekannte Bestand bleibt sichtbar, und `Enter`
-  öffnet keinen Bestätigungsdialog. Nach erneutem `r` mit erreichbarem Router
+  `Status unbekannt`, der letzte bekannte Bestand bleibt sichtbar, und Aktionen
+  öffnen keinen Bestätigungsdialog. Nach erneutem `r` mit erreichbarem Router
   ist der Status wieder normal.
 - Ist kein Modell geladen, erscheint `Kein Modell geladen` und nicht
   `Status unbekannt`.
@@ -156,14 +184,20 @@ Zustandsändernde Prüfung (nur nach eigener Freigabe und mit verabredetem Ziel)
    ignoriert. Erfolg wird nur nach bestätigtem Endzustand gemeldet; danach
    zeigt die Oberfläche das Ziel als `loaded`, und `deepthought status` bestätigt
    denselben Zustand.
-3. **Gemeinsame Sperre**: Während eines laufenden TUI-Wechsels blockiert ein
-   paralleles `deepthought switch ...` mit Exitcode `6`, ohne den Router zu
-   kontaktieren; umgekehrt verweigert die TUI den Start mit Hinweis auf einen
-   bereits laufenden eigenen Wechsel. Ein beendeter Wechsel gibt die Sperre
-   wieder frei; Open WebUI bleibt erreichbar.
-4. Fehler- und Timeout-Pfade werden wie bei Meilenstein 1 nicht künstlich am
+3. **Bestätigtes Entladen**: `deepthought unload <ZIEL>` sowie die
+   Entlade-Schaltfläche in der TUI (mit vorheriger Bestätigung) entladen ein
+   geladenes Modell; Erfolg wird erst nach bestätigtem Zustand „kein Modell
+   aktiv“ gemeldet. Ein nicht geladenes Modell führt zu „nichts geändert“ ohne
+   Zustandsänderung.
+4. **Gemeinsame Sperre**: Während eines laufenden TUI-Wechsels oder -Entladens
+   blockiert ein paralleles `deepthought switch ...` beziehungsweise
+   `deepthought unload ...` mit Exitcode `6`, ohne den Router zu kontaktieren;
+   umgekehrt verweigert die TUI den Start mit Hinweis auf einen bereits
+   laufenden eigenen Vorgang. Ein beendeter Vorgang gibt die Sperre wieder
+   frei; Open WebUI bleibt erreichbar.
+5. Fehler- und Timeout-Pfade werden wie bei Meilenstein 1 nicht künstlich am
    echten Dienst provoziert; sie sind durch die Unit-Tests der TUI und des
-   `FakeRouter` abgedeckt. Ein Abbruch des Terminals während eines Wechsels ist
+   `FakeRouter` abgedeckt. Ein Abbruch des Terminals während eines Vorgangs ist
    kein unterstützter Abnahmefall; die TUI weist währenddessen darauf hin,
    das Terminal nicht zu schließen.
 

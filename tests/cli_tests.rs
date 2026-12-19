@@ -356,6 +356,158 @@ fn switch_unconfirmed_exits_five_and_reports_phase_and_last_state() {
 }
 
 #[test]
+fn unload_success_sequence_exits_zero_and_confirms_final_state() {
+    let runtime = TempDir::new().expect("Tempdir");
+    let stub = StubServer::start(vec![
+        StubResponse::json(
+            200,
+            models(&format!(
+                "{},{}",
+                model("a", "loaded"),
+                model("b", "unloaded")
+            )),
+        ),
+        StubResponse::json(200, r#"{"success":true}"#),
+        StubResponse::json(
+            200,
+            models(&format!(
+                "{},{}",
+                model("a", "unloaded"),
+                model("b", "unloaded")
+            )),
+        ),
+    ]);
+
+    let mut cmd = command_with_runtime(&stub.base_url(), runtime.path());
+    cmd.env("LLAMA_API_KEY", TEST_KEY).args([
+        "--wait-timeout",
+        "2",
+        "--poll-interval-ms",
+        "5",
+        "unload",
+        "a",
+    ]);
+    let output = output_of(cmd);
+
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let out = stdout(&output);
+    assert!(out.contains("Entladen bestätigt: a ist entladen."));
+    assert!(!out.contains(TEST_KEY));
+    assert_eq!(stderr(&output), "");
+
+    let requests = stub.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        (requests[0].method.as_str(), requests[0].path.as_str()),
+        ("GET", "/models")
+    );
+    assert_eq!(
+        (requests[1].method.as_str(), requests[1].path.as_str()),
+        ("POST", "/models/unload")
+    );
+    assert_eq!(requests[1].json_body(), serde_json::json!({"model":"a"}));
+    assert_eq!(
+        (requests[2].method.as_str(), requests[2].path.as_str()),
+        ("GET", "/models")
+    );
+    for request in &requests {
+        assert_eq!(
+            request.header("authorization"),
+            Some("Bearer synthetic-secret-key")
+        );
+    }
+
+    let lock_file = runtime.path().join("deepthought").join("switch.lock");
+    assert!(lock_file.is_file());
+}
+
+#[test]
+fn unload_not_loaded_exits_zero_without_changing_anything() {
+    let runtime = TempDir::new().expect("Tempdir");
+    let stub = StubServer::start(vec![StubResponse::json(
+        200,
+        models(&model("a", "unloaded")),
+    )]);
+    let mut cmd = command_with_runtime(&stub.base_url(), runtime.path());
+    cmd.env("LLAMA_API_KEY", TEST_KEY).args(["unload", "a"]);
+    let output = output_of(cmd);
+
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stdout(&output).contains("a ist nicht geladen; nichts geändert."));
+    assert_eq!(stderr(&output), "");
+    let requests = stub.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "GET");
+}
+
+#[test]
+fn unload_unknown_target_exits_four_with_phase_and_last_state() {
+    let runtime = TempDir::new().expect("Tempdir");
+    let stub = StubServer::start(vec![StubResponse::json(200, models(&model("a", "loaded")))]);
+    let mut cmd = command_with_runtime(&stub.base_url(), runtime.path());
+    cmd.env("LLAMA_API_KEY", TEST_KEY)
+        .args(["unload", "missing"]);
+    let output = output_of(cmd);
+
+    assert_eq!(output.status.code(), Some(4));
+    assert_eq!(stdout(&output), "");
+    let err = stderr(&output);
+    assert!(err.contains("Fehler in Phase Vorprüfung"));
+    assert!(err.contains("Unbekanntes Modell 'missing'"));
+    assert!(err.contains("Zuletzt bestätigter Zustand: Geladen: a"));
+    assert!(!err.contains(TEST_KEY));
+
+    let requests = stub.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/models");
+}
+
+#[test]
+fn unload_unconfirmed_exits_five_and_reports_phase_and_last_state() {
+    let runtime = TempDir::new().expect("Tempdir");
+    let loaded = models(&model("a", "loaded"));
+    let stub = StubServer::start(vec![
+        StubResponse::json(200, loaded.clone()),
+        StubResponse::json(200, r#"{"success":true}"#),
+        StubResponse::json(200, loaded.clone()),
+        StubResponse::json(200, loaded),
+    ]);
+    let mut cmd = command_with_runtime(&stub.base_url(), runtime.path());
+    cmd.env("LLAMA_API_KEY", TEST_KEY).args([
+        "--wait-timeout",
+        "1",
+        "--poll-interval-ms",
+        "1000",
+        "unload",
+        "a",
+    ]);
+    let output = output_of(cmd);
+
+    assert_eq!(output.status.code(), Some(5), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    let err = stderr(&output);
+    assert!(err.contains("Fehler in Phase Entladen bestätigen"));
+    assert!(err.contains("nicht bestätigt"));
+    assert!(err.contains("Zuletzt bestätigter Zustand: Geladen: a"));
+    assert!(!err.contains(TEST_KEY));
+
+    let requests = stub.requests();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.path == "/models/unload")
+            .count(),
+        1,
+        "Entladen darf nicht wiederholt werden"
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.path != "/models/load")
+    );
+}
+
+#[test]
 fn missing_api_key_is_configuration_error_exit_two() {
     let output = output_of({
         let mut cmd = binary();
@@ -454,6 +606,12 @@ fn empty_target_and_missing_command_are_usage_errors() {
     let runtime = TempDir::new().expect("Tempdir");
     let mut cmd = command_with_runtime("http://127.0.0.1:1", runtime.path());
     cmd.env("LLAMA_API_KEY", TEST_KEY).args(["switch", ""]);
+    let output = output_of(cmd);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("darf nicht leer sein"));
+
+    let mut cmd = command_with_runtime("http://127.0.0.1:1", runtime.path());
+    cmd.env("LLAMA_API_KEY", TEST_KEY).args(["unload", ""]);
     let output = output_of(cmd);
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("darf nicht leer sein"));

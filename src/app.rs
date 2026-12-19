@@ -273,6 +273,12 @@ pub enum SwitchOutcome {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnloadOutcome {
+    Unloaded { target: String, snapshot: Snapshot },
+    NotLoaded { target: String, snapshot: Snapshot },
+}
+
 struct ConfirmFailure {
     detail: String,
     last_confirmed: Option<Snapshot>,
@@ -421,54 +427,7 @@ impl<'a, B: RouterBackend + ?Sized, C: Clock + ?Sized> Manager<'a, B, C> {
         let previous = active.first().map(|model| model.id.clone());
 
         if let Some(previous_id) = previous.clone() {
-            on_phase(Phase::UnloadRequest);
-            match self.backend.unload_model(&previous_id) {
-                Ok(()) => {
-                    on_phase(Phase::UnloadConfirm);
-                    match self.confirm_unloaded(&previous_id, None) {
-                        Ok(snapshot) => last_confirmed = Some(snapshot),
-                        Err(confirm) => {
-                            return Err(failure(
-                                Phase::UnloadConfirm,
-                                FailureKind::Unconfirmed,
-                                confirm.detail,
-                                confirm.last_confirmed.or(last_confirmed),
-                            ));
-                        }
-                    }
-                }
-                Err(BackendError::Timeout(detail)) => {
-                    let context = format!(
-                        "Entlade-Anfrage für '{previous_id}' lief in eine Zeitüberschreitung ({detail})"
-                    );
-                    on_phase(Phase::UnloadConfirm);
-                    match self.confirm_unloaded(&previous_id, Some(&context)) {
-                        Ok(snapshot) => last_confirmed = Some(snapshot),
-                        Err(confirm) => {
-                            return Err(failure(
-                                Phase::UnloadConfirm,
-                                FailureKind::Unconfirmed,
-                                confirm.detail,
-                                confirm.last_confirmed.or(last_confirmed),
-                            ));
-                        }
-                    }
-                }
-                Err(error) => {
-                    let refreshed = self.refreshed_snapshot(&mut last_confirmed);
-                    let suffix = if refreshed {
-                        ""
-                    } else {
-                        "; anschließende Statusabfrage lieferte keinen bestätigten Zustand"
-                    };
-                    return Err(failure(
-                        Phase::UnloadRequest,
-                        FailureKind::RequestFailed,
-                        format!("Entladen von '{previous_id}' fehlgeschlagen: {error}{suffix}"),
-                        last_confirmed,
-                    ));
-                }
-            }
+            self.unload_step(&previous_id, &mut last_confirmed, &mut on_phase)?;
         }
 
         on_phase(Phase::LoadRequest);
@@ -524,6 +483,163 @@ impl<'a, B: RouterBackend + ?Sized, C: Clock + ?Sized> Manager<'a, B, C> {
                 ))
             }
         }
+    }
+
+    /// Entlädt `model_id` bestätigt; ist das Modell nicht geladen, wird nichts geändert.
+    pub fn unload(&self, model_id: &str) -> Result<UnloadOutcome, SwitchFailure> {
+        self.unload_observed(model_id, |_| {})
+    }
+
+    /// Wie [`Manager::unload`], meldet aber jede beginnende [`Phase`] an `on_phase`.
+    pub fn unload_observed<F>(
+        &self,
+        model_id: &str,
+        mut on_phase: F,
+    ) -> Result<UnloadOutcome, SwitchFailure>
+    where
+        F: FnMut(Phase),
+    {
+        on_phase(Phase::Preflight);
+        let preflight = match self.backend.fetch_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                return Err(failure(
+                    Phase::Preflight,
+                    FailureKind::StatusUnavailable,
+                    format!("Statusabfrage fehlgeschlagen: {error}"),
+                    None,
+                ));
+            }
+        };
+
+        if preflight.has_unknown_states() {
+            return Err(failure(
+                Phase::Preflight,
+                FailureKind::StatusUnavailable,
+                format!(
+                    "Router meldet unbekannte Modellzustände: {}",
+                    describe_unknown(&preflight)
+                ),
+                None,
+            ));
+        }
+
+        let mut last_confirmed = Some(preflight.clone());
+        let target = match preflight.resolve_target(model_id) {
+            Ok(model) => model.clone(),
+            Err(ResolveError::NotFound) => {
+                return Err(failure(
+                    Phase::Preflight,
+                    FailureKind::UnknownTarget,
+                    format!(
+                        "Unbekanntes Modell '{model_id}'. Verfügbar: {}",
+                        describe_available(&preflight)
+                    ),
+                    last_confirmed,
+                ));
+            }
+            Err(ResolveError::Ambiguous(ids)) => {
+                return Err(failure(
+                    Phase::Preflight,
+                    FailureKind::UnknownTarget,
+                    format!(
+                        "Modellbezeichnung '{model_id}' ist mehrdeutig: {}",
+                        ids.join(", ")
+                    ),
+                    last_confirmed,
+                ));
+            }
+        };
+
+        if !target.state.is_active() {
+            return Ok(UnloadOutcome::NotLoaded {
+                target: target.id,
+                snapshot: preflight,
+            });
+        }
+
+        let active = preflight.active_models();
+        if active.len() > 1 {
+            return Err(failure(
+                Phase::Preflight,
+                FailureKind::InvalidState,
+                format!(
+                    "Mehrere Modelle sind aktiv ({}); es wurde nichts geändert.",
+                    describe_active(&preflight)
+                ),
+                last_confirmed,
+            ));
+        }
+
+        let previous = target.id.clone();
+        self.unload_step(&previous, &mut last_confirmed, &mut on_phase)?;
+        let snapshot = last_confirmed.unwrap_or(preflight);
+        Ok(UnloadOutcome::Unloaded {
+            target: previous,
+            snapshot,
+        })
+    }
+
+    /// Entlädt ein Modell und bestätigt den entladenen Zustand. Bei Timeout wird
+    /// nur beobachtet, nie erneut entladen.
+    fn unload_step<F>(
+        &self,
+        model_id: &str,
+        last_confirmed: &mut Option<Snapshot>,
+        on_phase: &mut F,
+    ) -> Result<(), SwitchFailure>
+    where
+        F: FnMut(Phase),
+    {
+        on_phase(Phase::UnloadRequest);
+        match self.backend.unload_model(model_id) {
+            Ok(()) => {
+                on_phase(Phase::UnloadConfirm);
+                match self.confirm_unloaded(model_id, None) {
+                    Ok(snapshot) => *last_confirmed = Some(snapshot),
+                    Err(confirm) => {
+                        return Err(failure(
+                            Phase::UnloadConfirm,
+                            FailureKind::Unconfirmed,
+                            confirm.detail,
+                            confirm.last_confirmed.or(last_confirmed.clone()),
+                        ));
+                    }
+                }
+            }
+            Err(BackendError::Timeout(detail)) => {
+                let context = format!(
+                    "Entlade-Anfrage für '{model_id}' lief in eine Zeitüberschreitung ({detail})"
+                );
+                on_phase(Phase::UnloadConfirm);
+                match self.confirm_unloaded(model_id, Some(&context)) {
+                    Ok(snapshot) => *last_confirmed = Some(snapshot),
+                    Err(confirm) => {
+                        return Err(failure(
+                            Phase::UnloadConfirm,
+                            FailureKind::Unconfirmed,
+                            confirm.detail,
+                            confirm.last_confirmed.or(last_confirmed.clone()),
+                        ));
+                    }
+                }
+            }
+            Err(error) => {
+                let refreshed = self.refreshed_snapshot(last_confirmed);
+                let suffix = if refreshed {
+                    ""
+                } else {
+                    "; anschließende Statusabfrage lieferte keinen bestätigten Zustand"
+                };
+                return Err(failure(
+                    Phase::UnloadRequest,
+                    FailureKind::RequestFailed,
+                    format!("Entladen von '{model_id}' fehlgeschlagen: {error}{suffix}"),
+                    last_confirmed.clone(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Holt nach einem Anfragefehler einmal den Status, ohne die Aktion zu wiederholen.

@@ -13,18 +13,22 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, Cell, Clear, HighlightSpacing, Paragraph, Row, Table, TableState, Wrap,
+    Block, Cell, Clear, HighlightSpacing, Padding, Paragraph, Row, Scrollbar, ScrollbarOrientation,
+    ScrollbarState, Table, TableState, Wrap,
 };
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::app::{
-    BackendError, Manager, ModelState, Phase, RouterBackend, Snapshot, SwitchFailure,
-    SwitchOptions, SwitchOutcome, SystemClock,
+    BackendError, Manager, ModelEntry, ModelState, Phase, RouterBackend, Snapshot, SwitchFailure,
+    SwitchOptions, SwitchOutcome, SystemClock, UnloadOutcome,
 };
 use crate::cli::{describe_unknown, summarize_snapshot};
 use crate::edit::{read_text, write_text_preserving_format};
@@ -35,9 +39,15 @@ pub const NOT_INTERACTIVE_MESSAGE: &str =
     "TUI benötigt ein interaktives Terminal (stdin und stdout müssen ein Terminal sein).";
 
 const MIN_WIDTH: u16 = 60;
-const MIN_HEIGHT: u16 = 14;
+const MIN_HEIGHT: u16 = 22;
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+const CONFIRM_CANCEL_LABEL: &str = "n/Esc: Abbrechen";
+const EDIT_CONFIRM_LABEL: &str = "Enter: Bestätigen";
+const EDIT_CANCEL_LABEL: &str = "Esc: Abbrechen";
+const CONFIG_CONFIRM_LABEL: &str = "y/Enter: Schreiben";
+const CONFIG_CONFIRM_CANCEL_LABEL: &str = "n/Esc: Abbrechen";
 
 /// Einstellungen der TUI.
 #[derive(Debug, Clone)]
@@ -84,7 +94,14 @@ where
         ratatui::restore();
         format!("Terminal konnte nicht initialisiert werden: {error}")
     })?;
+    if let Err(error) = ratatui::crossterm::execute!(io::stdout(), EnableMouseCapture) {
+        ratatui::restore();
+        return Err(format!(
+            "Maussteuerung konnte nicht aktiviert werden: {error}"
+        ));
+    }
     let result = run_loop(&mut terminal, backend, options);
+    let _ = ratatui::crossterm::execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
 }
@@ -126,9 +143,56 @@ impl Notice {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MainView {
-    Inventory,
-    Config,
+enum OperationKind {
+    Switch,
+    Unload,
+}
+
+impl OperationKind {
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Switch => "Modellwechsel",
+            Self::Unload => "Entladen",
+        }
+    }
+
+    fn confirm_button_label(self) -> &'static str {
+        match self {
+            Self::Switch => "y/Enter: Wechsel starten",
+            Self::Unload => "y/Enter: Entladen starten",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    Models,
+    LoadButton,
+    UnloadButton,
+    LlamaParams,
+    OpencodeParams,
+}
+
+impl Focus {
+    fn next(self) -> Self {
+        match self {
+            Self::Models => Self::LoadButton,
+            Self::LoadButton => Self::UnloadButton,
+            Self::UnloadButton => Self::LlamaParams,
+            Self::LlamaParams => Self::OpencodeParams,
+            Self::OpencodeParams => Self::Models,
+        }
+    }
+
+    fn previous(self) -> Self {
+        match self {
+            Self::Models => Self::OpencodeParams,
+            Self::LoadButton => Self::Models,
+            Self::UnloadButton => Self::LoadButton,
+            Self::LlamaParams => Self::UnloadButton,
+            Self::OpencodeParams => Self::LlamaParams,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,13 +206,6 @@ impl ConfigFileKind {
         match self {
             ConfigFileKind::ModelsIni => "models.ini",
             ConfigFileKind::OpencodeJsonc => "opencode.jsonc",
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            ConfigFileKind::ModelsIni => ConfigFileKind::OpencodeJsonc,
-            ConfigFileKind::OpencodeJsonc => ConfigFileKind::ModelsIni,
         }
     }
 }
@@ -255,9 +312,6 @@ impl ConfigFileState {
 struct ConfigState {
     models: ConfigFileState,
     opencode: ConfigFileState,
-    active: ConfigFileKind,
-    selected: usize,
-    table_state: TableState,
 }
 
 impl ConfigState {
@@ -265,9 +319,6 @@ impl ConfigState {
         Self {
             models: ConfigFileState::new(ConfigFileKind::ModelsIni, None),
             opencode: ConfigFileState::new(ConfigFileKind::OpencodeJsonc, None),
-            active: ConfigFileKind::ModelsIni,
-            selected: 0,
-            table_state: TableState::new(),
         }
     }
 
@@ -278,55 +329,9 @@ impl ConfigState {
         }
     }
 
-    fn active_file(&self) -> &ConfigFileState {
-        self.file(self.active)
-    }
-
     fn reload(&mut self) {
         self.models.load();
         self.opencode.load();
-        self.sync_selection();
-    }
-
-    fn sync_selection(&mut self) {
-        let len = self.active_file().entries.len();
-        if len == 0 {
-            self.selected = 0;
-            self.table_state.select(None);
-        } else {
-            self.selected = self.selected.min(len - 1);
-            self.table_state.select(Some(self.selected));
-        }
-    }
-
-    fn switch_file(&mut self, kind: ConfigFileKind) {
-        if self.active == kind {
-            return;
-        }
-        self.active = kind;
-        self.selected = 0;
-        self.table_state.select(None);
-        self.sync_selection();
-    }
-
-    fn next_file(&mut self) {
-        self.switch_file(self.active.next());
-    }
-
-    fn set_selection(&mut self, index: usize) {
-        let len = self.active_file().entries.len();
-        if len == 0 {
-            self.selected = 0;
-            self.table_state.select(None);
-            return;
-        }
-        self.selected = index.min(len - 1);
-        self.table_state.select(Some(self.selected));
-    }
-
-    fn select_relative(&mut self, delta: isize) {
-        let next = self.selected.saturating_add_signed(delta);
-        self.set_selection(next);
     }
 }
 
@@ -340,6 +345,7 @@ struct ConfigEditDialog {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConfirmDialog {
+    action: OperationKind,
     target: String,
     target_state: ModelState,
     active_ids: Vec<String>,
@@ -355,28 +361,48 @@ impl ConfirmDialog {
             .collect();
         let target_is_sole_active = self.active_ids.len() == 1 && active_other.is_empty();
 
-        if self.target_state.is_loaded() {
-            if target_is_sole_active {
-                "Ziel ist bereits geladen; es wird nichts geändert.".to_owned()
-            } else {
-                "Ziel ist bereits geladen, aber weitere Modelle sind aktiv; die Vorprüfung lehnt den Wechsel ab."
-                    .to_owned()
+        match self.action {
+            OperationKind::Switch => {
+                if self.target_state.is_loaded() {
+                    if target_is_sole_active {
+                        "Ziel ist bereits geladen; es wird nichts geändert.".to_owned()
+                    } else {
+                        "Ziel ist bereits geladen, aber weitere Modelle sind aktiv; die Vorprüfung lehnt den Wechsel ab."
+                            .to_owned()
+                    }
+                } else if self.target_state != ModelState::Unloaded {
+                    format!(
+                        "Zielzustand '{}' ist nicht ladbar; die Vorprüfung lehnt den Wechsel ab.",
+                        self.target_state.as_str()
+                    )
+                } else if active_other.is_empty() {
+                    "Kein anderes Modell ist aktiv; das Ziel wird direkt geladen.".to_owned()
+                } else {
+                    format!("Vor dem Laden wird entladen: {}.", active_other.join(", "))
+                }
             }
-        } else if self.target_state != ModelState::Unloaded {
-            format!(
-                "Zielzustand '{}' ist nicht ladbar; die Vorprüfung lehnt den Wechsel ab.",
-                self.target_state.as_str()
-            )
-        } else if active_other.is_empty() {
-            "Kein anderes Modell ist aktiv; das Ziel wird direkt geladen.".to_owned()
-        } else {
-            format!("Vor dem Laden wird entladen: {}.", active_other.join(", "))
+            OperationKind::Unload => {
+                if !self.target_state.is_active() {
+                    format!(
+                        "Modell ist nicht geladen (Zustand '{}'); es wird nichts geändert.",
+                        self.target_state.as_str()
+                    )
+                } else if !active_other.is_empty() {
+                    format!(
+                        "Weitere Modelle sind aktiv ({}); die Vorprüfung lehnt das Entladen ab.",
+                        active_other.join(", ")
+                    )
+                } else {
+                    "Das geladene Modell wird entladen und der Endzustand bestätigt.".to_owned()
+                }
+            }
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ActiveSwitch {
+struct ActiveOperation {
+    kind: OperationKind,
     target: String,
     phase: Phase,
     started: Instant,
@@ -387,9 +413,13 @@ enum UiAction {
     None,
     Quit,
     Refresh,
-    StartSwitch(String),
-    ReloadConfig,
+    StartOperation(OperationKind, String),
     SaveConfig(ConfigEditDialog),
+}
+
+enum OperationResult {
+    Switch(Result<SwitchOutcome, SwitchFailure>),
+    Unload(Result<UnloadOutcome, SwitchFailure>),
 }
 
 enum WorkerEvent {
@@ -397,14 +427,22 @@ enum WorkerEvent {
         seq: u64,
         result: Result<Snapshot, BackendError>,
     },
-    SwitchPhase {
+    OperationPhase {
+        kind: OperationKind,
         target: String,
         phase: Phase,
     },
-    SwitchFinished {
+    OperationFinished {
+        kind: OperationKind,
         target: String,
-        result: Result<SwitchOutcome, SwitchFailure>,
+        result: OperationResult,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScrollbarDrag {
+    pane: Focus,
+    grab_offset: usize,
 }
 
 struct TuiState {
@@ -414,14 +452,20 @@ struct TuiState {
     refresh_seq: u64,
     selected: usize,
     table_state: TableState,
+    focus: Focus,
     confirm: Option<ConfirmDialog>,
-    active_switch: Option<ActiveSwitch>,
+    active_operation: Option<ActiveOperation>,
     notice: Option<Notice>,
     last_updated: Option<Instant>,
-    view: MainView,
     config: ConfigState,
+    llama_selected: usize,
+    llama_table_state: TableState,
+    opencode_selected: usize,
+    opencode_table_state: TableState,
     edit: Option<ConfigEditDialog>,
     config_confirm: Option<ConfigEditDialog>,
+    last_area: Rect,
+    scrollbar_drag: Option<ScrollbarDrag>,
 }
 
 impl TuiState {
@@ -433,14 +477,20 @@ impl TuiState {
             refresh_seq: 0,
             selected: 0,
             table_state: TableState::new(),
+            focus: Focus::Models,
             confirm: None,
-            active_switch: None,
+            active_operation: None,
             notice: None,
             last_updated: None,
-            view: MainView::Inventory,
             config: ConfigState::new(),
+            llama_selected: 0,
+            llama_table_state: TableState::new(),
+            opencode_selected: 0,
+            opencode_table_state: TableState::new(),
             edit: None,
             config_confirm: None,
+            last_area: Rect::default(),
+            scrollbar_drag: None,
         }
     }
 
@@ -448,34 +498,61 @@ impl TuiState {
         self.config.models.path = models_ini;
         self.config.opencode.path = opencode_jsonc;
         self.config.reload();
+        self.sync_param_selections();
     }
 
     fn reload_config(&mut self) {
         self.config.reload();
-        if let Some(error) = self.config.active_file().error.clone() {
-            self.notice = Some(Notice::error(error));
-        } else if self.view == MainView::Config {
-            self.notice = Some(Notice::info(format!(
-                "{} neu geladen.",
-                self.config.active.label()
-            )));
+        self.sync_param_selections();
+        let error = self
+            .config
+            .models
+            .error
+            .clone()
+            .or_else(|| self.config.opencode.error.clone());
+        match error {
+            Some(message) => self.notice = Some(Notice::error(message)),
+            None => {
+                self.notice = Some(Notice::info("Konfiguration neu geladen.".to_owned()));
+            }
         }
     }
 
-    fn open_config_edit(&mut self) {
-        let file = self.config.active_file().clone();
-        if file.path.is_none() {
+    fn open_param_edit(&mut self, pane: Focus) {
+        let kind = match pane {
+            Focus::LlamaParams => ConfigFileKind::ModelsIni,
+            Focus::OpencodeParams => ConfigFileKind::OpencodeJsonc,
+            _ => return,
+        };
+        let (path_configured, error) = {
+            let file = self.config.file(kind);
+            (file.path.is_some(), file.error.clone())
+        };
+        if !path_configured {
             self.set_notice_error(format!(
                 "{} ist in der Tool-Konfiguration nicht konfiguriert.",
-                file.kind.label()
+                kind.label()
             ));
             return;
         }
-        if let Some(error) = &file.error {
-            self.set_notice_error(format!("{}: {error}", file.kind.label()));
+        if let Some(error) = error {
+            self.set_notice_error(format!("{}: {error}", kind.label()));
             return;
         }
-        let Some(entry) = file.entries.get(self.config.selected).cloned() else {
+        let entry = match pane {
+            Focus::LlamaParams => self
+                .llama_entries()
+                .into_iter()
+                .nth(self.llama_selected)
+                .map(ConfigEntry::Models),
+            Focus::OpencodeParams => self
+                .opencode_entries()
+                .into_iter()
+                .nth(self.opencode_selected)
+                .map(ConfigEntry::Opencode),
+            _ => None,
+        };
+        let Some(entry) = entry else {
             self.notice = Some(Notice::info("Keine bearbeitbaren Einträge.".to_owned()));
             return;
         };
@@ -487,7 +564,7 @@ impl TuiState {
         }
         let input = entry.initial_input();
         self.edit = Some(ConfigEditDialog {
-            kind: file.kind,
+            kind,
             entry,
             input,
             error: None,
@@ -500,6 +577,7 @@ impl TuiState {
                 self.edit = None;
                 self.config_confirm = None;
                 self.config.reload();
+                self.sync_param_selections();
                 self.notice = Some(Notice::success(message));
             }
             Err(message) => {
@@ -564,51 +642,129 @@ impl TuiState {
             .and_then(|snapshot| snapshot.models.get(self.selected))
     }
 
+    fn selected_model_id(&self) -> Option<&str> {
+        self.selected_model().map(|model| model.id.as_str())
+    }
+
+    fn llama_entries(&self) -> Vec<models_ini::Entry> {
+        let Some(model_id) = self.selected_model_id() else {
+            return Vec::new();
+        };
+        self.config
+            .models
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                ConfigEntry::Models(model_entry)
+                    if model_entry.section == model_id || model_entry.section == "*" =>
+                {
+                    Some(model_entry.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn opencode_entries(&self) -> Vec<opencode::Entry> {
+        let Some(model_id) = self.selected_model_id() else {
+            return Vec::new();
+        };
+        self.config
+            .opencode
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                ConfigEntry::Opencode(opencode_entry)
+                    if pointer_targets_model(&opencode_entry.pointer, model_id) =>
+                {
+                    Some(opencode_entry.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn sync_param_selections(&mut self) {
+        let llama_len = self.llama_entries().len();
+        if llama_len == 0 {
+            self.llama_selected = 0;
+            self.llama_table_state.select(None);
+        } else {
+            self.llama_selected = self.llama_selected.min(llama_len - 1);
+            self.llama_table_state.select(Some(self.llama_selected));
+        }
+        let opencode_len = self.opencode_entries().len();
+        if opencode_len == 0 {
+            self.opencode_selected = 0;
+            self.opencode_table_state.select(None);
+        } else {
+            self.opencode_selected = self.opencode_selected.min(opencode_len - 1);
+            self.opencode_table_state
+                .select(Some(self.opencode_selected));
+        }
+    }
+
+    fn reset_param_selections(&mut self) {
+        self.llama_selected = 0;
+        self.opencode_selected = 0;
+        self.sync_param_selections();
+    }
+
     fn apply_snapshot(&mut self, snapshot: Snapshot) {
-        let preferred_id = self
-            .selected_model()
-            .map(|model| model.id.clone())
-            .or_else(|| {
-                snapshot
-                    .active_models()
-                    .first()
-                    .map(|model| model.id.clone())
-            });
+        let previous_id = self.selected_model_id().map(str::to_owned);
+        let preferred_id = previous_id.clone().or_else(|| {
+            snapshot
+                .active_models()
+                .first()
+                .map(|model| model.id.clone())
+        });
 
         let index = preferred_id
             .and_then(|id| snapshot.models.iter().position(|model| model.id == id))
             .unwrap_or_else(|| self.selected.min(snapshot.models.len().saturating_sub(1)));
+        let empty = snapshot.models.is_empty();
 
         self.snapshot = Some(snapshot);
-        if self
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.models.is_empty())
-        {
+        if empty {
             self.selected = 0;
             self.table_state.select(None);
         } else {
             self.selected = index;
             self.table_state.select(Some(index));
         }
+        if self.selected_model_id().map(str::to_owned) != previous_id {
+            self.reset_param_selections();
+        } else {
+            self.sync_param_selections();
+        }
+    }
+
+    fn set_selected_index(&mut self, index: usize) {
+        let previous_id = self.selected_model_id().map(str::to_owned);
+        let len = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.models.len())
+            .unwrap_or(0);
+        if len == 0 {
+            self.selected = 0;
+            self.table_state.select(None);
+        } else {
+            self.selected = index.min(len - 1);
+            self.table_state.select(Some(self.selected));
+        }
+        if self.selected_model_id().map(str::to_owned) != previous_id {
+            self.reset_param_selections();
+        }
     }
 
     fn set_selection(&mut self, index: usize) {
-        let Some(snapshot) = &self.snapshot else {
-            return;
-        };
-        if snapshot.models.is_empty() {
-            self.selected = 0;
-            self.table_state.select(None);
-            return;
-        }
-        self.selected = index.min(snapshot.models.len() - 1);
-        self.table_state.select(Some(self.selected));
+        self.set_selected_index(index);
     }
 
     fn select_relative(&mut self, delta: isize) {
         let next = self.selected.saturating_add_signed(delta);
-        self.set_selection(next);
+        self.set_selected_index(next);
     }
 
     fn select_id(&mut self, id: &str) {
@@ -617,12 +773,12 @@ impl TuiState {
             .as_ref()
             .and_then(|snapshot| snapshot.models.iter().position(|model| model.id == id))
         {
-            self.set_selection(index);
+            self.set_selected_index(index);
         }
     }
 
     fn begin_refresh(&mut self) -> Option<u64> {
-        if self.refreshing || self.active_switch.is_some() {
+        if self.refreshing || self.active_operation.is_some() {
             return None;
         }
         self.refresh_seq = self.refresh_seq.wrapping_add(1);
@@ -637,26 +793,404 @@ impl TuiState {
 
     fn auto_refresh_allowed(&self) -> bool {
         !self.refreshing
-            && self.active_switch.is_none()
+            && self.active_operation.is_none()
             && self.confirm.is_none()
             && self.edit.is_none()
             && self.config_confirm.is_none()
     }
 
-    fn begin_switch(&mut self, target: String) {
+    fn begin_operation(&mut self, kind: OperationKind, target: String) {
+        self.scrollbar_drag = None;
         self.refresh_seq = self.refresh_seq.wrapping_add(1);
         self.refreshing = false;
         self.confirm = None;
         self.notice = None;
-        self.active_switch = Some(ActiveSwitch {
+        self.active_operation = Some(ActiveOperation {
+            kind,
             target,
             phase: Phase::Preflight,
             started: Instant::now(),
         });
     }
 
+    fn request_operation(&mut self, action: OperationKind) -> UiAction {
+        if self.refreshing {
+            self.notice = Some(Notice::info(
+                "Aktualisierung läuft noch; bitte warten.".to_owned(),
+            ));
+            return UiAction::None;
+        }
+        if self.status_error.is_some() {
+            self.set_notice_error("Status ist unbekannt; bitte zuerst aktualisieren (r).");
+            return UiAction::None;
+        }
+        let Some(snapshot) = self.snapshot.clone() else {
+            self.notice = Some(Notice::info("Status wird noch geladen.".to_owned()));
+            return UiAction::None;
+        };
+        let Some(model) = snapshot.models.get(self.selected).cloned() else {
+            self.notice = Some(Notice::info("Keine Modelle im Bestand.".to_owned()));
+            return UiAction::None;
+        };
+        let active_ids = snapshot
+            .active_models()
+            .iter()
+            .map(|active| active.id.clone())
+            .collect();
+        self.confirm = Some(ConfirmDialog {
+            action,
+            target: model.id,
+            target_state: model.state,
+            active_ids,
+        });
+        UiAction::None
+    }
+
     fn set_notice_error(&mut self, text: impl Into<String>) {
         self.notice = Some(Notice::error(text));
+    }
+
+    fn handle_mouse(&mut self, mouse: MouseEvent) -> UiAction {
+        if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) {
+            self.scrollbar_drag = None;
+            return UiAction::None;
+        }
+        if self.active_operation.is_some() {
+            return UiAction::None;
+        }
+        let area = self.last_area;
+        if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+            return UiAction::None;
+        }
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.handle_mouse_click(mouse.column, mouse.row, area)
+            }
+            MouseEventKind::Drag(MouseButton::Left) => self.handle_scrollbar_drag(mouse.row, area),
+            MouseEventKind::ScrollUp => self.handle_mouse_scroll(mouse.column, mouse.row, area, -1),
+            MouseEventKind::ScrollDown => {
+                self.handle_mouse_scroll(mouse.column, mouse.row, area, 1)
+            }
+            _ => UiAction::None,
+        }
+    }
+
+    fn scrollbar_tracks(&self, layout: &UiLayout) -> [(Focus, Rect, usize); 3] {
+        [
+            (
+                Focus::Models,
+                layout.models_area,
+                self.snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.models.len())
+                    .unwrap_or(0),
+            ),
+            (
+                Focus::LlamaParams,
+                layout.llama_area,
+                self.llama_entries().len(),
+            ),
+            (
+                Focus::OpencodeParams,
+                layout.opencode_area,
+                self.opencode_entries().len(),
+            ),
+        ]
+    }
+
+    fn pane_offset(&self, pane: Focus) -> usize {
+        match pane {
+            Focus::Models => self.table_state.offset(),
+            Focus::LlamaParams => self.llama_table_state.offset(),
+            Focus::OpencodeParams => self.opencode_table_state.offset(),
+            _ => 0,
+        }
+    }
+
+    fn apply_scrollbar_offset(
+        &mut self,
+        pane: Focus,
+        offset: usize,
+        total: usize,
+        viewport: usize,
+    ) {
+        if viewport == 0 || total == 0 {
+            return;
+        }
+        let max_offset = total.saturating_sub(viewport);
+        let offset = offset.min(max_offset);
+        let end = offset.saturating_add(viewport).min(total);
+
+        match pane {
+            Focus::Models => {
+                *self.table_state.offset_mut() = offset;
+                let selected = self.selected.min(total - 1);
+                if selected < offset || selected >= end {
+                    let next = if selected < offset {
+                        offset
+                    } else {
+                        end.saturating_sub(1)
+                    };
+                    self.set_selected_index(next);
+                } else {
+                    self.table_state.select(Some(selected));
+                }
+            }
+            Focus::LlamaParams => {
+                *self.llama_table_state.offset_mut() = offset;
+                let selected = self.llama_selected.min(total - 1);
+                if selected < offset || selected >= end {
+                    self.llama_selected = if selected < offset {
+                        offset
+                    } else {
+                        end.saturating_sub(1)
+                    };
+                }
+                self.llama_table_state.select(Some(self.llama_selected));
+            }
+            Focus::OpencodeParams => {
+                *self.opencode_table_state.offset_mut() = offset;
+                let selected = self.opencode_selected.min(total - 1);
+                if selected < offset || selected >= end {
+                    self.opencode_selected = if selected < offset {
+                        offset
+                    } else {
+                        end.saturating_sub(1)
+                    };
+                }
+                self.opencode_table_state
+                    .select(Some(self.opencode_selected));
+            }
+            _ => {}
+        }
+    }
+
+    fn begin_scrollbar_drag(
+        &mut self,
+        pane: Focus,
+        track_len: usize,
+        viewport: usize,
+        total: usize,
+        click_index: usize,
+        current_offset: usize,
+    ) {
+        let max_offset = total.saturating_sub(viewport);
+        let (thumb_start, thumb_len) =
+            scrollbar_thumb_bounds(track_len, viewport, total, current_offset);
+        let grab_offset = if click_index >= thumb_start && click_index < thumb_start + thumb_len {
+            click_index - thumb_start
+        } else {
+            let center = thumb_len / 2;
+            let max_thumb_start = track_len.saturating_sub(thumb_len);
+            let desired_start = click_index.saturating_sub(center).min(max_thumb_start);
+            let offset =
+                scrollbar_offset_for_thumb_start(track_len, thumb_len, max_offset, desired_start);
+            self.apply_scrollbar_offset(pane, offset, total, viewport);
+            click_index
+                .saturating_sub(desired_start)
+                .min(thumb_len.saturating_sub(1))
+        };
+        self.scrollbar_drag = Some(ScrollbarDrag { pane, grab_offset });
+    }
+
+    fn handle_scrollbar_drag(&mut self, row: u16, area: Rect) -> UiAction {
+        if self.edit.is_some() || self.config_confirm.is_some() || self.confirm.is_some() {
+            self.scrollbar_drag = None;
+            return UiAction::None;
+        }
+        let Some(drag) = self.scrollbar_drag else {
+            return UiAction::None;
+        };
+        let layout = UiLayout::compute(area, self);
+        let tracks = self.scrollbar_tracks(&layout);
+        let Some((_, pane_area, total)) = tracks
+            .iter()
+            .find(|(pane, _, _)| *pane == drag.pane)
+            .copied()
+        else {
+            self.scrollbar_drag = None;
+            return UiAction::None;
+        };
+        let Some(scrollbar_area) = scrollbar_area_for_list(pane_area, total) else {
+            self.scrollbar_drag = None;
+            return UiAction::None;
+        };
+        let viewport = table_visible_rows(pane_area);
+        let track_len = scrollbar_area.height as usize;
+        let relative_row = if row < scrollbar_area.y {
+            0
+        } else {
+            (row - scrollbar_area.y) as usize
+        }
+        .min(track_len.saturating_sub(1));
+        let current_offset = self.pane_offset(drag.pane);
+        let (_, thumb_len) = scrollbar_thumb_bounds(track_len, viewport, total, current_offset);
+        let max_thumb_start = track_len.saturating_sub(thumb_len);
+        let desired_start = relative_row
+            .saturating_sub(drag.grab_offset)
+            .min(max_thumb_start);
+        let max_offset = total.saturating_sub(viewport);
+        let offset =
+            scrollbar_offset_for_thumb_start(track_len, thumb_len, max_offset, desired_start);
+        self.apply_scrollbar_offset(drag.pane, offset, total, viewport);
+        UiAction::None
+    }
+
+    fn handle_mouse_click(&mut self, column: u16, row: u16, area: Rect) -> UiAction {
+        self.scrollbar_drag = None;
+        if self.edit.is_some() {
+            let popup = edit_popup_area(area);
+            let (confirm, cancel) =
+                popup_button_rects(popup, EDIT_CONFIRM_LABEL, EDIT_CANCEL_LABEL);
+            if rect_contains(confirm, column, row) {
+                if let Some(edit) = self.edit.take() {
+                    self.config_confirm = Some(edit);
+                }
+            } else if rect_contains(cancel, column, row) {
+                self.edit = None;
+            }
+            return UiAction::None;
+        }
+        if self.config_confirm.is_some() {
+            let popup = config_confirm_popup_area(area);
+            let (confirm, cancel) =
+                popup_button_rects(popup, CONFIG_CONFIRM_LABEL, CONFIG_CONFIRM_CANCEL_LABEL);
+            if rect_contains(confirm, column, row) {
+                if let Some(edit) = self.config_confirm.take() {
+                    return UiAction::SaveConfig(edit);
+                }
+            } else if rect_contains(cancel, column, row) {
+                self.config_confirm = None;
+            }
+            return UiAction::None;
+        }
+        if let Some(dialog) = &self.confirm {
+            let popup = confirm_popup_area(area);
+            let (confirm, cancel) = popup_button_rects(
+                popup,
+                dialog.action.confirm_button_label(),
+                CONFIRM_CANCEL_LABEL,
+            );
+            if rect_contains(confirm, column, row) {
+                if let Some(dialog) = self.confirm.take() {
+                    return UiAction::StartOperation(dialog.action, dialog.target);
+                }
+            } else if rect_contains(cancel, column, row) {
+                self.confirm = None;
+            }
+            return UiAction::None;
+        }
+
+        let layout = UiLayout::compute(area, self);
+        let (load_button, unload_button) = action_button_rects(layout.actions_area);
+        if rect_contains(load_button, column, row) {
+            self.focus = Focus::LoadButton;
+            return self.request_operation(OperationKind::Switch);
+        }
+        if rect_contains(unload_button, column, row) {
+            self.focus = Focus::UnloadButton;
+            return self.request_operation(OperationKind::Unload);
+        }
+
+        let tracks = self.scrollbar_tracks(&layout);
+        for (pane, pane_area, total) in tracks {
+            let Some(scrollbar_area) = scrollbar_area_for_list(pane_area, total) else {
+                continue;
+            };
+            if rect_contains(scrollbar_area, column, row) {
+                self.focus = pane;
+                let viewport = table_visible_rows(pane_area);
+                let click_index = (row - scrollbar_area.y) as usize;
+                let current_offset = self.pane_offset(pane);
+                self.begin_scrollbar_drag(
+                    pane,
+                    scrollbar_area.height as usize,
+                    viewport,
+                    total,
+                    click_index,
+                    current_offset,
+                );
+                return UiAction::None;
+            }
+        }
+
+        if rect_contains(layout.models_area, column, row) {
+            self.focus = Focus::Models;
+            let model_count = self
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.models.len())
+                .unwrap_or(0);
+            if let Some(index) =
+                table_row_at(layout.models_area, self.table_state.offset(), column, row)
+                && index < model_count
+            {
+                self.set_selected_index(index);
+            }
+            return UiAction::None;
+        }
+
+        if rect_contains(layout.llama_area, column, row) {
+            let len = self.llama_entries().len();
+            if let Some(index) = table_row_at(
+                layout.llama_area,
+                self.llama_table_state.offset(),
+                column,
+                row,
+            ) && index < len
+            {
+                if self.focus == Focus::LlamaParams && self.llama_selected == index {
+                    self.open_param_edit(Focus::LlamaParams);
+                } else {
+                    self.focus = Focus::LlamaParams;
+                    self.select_param_index(index, true);
+                }
+            } else {
+                self.focus = Focus::LlamaParams;
+            }
+            return UiAction::None;
+        }
+
+        if rect_contains(layout.opencode_area, column, row) {
+            let len = self.opencode_entries().len();
+            if let Some(index) = table_row_at(
+                layout.opencode_area,
+                self.opencode_table_state.offset(),
+                column,
+                row,
+            ) && index < len
+            {
+                if self.focus == Focus::OpencodeParams && self.opencode_selected == index {
+                    self.open_param_edit(Focus::OpencodeParams);
+                } else {
+                    self.focus = Focus::OpencodeParams;
+                    self.select_param_index(index, false);
+                }
+            } else {
+                self.focus = Focus::OpencodeParams;
+            }
+            return UiAction::None;
+        }
+
+        UiAction::None
+    }
+
+    fn handle_mouse_scroll(&mut self, column: u16, row: u16, area: Rect, delta: isize) -> UiAction {
+        if self.edit.is_some() || self.config_confirm.is_some() || self.confirm.is_some() {
+            return UiAction::None;
+        }
+        let layout = UiLayout::compute(area, self);
+        if rect_contains(layout.models_area, column, row) {
+            self.focus = Focus::Models;
+            self.select_relative(delta);
+        } else if rect_contains(layout.llama_area, column, row) {
+            self.focus = Focus::LlamaParams;
+            self.select_param_relative(delta, true);
+        } else if rect_contains(layout.opencode_area, column, row) {
+            self.focus = Focus::OpencodeParams;
+            self.select_param_relative(delta, false);
+        }
+        UiAction::None
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> UiAction {
@@ -666,8 +1200,8 @@ impl TuiState {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let ctrl_c = ctrl && matches!(key.code, KeyCode::Char('c' | 'C'));
 
-        if self.active_switch.is_some() {
-            // Während eines laufenden Wechsels nicht beenden und keine Eingaben annehmen.
+        if self.active_operation.is_some() {
+            // Während eines laufenden Vorgangs nicht beenden und keine Eingaben annehmen.
             return UiAction::None;
         }
 
@@ -686,7 +1220,7 @@ impl TuiState {
             if matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter)
                 && let Some(dialog) = self.confirm.take()
             {
-                return UiAction::StartSwitch(dialog.target);
+                return UiAction::StartOperation(dialog.action, dialog.target);
             }
             return UiAction::None;
         }
@@ -694,130 +1228,150 @@ impl TuiState {
         if ctrl_c {
             return UiAction::Quit;
         }
-        if self.view == MainView::Config {
-            return self.handle_config_key(key);
-        }
-        if matches!(key.code, KeyCode::Char('q' | 'Q') | KeyCode::Esc) {
-            return UiAction::Quit;
-        }
-
         match key.code {
-            KeyCode::Char('c' | 'C') => {
-                self.view = MainView::Config;
-                UiAction::ReloadConfig
-            }
+            KeyCode::Char('q' | 'Q') | KeyCode::Esc => UiAction::Quit,
             KeyCode::Char('r' | 'R') | KeyCode::F(5) => UiAction::Refresh,
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.select_relative(-1);
+            KeyCode::Tab => {
+                self.focus = self.focus.next();
                 UiAction::None
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.select_relative(1);
+            KeyCode::BackTab => {
+                self.focus = self.focus.previous();
                 UiAction::None
             }
-            KeyCode::PageUp => {
-                self.select_relative(-10);
-                UiAction::None
-            }
-            KeyCode::PageDown => {
-                self.select_relative(10);
-                UiAction::None
-            }
-            KeyCode::Home => {
-                self.set_selection(0);
-                UiAction::None
-            }
-            KeyCode::End => {
-                if let Some(snapshot) = &self.snapshot {
-                    self.set_selection(snapshot.models.len().saturating_sub(1));
-                }
-                UiAction::None
-            }
-            KeyCode::Enter => {
-                if self.refreshing {
-                    self.notice = Some(Notice::info(
-                        "Aktualisierung läuft noch; bitte warten.".to_owned(),
-                    ));
-                    return UiAction::None;
-                }
-                if self.status_error.is_some() {
-                    self.set_notice_error("Status ist unbekannt; bitte zuerst aktualisieren (r).");
-                    return UiAction::None;
-                }
-                let Some(snapshot) = &self.snapshot else {
-                    self.notice = Some(Notice::info("Status wird noch geladen.".to_owned()));
-                    return UiAction::None;
-                };
-                let Some(model) = snapshot.models.get(self.selected) else {
-                    self.notice = Some(Notice::info("Keine Modelle im Bestand.".to_owned()));
-                    return UiAction::None;
-                };
-                let active_ids = snapshot
-                    .active_models()
-                    .iter()
-                    .map(|active| active.id.clone())
-                    .collect();
-                self.confirm = Some(ConfirmDialog {
-                    target: model.id.clone(),
-                    target_state: model.state.clone(),
-                    active_ids,
-                });
-                UiAction::None
-            }
-            _ => UiAction::None,
+            _ => self.handle_focus_key(key),
         }
     }
 
-    fn handle_config_key(&mut self, key: KeyEvent) -> UiAction {
+    fn handle_focus_key(&mut self, key: KeyEvent) -> UiAction {
+        match self.focus {
+            Focus::Models => match key.code {
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.select_relative(-1);
+                    UiAction::None
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.select_relative(1);
+                    UiAction::None
+                }
+                KeyCode::PageUp => {
+                    self.select_relative(-10);
+                    UiAction::None
+                }
+                KeyCode::PageDown => {
+                    self.select_relative(10);
+                    UiAction::None
+                }
+                KeyCode::Home => {
+                    self.set_selection(0);
+                    UiAction::None
+                }
+                KeyCode::End => {
+                    let len = self
+                        .snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.models.len())
+                        .unwrap_or(0);
+                    self.set_selection(len.saturating_sub(1));
+                    UiAction::None
+                }
+                KeyCode::Enter => self.request_operation(OperationKind::Switch),
+                KeyCode::Char('u' | 'U') => self.request_operation(OperationKind::Unload),
+                _ => UiAction::None,
+            },
+            Focus::LoadButton => match key.code {
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    self.request_operation(OperationKind::Switch)
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.focus = Focus::UnloadButton;
+                    UiAction::None
+                }
+                _ => UiAction::None,
+            },
+            Focus::UnloadButton => match key.code {
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    self.request_operation(OperationKind::Unload)
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.focus = Focus::LoadButton;
+                    UiAction::None
+                }
+                _ => UiAction::None,
+            },
+            Focus::LlamaParams => self.handle_param_key(key, true),
+            Focus::OpencodeParams => self.handle_param_key(key, false),
+        }
+    }
+
+    fn handle_param_key(&mut self, key: KeyEvent, llama: bool) -> UiAction {
         match key.code {
-            KeyCode::Char('q' | 'Q') => UiAction::Quit,
-            KeyCode::Esc | KeyCode::Char('c' | 'C') => {
-                self.view = MainView::Inventory;
-                UiAction::None
-            }
-            KeyCode::Char('r' | 'R') | KeyCode::F(5) => UiAction::ReloadConfig,
-            KeyCode::Tab => {
-                self.config.next_file();
-                UiAction::None
-            }
-            KeyCode::Char('1') => {
-                self.config.switch_file(ConfigFileKind::ModelsIni);
-                UiAction::None
-            }
-            KeyCode::Char('2') => {
-                self.config.switch_file(ConfigFileKind::OpencodeJsonc);
-                UiAction::None
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.config.select_relative(-1);
-                UiAction::None
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.config.select_relative(1);
-                UiAction::None
-            }
-            KeyCode::PageUp => {
-                self.config.select_relative(-10);
-                UiAction::None
-            }
-            KeyCode::PageDown => {
-                self.config.select_relative(10);
-                UiAction::None
-            }
-            KeyCode::Home => {
-                self.config.set_selection(0);
-                UiAction::None
-            }
+            KeyCode::Up | KeyCode::Char('k') => self.select_param_relative(-1, llama),
+            KeyCode::Down | KeyCode::Char('j') => self.select_param_relative(1, llama),
+            KeyCode::PageUp => self.select_param_relative(-10, llama),
+            KeyCode::PageDown => self.select_param_relative(10, llama),
+            KeyCode::Home => self.select_param_index(0, llama),
             KeyCode::End => {
-                let last = self.config.active_file().entries.len().saturating_sub(1);
-                self.config.set_selection(last);
-                UiAction::None
+                let len = if llama {
+                    self.llama_entries().len()
+                } else {
+                    self.opencode_entries().len()
+                };
+                self.select_param_index(len.saturating_sub(1), llama);
             }
             KeyCode::Enter | KeyCode::Char('e' | 'E') => {
-                self.open_config_edit();
-                UiAction::None
+                self.open_param_edit(if llama {
+                    Focus::LlamaParams
+                } else {
+                    Focus::OpencodeParams
+                });
             }
-            _ => UiAction::None,
+            _ => {}
+        }
+        UiAction::None
+    }
+
+    fn select_param_relative(&mut self, delta: isize, llama: bool) {
+        let len = if llama {
+            self.llama_entries().len()
+        } else {
+            self.opencode_entries().len()
+        };
+        if len == 0 {
+            return;
+        }
+        let selected = if llama {
+            self.llama_selected
+        } else {
+            self.opencode_selected
+        };
+        let next = selected.saturating_add_signed(delta).min(len - 1);
+        self.select_param_index(next, llama);
+    }
+
+    fn select_param_index(&mut self, index: usize, llama: bool) {
+        let len = if llama {
+            self.llama_entries().len()
+        } else {
+            self.opencode_entries().len()
+        };
+        if len == 0 {
+            if llama {
+                self.llama_selected = 0;
+                self.llama_table_state.select(None);
+            } else {
+                self.opencode_selected = 0;
+                self.opencode_table_state.select(None);
+            }
+            return;
+        }
+        let clamped = index.min(len - 1);
+        if llama {
+            self.llama_selected = clamped;
+            self.llama_table_state.select(Some(clamped));
+        } else {
+            self.opencode_selected = clamped;
+            self.opencode_table_state.select(Some(clamped));
         }
     }
 
@@ -867,28 +1421,37 @@ impl TuiState {
     fn handle_worker_event(&mut self, event: WorkerEvent) {
         match event {
             WorkerEvent::Refresh { seq, result } => self.apply_refresh_result(seq, result),
-            WorkerEvent::SwitchPhase { target, phase } => {
-                if let Some(active) = &mut self.active_switch
+            WorkerEvent::OperationPhase {
+                kind,
+                target,
+                phase,
+            } => {
+                if let Some(active) = &mut self.active_operation
+                    && active.kind == kind
                     && active.target == target
                 {
                     active.phase = phase;
                 }
             }
-            WorkerEvent::SwitchFinished { target, result } => {
+            WorkerEvent::OperationFinished {
+                kind,
+                target,
+                result,
+            } => {
                 if self
-                    .active_switch
+                    .active_operation
                     .as_ref()
-                    .is_some_and(|active| active.target == target)
+                    .is_some_and(|active| active.kind == kind && active.target == target)
                 {
-                    self.active_switch = None;
-                    self.apply_switch_result(result);
+                    self.active_operation = None;
+                    self.apply_operation_result(result);
                 }
             }
         }
     }
 
     fn apply_refresh_result(&mut self, seq: u64, result: Result<Snapshot, BackendError>) {
-        if self.active_switch.is_some() || !self.refreshing || seq != self.refresh_seq {
+        if self.active_operation.is_some() || !self.refreshing || seq != self.refresh_seq {
             return;
         }
         self.refreshing = false;
@@ -911,60 +1474,85 @@ impl TuiState {
         }
     }
 
-    fn apply_switch_result(&mut self, result: Result<SwitchOutcome, SwitchFailure>) {
+    fn apply_operation_result(&mut self, result: OperationResult) {
         match result {
-            Ok(SwitchOutcome::Switched {
-                previous,
-                target,
-                snapshot,
-            }) => {
-                self.apply_snapshot(snapshot);
-                self.select_id(&target);
-                self.status_error = None;
-                self.last_updated = Some(Instant::now());
-                let previous = previous
-                    .as_deref()
-                    .unwrap_or("kein Modell geladen")
-                    .to_owned();
-                self.notice = Some(Notice::success(format!(
-                    "Modellwechsel bestätigt: {target} ist geladen (vorher: {previous})."
-                )));
-            }
-            Ok(SwitchOutcome::AlreadyLoaded { target, snapshot }) => {
-                self.apply_snapshot(snapshot);
-                self.select_id(&target);
-                self.status_error = None;
-                self.last_updated = Some(Instant::now());
-                self.notice = Some(Notice::success(format!(
-                    "{target} ist bereits geladen; nichts geändert."
-                )));
-            }
-            Err(SwitchFailure {
-                phase,
-                detail,
-                last_confirmed,
-                ..
-            }) => {
-                let last_text = match &last_confirmed {
-                    Some(snapshot) => summarize_snapshot(snapshot),
-                    None => "Status unbekannt (keine erfolgreiche Statusabfrage)".to_owned(),
-                };
-                if let Some(snapshot) = last_confirmed {
+            OperationResult::Switch(result) => match result {
+                Ok(SwitchOutcome::Switched {
+                    previous,
+                    target,
+                    snapshot,
+                }) => {
                     self.apply_snapshot(snapshot);
+                    self.select_id(&target);
                     self.status_error = None;
                     self.last_updated = Some(Instant::now());
-                } else {
-                    self.status_error = Some(
-                        "letzte Statusabfrage fehlgeschlagen (Details siehe Meldung)".to_owned(),
-                    );
+                    let previous = previous
+                        .as_deref()
+                        .unwrap_or("kein Modell geladen")
+                        .to_owned();
+                    self.notice = Some(Notice::success(format!(
+                        "Modellwechsel bestätigt: {target} ist geladen (vorher: {previous})."
+                    )));
                 }
-                self.notice = Some(Notice::error(format!(
-                    "Fehler in Phase {}: {} — Zuletzt bestätigter Zustand: {last_text}",
-                    phase.label(),
-                    detail
-                )));
-            }
+                Ok(SwitchOutcome::AlreadyLoaded { target, snapshot }) => {
+                    self.apply_snapshot(snapshot);
+                    self.select_id(&target);
+                    self.status_error = None;
+                    self.last_updated = Some(Instant::now());
+                    self.notice = Some(Notice::success(format!(
+                        "{target} ist bereits geladen; nichts geändert."
+                    )));
+                }
+                Err(failure) => self.apply_failure(failure),
+            },
+            OperationResult::Unload(result) => match result {
+                Ok(UnloadOutcome::Unloaded { target, snapshot }) => {
+                    self.apply_snapshot(snapshot);
+                    self.select_id(&target);
+                    self.status_error = None;
+                    self.last_updated = Some(Instant::now());
+                    self.notice = Some(Notice::success(format!(
+                        "Entladen bestätigt: {target} ist entladen."
+                    )));
+                }
+                Ok(UnloadOutcome::NotLoaded { target, snapshot }) => {
+                    self.apply_snapshot(snapshot);
+                    self.select_id(&target);
+                    self.status_error = None;
+                    self.last_updated = Some(Instant::now());
+                    self.notice = Some(Notice::success(format!(
+                        "{target} ist nicht geladen; nichts geändert."
+                    )));
+                }
+                Err(failure) => self.apply_failure(failure),
+            },
         }
+    }
+
+    fn apply_failure(&mut self, failure: SwitchFailure) {
+        let SwitchFailure {
+            phase,
+            detail,
+            last_confirmed,
+            ..
+        } = failure;
+        let last_text = match &last_confirmed {
+            Some(snapshot) => summarize_snapshot(snapshot),
+            None => "Status unbekannt (keine erfolgreiche Statusabfrage)".to_owned(),
+        };
+        if let Some(snapshot) = last_confirmed {
+            self.apply_snapshot(snapshot);
+            self.status_error = None;
+            self.last_updated = Some(Instant::now());
+        } else {
+            self.status_error =
+                Some("letzte Statusabfrage fehlgeschlagen (Details siehe Meldung)".to_owned());
+        }
+        self.notice = Some(Notice::error(format!(
+            "Fehler in Phase {}: {} — Zuletzt bestätigter Zustand: {last_text}",
+            phase.label(),
+            detail
+        )));
     }
 
     fn status_text(&self) -> String {
@@ -993,6 +1581,38 @@ impl TuiState {
         } else {
             "Status".to_owned()
         }
+    }
+}
+
+fn decode_pointer_segments(pointer: &str) -> Vec<String> {
+    pointer
+        .split('/')
+        .skip(1)
+        .map(|segment| segment.replace("~1", "/").replace("~0", "~"))
+        .collect()
+}
+
+fn pointer_targets_model(pointer: &str, model_id: &str) -> bool {
+    let segments = decode_pointer_segments(pointer);
+    segments
+        .windows(2)
+        .any(|pair| pair[0] == "models" && pair[1] == model_id)
+}
+
+fn opencode_param_label(pointer: &str, model_id: &str) -> String {
+    let segments = decode_pointer_segments(pointer);
+    if let Some(position) = segments
+        .windows(2)
+        .position(|pair| pair[0] == "models" && pair[1] == model_id)
+    {
+        let rest = &segments[position + 2..];
+        if rest.is_empty() {
+            model_id.to_owned()
+        } else {
+            rest.join("/")
+        }
+    } else {
+        pointer.to_owned()
     }
 }
 
@@ -1035,15 +1655,54 @@ where
             let manager = Manager::new(&*backend, &clock, switch_options);
             let phase_target = target.clone();
             let result = manager.switch_observed(&target, |phase| {
-                let _ = sender.send(WorkerEvent::SwitchPhase {
+                let _ = sender.send(WorkerEvent::OperationPhase {
+                    kind: OperationKind::Switch,
                     target: phase_target.clone(),
                     phase,
                 });
             });
-            let _ = sender.send(WorkerEvent::SwitchFinished { target, result });
+            let _ = sender.send(WorkerEvent::OperationFinished {
+                kind: OperationKind::Switch,
+                target,
+                result: OperationResult::Switch(result),
+            });
         })
         .map(|_| ())
         .map_err(|error| format!("Modellwechsel konnte nicht gestartet werden: {error}"))
+}
+
+fn spawn_unload<B>(
+    backend: Arc<B>,
+    sender: Sender<WorkerEvent>,
+    switch_options: SwitchOptions,
+    target: String,
+    lock: SwitchLock,
+) -> Result<(), String>
+where
+    B: RouterBackend + Send + Sync + 'static,
+{
+    thread::Builder::new()
+        .name("deepthought-unload".to_owned())
+        .spawn(move || {
+            let _lock = lock;
+            let clock = SystemClock::new();
+            let manager = Manager::new(&*backend, &clock, switch_options);
+            let phase_target = target.clone();
+            let result = manager.unload_observed(&target, |phase| {
+                let _ = sender.send(WorkerEvent::OperationPhase {
+                    kind: OperationKind::Unload,
+                    target: phase_target.clone(),
+                    phase,
+                });
+            });
+            let _ = sender.send(WorkerEvent::OperationFinished {
+                kind: OperationKind::Unload,
+                target,
+                result: OperationResult::Unload(result),
+            });
+        })
+        .map(|_| ())
+        .map_err(|error| format!("Entladen konnte nicht gestartet werden: {error}"))
 }
 
 fn run_loop<B>(
@@ -1092,7 +1751,7 @@ where
             .draw(|frame| draw(frame, &mut state, &options.router_url))
             .map_err(|error| format!("Zeichnen fehlgeschlagen: {error}"))?;
 
-        let timeout = if state.active_switch.is_some() || state.refreshing {
+        let timeout = if state.active_operation.is_some() || state.refreshing {
             WORKER_POLL_INTERVAL
         } else if state.confirm.is_some() || state.edit.is_some() || state.config_confirm.is_some()
         {
@@ -1110,14 +1769,17 @@ where
         }
         let terminal_event =
             event::read().map_err(|error| format!("Terminalereignis fehlgeschlagen: {error}"))?;
-        let Event::Key(key) = terminal_event else {
-            continue;
+        let action = match terminal_event {
+            Event::Key(key) => state.handle_key(key),
+            Event::Mouse(mouse) => state.handle_mouse(mouse),
+            _ => continue,
         };
 
-        match state.handle_key(key) {
+        match action {
             UiAction::None => {}
             UiAction::Quit => break,
             UiAction::Refresh => {
+                state.reload_config();
                 if let Some(seq) = state.begin_refresh() {
                     next_auto_refresh = Instant::now() + refresh_interval;
                     if let Err(message) =
@@ -1127,7 +1789,7 @@ where
                     }
                 }
             }
-            UiAction::StartSwitch(target) => match SwitchLock::acquire() {
+            UiAction::StartOperation(kind, target) => match SwitchLock::acquire() {
                 Err(LockError::Busy) => {
                     state.set_notice_error(
                         "Ein eigener Modellwechsel läuft bereits; nichts geändert.",
@@ -1139,24 +1801,208 @@ where
                     ));
                 }
                 Ok(lock) => {
-                    match spawn_switch(
-                        Arc::clone(&backend),
-                        sender.clone(),
-                        options.switch,
-                        target.clone(),
-                        lock,
-                    ) {
-                        Ok(()) => state.begin_switch(target),
+                    let spawned = match kind {
+                        OperationKind::Switch => spawn_switch(
+                            Arc::clone(&backend),
+                            sender.clone(),
+                            options.switch,
+                            target.clone(),
+                            lock,
+                        ),
+                        OperationKind::Unload => spawn_unload(
+                            Arc::clone(&backend),
+                            sender.clone(),
+                            options.switch,
+                            target.clone(),
+                            lock,
+                        ),
+                    };
+                    match spawned {
+                        Ok(()) => state.begin_operation(kind, target),
                         Err(message) => state.set_notice_error(message),
                     }
                 }
             },
-            UiAction::ReloadConfig => state.reload_config(),
             UiAction::SaveConfig(edit) => state.save_config_edit(edit),
         }
     }
 
     Ok(())
+}
+
+fn rect_contains(rect: Rect, column: u16, row: u16) -> bool {
+    rect.width > 0
+        && rect.height > 0
+        && column >= rect.x
+        && column < rect.x.saturating_add(rect.width)
+        && row >= rect.y
+        && row < rect.y.saturating_add(rect.height)
+}
+
+fn table_row_at(area: Rect, offset: usize, column: u16, row: u16) -> Option<usize> {
+    let inner_left = area.x.saturating_add(1);
+    let inner_right = area.x.saturating_add(area.width).saturating_sub(1);
+    let first_row = area.y.saturating_add(2);
+    let last_row_exclusive = area.y.saturating_add(area.height).saturating_sub(1);
+    if column < inner_left || column >= inner_right || row < first_row || row >= last_row_exclusive
+    {
+        return None;
+    }
+    Some(offset.saturating_add((row - first_row) as usize))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UiLayout {
+    header_area: Rect,
+    status_area: Rect,
+    models_area: Rect,
+    actions_area: Rect,
+    info_area: Rect,
+    llama_area: Rect,
+    opencode_area: Rect,
+    notice_area: Rect,
+    footer_area: Rect,
+}
+
+impl UiLayout {
+    fn compute(area: Rect, state: &TuiState) -> Self {
+        let notice_text = state
+            .notice
+            .as_ref()
+            .map(|notice| notice.text.as_str())
+            .unwrap_or("Bereit.");
+        let inner_width = area.width.saturating_sub(2).max(1) as usize;
+        let estimated_lines = estimate_wrapped_lines(notice_text, inner_width) + 1;
+        let max_notice_height = area.height.saturating_sub(1 + 4 + 13 + 1).clamp(3, 10);
+        let notice_height = (estimated_lines as u16 + 2).clamp(3, max_notice_height);
+
+        let [
+            header_area,
+            status_area,
+            main_area,
+            notice_area,
+            footer_area,
+        ] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(4),
+            Constraint::Min(13),
+            Constraint::Length(notice_height),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        let [left_area, right_area] =
+            Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)])
+                .areas(main_area);
+        let [models_area, actions_area] =
+            Layout::vertical([Constraint::Min(5), Constraint::Length(4)]).areas(left_area);
+        let [info_area, llama_area, opencode_area] = Layout::vertical([
+            Constraint::Length(5),
+            Constraint::Min(4),
+            Constraint::Min(4),
+        ])
+        .areas(right_area);
+        Self {
+            header_area,
+            status_area,
+            models_area,
+            actions_area,
+            info_area,
+            llama_area,
+            opencode_area,
+            notice_area,
+            footer_area,
+        }
+    }
+}
+
+fn action_button_rects(actions_area: Rect) -> (Rect, Rect) {
+    let x = actions_area.x.saturating_add(1);
+    let width = actions_area.width.saturating_sub(2);
+    let y = actions_area.y.saturating_add(1);
+    (
+        Rect::new(x, y, width, 1),
+        Rect::new(x, y.saturating_add(1), width, 1),
+    )
+}
+
+fn popup_inner(popup: Rect) -> Rect {
+    Rect::new(
+        popup.x.saturating_add(1),
+        popup.y.saturating_add(1),
+        popup.width.saturating_sub(2),
+        popup.height.saturating_sub(2),
+    )
+}
+
+fn confirm_popup_area(area: Rect) -> Rect {
+    popup_area(area, 11)
+}
+
+fn edit_popup_area(area: Rect) -> Rect {
+    popup_area(area, 11)
+}
+
+fn config_confirm_popup_area(area: Rect) -> Rect {
+    popup_area(area, 12)
+}
+
+fn popup_button_rects(popup: Rect, confirm_label: &str, cancel_label: &str) -> (Rect, Rect) {
+    let inner = popup_inner(popup);
+    let y = inner.y.saturating_add(inner.height.saturating_sub(1));
+    let confirm_text = format!("[ {confirm_label} ]");
+    let confirm_width = (confirm_text.chars().count() as u16).min(inner.width);
+    let gap = 2u16.min(inner.width.saturating_sub(confirm_width));
+    let cancel_x = inner.x.saturating_add(confirm_width).saturating_add(gap);
+    let remaining = inner.x.saturating_add(inner.width).saturating_sub(cancel_x);
+    let cancel_text = format!("[ {cancel_label} ]");
+    let cancel_width = (cancel_text.chars().count() as u16).min(remaining);
+    (
+        Rect::new(inner.x, y, confirm_width, 1),
+        Rect::new(cancel_x, y, cancel_width, 1),
+    )
+}
+
+fn draw_popup_buttons(frame: &mut Frame, popup: Rect, confirm_label: &str, cancel_label: &str) {
+    let (confirm_rect, cancel_rect) = popup_button_rects(popup, confirm_label, cancel_label);
+    let style = Style::new()
+        .fg(Color::Black)
+        .bg(Color::Yellow)
+        .add_modifier(Modifier::BOLD);
+    frame.render_widget(
+        Paragraph::new(format!("[ {confirm_label} ]")).style(style),
+        confirm_rect,
+    );
+    frame.render_widget(
+        Paragraph::new(format!("[ {cancel_label} ]")).style(style),
+        cancel_rect,
+    );
+}
+
+fn draw_dialog_popup<'a>(
+    frame: &mut Frame,
+    popup: Rect,
+    title: &str,
+    content: Vec<Line<'a>>,
+    confirm_label: &str,
+    cancel_label: &str,
+) {
+    frame.render_widget(Clear, popup);
+    let block = Block::bordered()
+        .title(format!(" {title} "))
+        .border_style(Style::new().fg(Color::Yellow));
+    frame.render_widget(block, popup);
+    let inner = popup_inner(popup);
+    let content_area = Rect::new(
+        inner.x,
+        inner.y,
+        inner.width,
+        inner.height.saturating_sub(1),
+    );
+    frame.render_widget(
+        Paragraph::new(content).wrap(Wrap { trim: true }),
+        content_area,
+    );
+    draw_popup_buttons(frame, popup, confirm_label, cancel_label);
 }
 
 fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
@@ -1166,8 +2012,8 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
             "Terminal zu klein (benötigt mindestens {MIN_WIDTH}x{MIN_HEIGHT}, aktuell {}x{}).",
             area.width, area.height
         );
-        if state.active_switch.is_some() {
-            text.push_str(" Modellwechsel läuft; Terminal nicht schließen.");
+        if state.active_operation.is_some() {
+            text.push_str(" Vorgang läuft; Terminal nicht schließen.");
         } else {
             text.push_str(" Bitte Fenster vergrößern; q beendet.");
         }
@@ -1181,30 +2027,13 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
         return;
     }
 
+    state.last_area = area;
+    let layout = UiLayout::compute(area, state);
     let notice_text = state
         .notice
         .as_ref()
         .map(|notice| notice.text.clone())
         .unwrap_or_else(|| "Bereit.".to_owned());
-    let inner_width = area.width.saturating_sub(2).max(1) as usize;
-    let estimated_lines = estimate_wrapped_lines(&notice_text, inner_width) + 1;
-    let max_notice_height = area.height.saturating_sub(1 + 4 + 5 + 1).clamp(3, 10);
-    let notice_height = (estimated_lines as u16 + 2).clamp(3, max_notice_height);
-
-    let [
-        header_area,
-        status_area,
-        table_area,
-        notice_area,
-        footer_area,
-    ] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(4),
-        Constraint::Min(5),
-        Constraint::Length(notice_height),
-        Constraint::Length(1),
-    ])
-    .areas(area);
 
     let mut header_spans = vec![Span::styled(
         " DeepThought ",
@@ -1213,43 +2042,37 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
     if !router_url.is_empty() {
         header_spans.push(Span::raw(format!("· {router_url}")));
     }
-    if state.view == MainView::Config {
-        header_spans.push(Span::styled(
-            "  · Konfiguration",
-            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-        ));
-    }
-    frame.render_widget(Paragraph::new(Line::from(header_spans)), header_area);
+    frame.render_widget(Paragraph::new(Line::from(header_spans)), layout.header_area);
 
-    if state.view == MainView::Config {
-        draw_config_status(frame, status_area, state);
-        draw_config_entries(frame, table_area, state);
+    let status_is_error = state.status_error.is_some();
+    let status_style = if status_is_error {
+        Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
     } else {
-        let status_is_error = state.status_error.is_some();
-        let status_style = if status_is_error {
-            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
-        } else {
-            Style::new()
-        };
-        let status_border = if status_is_error {
-            Style::new().fg(Color::Red)
-        } else {
-            Style::new().fg(Color::DarkGray)
-        };
-        let status_summary = state.status_text();
-        let status_label = state.status_label();
-        let status_block = Block::bordered()
-            .title(format!(" {status_label} "))
-            .border_style(status_border);
-        frame.render_widget(
-            Paragraph::new(status_summary)
-                .style(status_style)
-                .wrap(Wrap { trim: true })
-                .block(status_block),
-            status_area,
-        );
-        draw_inventory(frame, table_area, state);
-    }
+        Style::new()
+    };
+    let status_border = if status_is_error {
+        Style::new().fg(Color::Red)
+    } else {
+        Style::new().fg(Color::Gray)
+    };
+    let status_summary = state.status_text();
+    let status_label = state.status_label();
+    let status_block = Block::bordered()
+        .title(format!(" {status_label} "))
+        .border_style(status_border);
+    frame.render_widget(
+        Paragraph::new(status_summary)
+            .style(status_style)
+            .wrap(Wrap { trim: true })
+            .block(status_block),
+        layout.status_area,
+    );
+
+    draw_models(frame, layout.models_area, state);
+    draw_actions(frame, layout.actions_area, state);
+    draw_selected_model_info(frame, layout.info_area, state);
+    draw_llama_params(frame, layout.llama_area, state);
+    draw_opencode_params(frame, layout.opencode_area, state);
 
     let notice_kind = state.notice.as_ref().map(|notice| notice.kind);
     let (notice_border, notice_style) = match notice_kind {
@@ -1258,11 +2081,8 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
             Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
         ),
         Some(NoticeKind::Success) => (Style::new().fg(Color::Green), Style::new().fg(Color::Green)),
-        Some(NoticeKind::Info) => (Style::new().fg(Color::DarkGray), Style::new()),
-        None => (
-            Style::new().fg(Color::DarkGray),
-            Style::new().fg(Color::DarkGray),
-        ),
+        Some(NoticeKind::Info) => (Style::new().fg(Color::Gray), Style::new()),
+        None => (Style::new().fg(Color::Gray), Style::new().fg(Color::Gray)),
     };
     let notice_block = Block::bordered()
         .title(" Meldung ")
@@ -1272,29 +2092,43 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
             .style(notice_style)
             .wrap(Wrap { trim: true })
             .block(notice_block),
-        notice_area,
+        layout.notice_area,
     );
 
-    let footer = if state.active_switch.is_some() {
-        "Wechsel läuft – bitte warten; Terminal nicht schließen."
+    let footer = if let Some(active) = &state.active_operation {
+        match active.kind {
+            OperationKind::Switch => "Wechsel läuft – bitte warten; Terminal nicht schließen.",
+            OperationKind::Unload => "Entladen läuft – bitte warten; Terminal nicht schließen.",
+        }
     } else if state.confirm.is_some() {
-        "y/Enter: Wechsel starten   n/Esc: Abbrechen"
+        "Klick auf Schaltfläche oder y/Enter: Bestätigen   n/Esc: Abbrechen"
     } else if state.edit.is_some() {
-        "Text eingeben   Enter: Bestätigen   Esc: Abbrechen"
+        "Text eingeben   Klick auf Schaltfläche oder Enter: Bestätigen   Esc: Abbrechen"
     } else if state.config_confirm.is_some() {
-        "y/Enter: Schreiben   n/Esc: Abbrechen"
-    } else if state.view == MainView::Config {
-        "↑/↓: Auswählen   Enter/e: Bearbeiten   1/2/Tab: Datei   r: Neu laden   Esc: Zurück   q: Beenden"
+        "Klick auf Schaltfläche oder y/Enter: Schreiben   n/Esc: Abbrechen"
     } else {
-        "↑/↓ oder j/k: Auswählen   Enter: Wechsel   r: Aktualisieren   c: Konfiguration   q: Beenden"
+        match state.focus {
+            Focus::Models => {
+                "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   Tab: Fokus   r: Aktualisieren   q: Beenden"
+            }
+            Focus::LoadButton => {
+                "Enter/Klick: Laden/Wechseln   ↓: Entladen   Tab: Fokus   r: Aktualisieren   q: Beenden"
+            }
+            Focus::UnloadButton => {
+                "Enter/Klick: Entladen   ↑: Laden/Wechseln   Tab: Fokus   r: Aktualisieren   q: Beenden"
+            }
+            Focus::LlamaParams | Focus::OpencodeParams => {
+                "↑/↓/Maus: Parameter   Enter/Klick: Bearbeiten   Tab: Fokus   r: Aktualisieren   q: Beenden"
+            }
+        }
     };
     frame.render_widget(
-        Paragraph::new(footer).style(Style::new().fg(Color::DarkGray)),
-        footer_area,
+        Paragraph::new(footer).style(Style::new().fg(Color::White)),
+        layout.footer_area,
     );
 
-    if let Some(active) = &state.active_switch {
-        draw_switch_popup(frame, area, active);
+    if let Some(active) = &state.active_operation {
+        draw_operation_popup(frame, area, active);
     } else if let Some(dialog) = &state.confirm {
         draw_confirm_popup(frame, area, dialog);
     } else if let Some(edit) = &state.edit {
@@ -1318,77 +2152,315 @@ fn sanitize_cell(value: &str) -> String {
     output
 }
 
-fn draw_config_status(frame: &mut Frame, area: Rect, state: &TuiState) {
-    let file = state.config.active_file();
-    let border = if file.error.is_some() || file.path.is_none() {
-        Style::new().fg(Color::Yellow)
-    } else {
-        Style::new().fg(Color::DarkGray)
-    };
-    let block = Block::bordered()
-        .title(format!(" Konfiguration · {} ", file.kind.label()))
-        .border_style(border);
-    let path_line = match &file.path {
-        Some(path) => format!("{}: {}", file.kind.label(), path.display()),
-        None => format!("{}: nicht konfiguriert", file.kind.label()),
-    };
-    let second_line = if let Some(error) = &file.error {
-        Line::from(Span::styled(
-            sanitize_cell(error),
-            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
-        ))
-    } else {
-        Line::from(Span::styled(
-            format!(
-                "1 models.ini · 2 opencode.jsonc · Tab: wechseln · {} Einträge",
-                file.entries.len()
-            ),
-            Style::new().fg(Color::DarkGray),
-        ))
-    };
-    frame.render_widget(
-        Paragraph::new(vec![Line::from(sanitize_cell(&path_line)), second_line])
-            .wrap(Wrap { trim: true })
-            .block(block),
-        area,
-    );
+fn model_state_style(state: &ModelState, failed: bool) -> Style {
+    match state {
+        ModelState::Loaded => Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+        ModelState::Loading | ModelState::Sleeping => Style::new().fg(Color::Yellow),
+        ModelState::Unknown(_) => Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+        _ if failed => Style::new().fg(Color::Red),
+        _ => Style::new().fg(Color::Gray),
+    }
 }
 
-fn draw_config_entries(frame: &mut Frame, area: Rect, state: &mut TuiState) {
-    let (kind, path, error, entries) = {
-        let file = state.config.active_file();
-        (
-            file.kind,
-            file.path.clone(),
-            file.error.clone(),
-            file.entries.clone(),
-        )
-    };
-    let border = if error.is_some() || path.is_none() {
-        Style::new().fg(Color::Yellow)
+fn model_hint(model: &ModelEntry) -> String {
+    if model.failed {
+        match model.exit_code {
+            Some(code) => format!("fehlgeschlagen (exit_code {code})"),
+            None => "fehlgeschlagen".to_owned(),
+        }
+    } else if matches!(model.state, ModelState::Unknown(_)) {
+        "unbekannter Zustand".to_owned()
+    } else if model.state.is_active() {
+        if model.state.is_loaded() {
+            "geladen".to_owned()
+        } else {
+            "aktiv".to_owned()
+        }
     } else {
-        Style::new().fg(Color::DarkGray)
+        "–".to_owned()
+    }
+}
+
+fn focused_table_style(focused: bool) -> Style {
+    if focused {
+        Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+    } else {
+        Style::new()
+    }
+}
+
+fn table_visible_rows(area: Rect) -> usize {
+    usize::from(area.height.saturating_sub(3))
+}
+
+fn scrollbar_area_for_list(area: Rect, total: usize) -> Option<Rect> {
+    let viewport = table_visible_rows(area);
+    if viewport == 0 || total <= viewport || area.width < 3 {
+        return None;
+    }
+    Some(Rect::new(
+        area.x + area.width - 2,
+        area.y + 2,
+        1,
+        area.height.saturating_sub(3),
+    ))
+}
+
+fn scrollbar_thumb_bounds(
+    track_len: usize,
+    viewport: usize,
+    total: usize,
+    offset: usize,
+) -> (usize, usize) {
+    if track_len == 0 {
+        return (0, 0);
+    }
+    let max_position = total.saturating_sub(1);
+    let start_position = offset.min(max_position);
+    let max_viewport_position = max_position.saturating_add(viewport);
+    if max_viewport_position == 0 {
+        return (0, track_len);
+    }
+    let thumb_len = ((viewport.saturating_mul(track_len) + max_viewport_position / 2)
+        / max_viewport_position)
+        .clamp(1, track_len);
+    let thumb_start = ((start_position.saturating_mul(track_len) + max_viewport_position / 2)
+        / max_viewport_position)
+        .min(track_len - thumb_len);
+    (thumb_start, thumb_len)
+}
+
+fn scrollbar_offset_for_thumb_start(
+    track_len: usize,
+    thumb_len: usize,
+    max_offset: usize,
+    thumb_start: usize,
+) -> usize {
+    let max_thumb_start = track_len.saturating_sub(thumb_len);
+    if max_thumb_start == 0 {
+        return 0;
+    }
+    let thumb_start = thumb_start.min(max_thumb_start);
+    (thumb_start
+        .saturating_mul(max_offset)
+        .saturating_add(max_thumb_start / 2)
+        / max_thumb_start)
+        .min(max_offset)
+}
+
+fn draw_table_scrollbar(frame: &mut Frame, area: Rect, total: usize, offset: usize) {
+    let Some(scrollbar_area) = scrollbar_area_for_list(area, total) else {
+        return;
+    };
+    let viewport = table_visible_rows(area);
+    let mut scrollbar_state = ScrollbarState::new(total)
+        .position(offset)
+        .viewport_content_length(viewport);
+    let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+        .begin_symbol(None)
+        .end_symbol(None)
+        .thumb_symbol("█")
+        .track_symbol(Some("│"))
+        .thumb_style(Style::new().fg(Color::White).add_modifier(Modifier::BOLD))
+        .track_style(Style::new().fg(Color::Gray));
+    frame.render_stateful_widget(scrollbar, scrollbar_area, &mut scrollbar_state);
+}
+
+fn draw_models(frame: &mut Frame, area: Rect, state: &mut TuiState) {
+    let models = state
+        .snapshot
+        .as_ref()
+        .map(|snapshot| snapshot.models.clone())
+        .unwrap_or_default();
+    let focused = state.focus == Focus::Models;
+    let border = if focused {
+        Style::new().fg(Color::Cyan)
+    } else {
+        Style::new().fg(Color::Gray)
     };
     let block = Block::bordered()
-        .title(format!(" {} · Einträge ({}) ", kind.label(), entries.len()))
+        .title(format!(" Modelle ({}) · ● geladen ", models.len()))
         .border_style(border);
 
-    if path.is_none() {
+    if models.is_empty() {
+        let message = match &state.status_error {
+            Some(_) => "Kein Bestand verfügbar; Status unbekannt.",
+            None if state.snapshot.is_none() => "Bestand wird geladen ...",
+            None => "Keine Modelle im Bestand.",
+        };
         frame.render_widget(
-            Paragraph::new(format!(
-                "{} ist in der Tool-Konfiguration nicht konfiguriert.",
-                kind.label()
-            ))
-            .style(Style::new().fg(Color::DarkGray))
-            .wrap(Wrap { trim: true })
-            .block(block),
+            Paragraph::new(message)
+                .style(Style::new().fg(Color::Gray))
+                .wrap(Wrap { trim: true })
+                .block(block),
             area,
         );
         return;
     }
-    if let Some(error) = &error {
+
+    let rows: Vec<Row> = models
+        .iter()
+        .map(|model| {
+            let state_style = model_state_style(&model.state, model.failed);
+            let marker = if model.state.is_loaded() {
+                Cell::from("●").style(Style::new().fg(Color::Green).add_modifier(Modifier::BOLD))
+            } else {
+                Cell::from(" ")
+            };
+            Row::new(vec![
+                marker,
+                Cell::from(sanitize_cell(&model.id)),
+                Cell::from(model.state.as_str().to_owned()).style(state_style),
+            ])
+        })
+        .collect();
+
+    let header = Row::new(vec![
+        Cell::from(" "),
+        Cell::from("ID"),
+        Cell::from("Zustand"),
+    ])
+    .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD));
+
+    let overflow = models.len() > table_visible_rows(area);
+    let block = if overflow {
+        block.padding(Padding::right(1))
+    } else {
+        block
+    };
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(1),
+            Constraint::Fill(3),
+            Constraint::Length(10),
+        ],
+    )
+    .header(header)
+    .block(block)
+    .column_spacing(1)
+    .highlight_symbol("> ")
+    .highlight_spacing(HighlightSpacing::Always)
+    .row_highlight_style(focused_table_style(focused));
+
+    frame.render_stateful_widget(table, area, &mut state.table_state);
+    draw_table_scrollbar(frame, area, models.len(), state.table_state.offset());
+}
+
+fn draw_actions(frame: &mut Frame, area: Rect, state: &TuiState) {
+    let focused = matches!(state.focus, Focus::LoadButton | Focus::UnloadButton);
+    let border = if focused {
+        Style::new().fg(Color::Cyan)
+    } else {
+        Style::new().fg(Color::Gray)
+    };
+    let block = Block::bordered().title(" Aktionen ").border_style(border);
+    let load_focused = state.focus == Focus::LoadButton;
+    let unload_focused = state.focus == Focus::UnloadButton;
+    let button_style = |focused: bool| {
+        if focused {
+            Style::new()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        } else {
+            Style::new()
+        }
+    };
+    let marker_style = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+    let load_line = Line::from(vec![
+        Span::styled(if load_focused { "> " } else { "  " }, marker_style),
+        Span::styled("[ Laden/Wechseln ]", button_style(load_focused)),
+    ]);
+    let unload_line = Line::from(vec![
+        Span::styled(if unload_focused { "> " } else { "  " }, marker_style),
+        Span::styled("[ Entladen ]", button_style(unload_focused)),
+    ]);
+    frame.render_widget(
+        Paragraph::new(vec![load_line, unload_line]).block(block),
+        area,
+    );
+}
+
+fn draw_selected_model_info(frame: &mut Frame, area: Rect, state: &TuiState) {
+    let model = state.selected_model().cloned();
+    let title = match &model {
+        Some(model) => format!(" Info · {} ", sanitize_cell(&model.id)),
+        None => " Info ".to_owned(),
+    };
+    let block = Block::bordered()
+        .title(title)
+        .border_style(Style::new().fg(Color::Gray));
+    let Some(model) = model else {
         frame.render_widget(
-            Paragraph::new(sanitize_cell(error))
+            Paragraph::new("Kein Modell ausgewählt.")
+                .style(Style::new().fg(Color::Gray))
+                .block(block),
+            area,
+        );
+        return;
+    };
+    let state_style = model_state_style(&model.state, model.failed);
+    let aliases = if model.aliases.is_empty() {
+        "–".to_owned()
+    } else {
+        sanitize_cell(&model.aliases.join(", "))
+    };
+    let lines = vec![
+        Line::from(vec![
+            Span::raw("Zustand: "),
+            Span::styled(model.state.as_str().to_owned(), state_style),
+        ]),
+        Line::from(format!("Aliase: {aliases}")),
+        Line::from(format!("Hinweis: {}", model_hint(&model))),
+    ];
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
+        area,
+    );
+}
+
+fn build_param_table<'a>(block: Block<'a>, rows: Vec<Row<'a>>, focused: bool) -> Table<'a> {
+    let header = Row::new(vec![Cell::from("Parameter"), Cell::from("Wert")])
+        .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD));
+    Table::new(rows, [Constraint::Fill(2), Constraint::Fill(3)])
+        .header(header)
+        .block(block)
+        .column_spacing(1)
+        .highlight_symbol("> ")
+        .highlight_spacing(HighlightSpacing::Always)
+        .row_highlight_style(focused_table_style(focused))
+}
+
+fn draw_llama_params(frame: &mut Frame, area: Rect, state: &mut TuiState) {
+    let entries = state.llama_entries();
+    let (path_configured, error) = {
+        let file = &state.config.models;
+        (file.path.is_some(), file.error.clone())
+    };
+    let focused = state.focus == Focus::LlamaParams;
+    let border = if focused {
+        Style::new().fg(Color::Cyan)
+    } else if !path_configured || error.is_some() {
+        Style::new().fg(Color::Yellow)
+    } else {
+        Style::new().fg(Color::Gray)
+    };
+    let block = Block::bordered()
+        .title(format!(" llama · models.ini ({}) ", entries.len()))
+        .border_style(border);
+    if !path_configured {
+        frame.render_widget(
+            Paragraph::new("models.ini ist in der Tool-Konfiguration nicht konfiguriert.")
+                .style(Style::new().fg(Color::Gray))
+                .wrap(Wrap { trim: true })
+                .block(block),
+            area,
+        );
+        return;
+    }
+    if let Some(error) = error {
+        frame.render_widget(
+            Paragraph::new(sanitize_cell(&error))
                 .style(Style::new().fg(Color::Red).add_modifier(Modifier::BOLD))
                 .wrap(Wrap { trim: true })
                 .block(block),
@@ -1398,8 +2470,8 @@ fn draw_config_entries(frame: &mut Frame, area: Rect, state: &mut TuiState) {
     }
     if entries.is_empty() {
         frame.render_widget(
-            Paragraph::new("Keine bearbeitbaren Einträge vorhanden.")
-                .style(Style::new().fg(Color::DarkGray))
+            Paragraph::new("Keine Parameter für dieses Modell.")
+                .style(Style::new().fg(Color::Gray))
                 .wrap(Wrap { trim: true })
                 .block(block),
             area,
@@ -1410,32 +2482,132 @@ fn draw_config_entries(frame: &mut Frame, area: Rect, state: &mut TuiState) {
     let rows: Vec<Row> = entries
         .iter()
         .map(|entry| {
-            let value_style = if entry.sensitive() {
+            let label = if entry.section == "*" {
+                format!("[*] {}", entry.key)
+            } else {
+                entry.key.clone()
+            };
+            let redacted = entry.sensitive || entry.value.is_none();
+            let value_style = if redacted {
                 Style::new().fg(Color::Yellow)
             } else {
                 Style::new()
             };
+            let value = match (&entry.value, entry.sensitive) {
+                (Some(value), false) => sanitize_cell(value),
+                _ => "<redacted>".to_owned(),
+            };
             Row::new(vec![
-                Cell::from(sanitize_cell(&entry.label())),
-                Cell::from(entry.display_value()).style(value_style),
+                Cell::from(sanitize_cell(&label)),
+                Cell::from(value).style(value_style),
             ])
         })
         .collect();
-    let header = Row::new(vec![Cell::from("Eintrag"), Cell::from("Wert")])
-        .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD));
-    let table = Table::new(rows, [Constraint::Fill(2), Constraint::Fill(3)])
-        .header(header)
-        .block(block)
-        .column_spacing(1)
-        .highlight_symbol("> ")
-        .highlight_spacing(HighlightSpacing::Always)
-        .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD));
-    frame.render_stateful_widget(table, area, &mut state.config.table_state);
+    let overflow = entries.len() > table_visible_rows(area);
+    let block = if overflow {
+        block.padding(Padding::right(1))
+    } else {
+        block
+    };
+    let total = entries.len();
+    let table = build_param_table(block, rows, focused);
+    frame.render_stateful_widget(table, area, &mut state.llama_table_state);
+    draw_table_scrollbar(frame, area, total, state.llama_table_state.offset());
+}
+
+fn draw_opencode_params(frame: &mut Frame, area: Rect, state: &mut TuiState) {
+    let entries = state.opencode_entries();
+    let model_id = state.selected_model_id().map(str::to_owned);
+    let (path_configured, error) = {
+        let file = &state.config.opencode;
+        (file.path.is_some(), file.error.clone())
+    };
+    let focused = state.focus == Focus::OpencodeParams;
+    let border = if focused {
+        Style::new().fg(Color::Cyan)
+    } else if !path_configured || error.is_some() {
+        Style::new().fg(Color::Yellow)
+    } else {
+        Style::new().fg(Color::Gray)
+    };
+    let block = Block::bordered()
+        .title(format!(" OpenCode · opencode.jsonc ({}) ", entries.len()))
+        .border_style(border);
+    if !path_configured {
+        frame.render_widget(
+            Paragraph::new("opencode.jsonc ist in der Tool-Konfiguration nicht konfiguriert.")
+                .style(Style::new().fg(Color::Gray))
+                .wrap(Wrap { trim: true })
+                .block(block),
+            area,
+        );
+        return;
+    }
+    if let Some(error) = error {
+        frame.render_widget(
+            Paragraph::new(sanitize_cell(&error))
+                .style(Style::new().fg(Color::Red).add_modifier(Modifier::BOLD))
+                .wrap(Wrap { trim: true })
+                .block(block),
+            area,
+        );
+        return;
+    }
+    let Some(model_id) = model_id else {
+        frame.render_widget(
+            Paragraph::new("Kein Modell ausgewählt.")
+                .style(Style::new().fg(Color::Gray))
+                .block(block),
+            area,
+        );
+        return;
+    };
+    if entries.is_empty() {
+        frame.render_widget(
+            Paragraph::new("Keine Parameter für dieses Modell.")
+                .style(Style::new().fg(Color::Gray))
+                .wrap(Wrap { trim: true })
+                .block(block),
+            area,
+        );
+        return;
+    }
+
+    let rows: Vec<Row> = entries
+        .iter()
+        .map(|entry| {
+            let label = opencode_param_label(&entry.pointer, &model_id);
+            let redacted = entry.sensitive || entry.value.is_none();
+            let value_style = if redacted {
+                Style::new().fg(Color::Yellow)
+            } else {
+                Style::new()
+            };
+            let value = match (&entry.value, entry.sensitive) {
+                (Some(value), false) => sanitize_cell(value),
+                _ => "<redacted>".to_owned(),
+            };
+            Row::new(vec![
+                Cell::from(sanitize_cell(&label)),
+                Cell::from(value).style(value_style),
+            ])
+        })
+        .collect();
+    let overflow = entries.len() > table_visible_rows(area);
+    let block = if overflow {
+        block.padding(Padding::right(1))
+    } else {
+        block
+    };
+    let total = entries.len();
+    let table = build_param_table(block, rows, focused);
+    frame.render_stateful_widget(table, area, &mut state.opencode_table_state);
+    draw_table_scrollbar(frame, area, total, state.opencode_table_state.offset());
 }
 
 fn draw_config_edit_popup(frame: &mut Frame, area: Rect, dialog: &ConfigEditDialog) {
-    let popup = popup_area(area, 11);
-    let mut lines = vec![
+    let popup = edit_popup_area(area);
+    let mut content = vec![
         Line::from(vec![
             Span::raw("Datei: "),
             Span::styled(
@@ -1461,35 +2633,31 @@ fn draw_config_edit_popup(frame: &mut Frame, area: Rect, dialog: &ConfigEditDial
         Line::from(""),
     ];
     if let Some(error) = &dialog.error {
-        lines.push(Line::from(Span::styled(
+        content.push(Line::from(Span::styled(
             sanitize_cell(error),
             Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
         )));
     } else {
-        lines.push(Line::from(""));
+        content.push(Line::from(""));
     }
-    lines.push(Line::from(Span::styled(
-        "Enter: Bestätigen   Esc: Abbrechen",
-        Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-    )));
-    let block = Block::bordered()
-        .title(" Eintrag bearbeiten ")
-        .border_style(Style::new().fg(Color::Yellow));
-    frame.render_widget(Clear, popup);
-    frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
+    draw_dialog_popup(
+        frame,
         popup,
+        "Eintrag bearbeiten",
+        content,
+        EDIT_CONFIRM_LABEL,
+        EDIT_CANCEL_LABEL,
     );
 }
 
 fn draw_config_confirm_popup(frame: &mut Frame, area: Rect, dialog: &ConfigEditDialog) {
-    let popup = popup_area(area, 12);
+    let popup = config_confirm_popup_area(area);
     let new_value = if dialog.input.is_empty() {
         "(leer)".to_owned()
     } else {
         sanitize_cell(&dialog.input)
     };
-    let lines = vec![
+    let content = vec![
         Line::from(vec![
             Span::raw("Datei: "),
             Span::styled(
@@ -1516,119 +2684,20 @@ fn draw_config_confirm_popup(frame: &mut Frame, area: Rect, dialog: &ConfigEditD
         Line::from(
             "Schreiben? Die Datei wird atomar ersetzt; Kommentare und Rechte bleiben erhalten.",
         ),
-        Line::from(""),
-        Line::from(Span::styled(
-            "y/Enter: Schreiben   n/Esc: Abbrechen",
-            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-        )),
     ];
-    let block = Block::bordered()
-        .title(" Bestätigung ")
-        .border_style(Style::new().fg(Color::Yellow));
-    frame.render_widget(Clear, popup);
-    frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
+    draw_dialog_popup(
+        frame,
         popup,
+        "Bestätigung",
+        content,
+        CONFIG_CONFIRM_LABEL,
+        CONFIG_CONFIRM_CANCEL_LABEL,
     );
 }
 
-fn draw_inventory(frame: &mut Frame, area: Rect, state: &mut TuiState) {
-    let models = state
-        .snapshot
-        .as_ref()
-        .map(|snapshot| snapshot.models.clone())
-        .unwrap_or_default();
-    let block = Block::bordered()
-        .title(format!(" Modelle ({}) ", models.len()))
-        .border_style(Style::new().fg(Color::DarkGray));
-
-    if models.is_empty() {
-        let message = match &state.status_error {
-            Some(_) => "Kein Bestand verfügbar; Status unbekannt.",
-            None if state.snapshot.is_none() => "Bestand wird geladen ...",
-            None => "Keine Modelle im Bestand.",
-        };
-        frame.render_widget(
-            Paragraph::new(message)
-                .style(Style::new().fg(Color::DarkGray))
-                .wrap(Wrap { trim: true })
-                .block(block),
-            area,
-        );
-        return;
-    }
-
-    let rows: Vec<Row> = models
-        .iter()
-        .map(|model| {
-            let state_style = match &model.state {
-                ModelState::Loaded => Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
-                ModelState::Loading | ModelState::Sleeping => Style::new().fg(Color::Yellow),
-                ModelState::Unknown(_) => Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
-                _ if model.failed => Style::new().fg(Color::Red),
-                _ => Style::new().fg(Color::Gray),
-            };
-            let aliases = if model.aliases.is_empty() {
-                "–".to_owned()
-            } else {
-                model.aliases.join(", ")
-            };
-            let hint = if model.failed {
-                match model.exit_code {
-                    Some(code) => format!("fehlgeschlagen (exit {code})"),
-                    None => "fehlgeschlagen".to_owned(),
-                }
-            } else if matches!(model.state, ModelState::Unknown(_)) {
-                "unbekannter Zustand".to_owned()
-            } else if model.state.is_active() {
-                if model.state.is_loaded() {
-                    "geladen".to_owned()
-                } else {
-                    "aktiv".to_owned()
-                }
-            } else {
-                String::new()
-            };
-
-            Row::new(vec![
-                Cell::from(model.id.clone()),
-                Cell::from(model.state.as_str().to_owned()).style(state_style),
-                Cell::from(aliases),
-                Cell::from(hint),
-            ])
-        })
-        .collect();
-
-    let header = Row::new(vec![
-        Cell::from("ID"),
-        Cell::from("Zustand"),
-        Cell::from("Aliase"),
-        Cell::from("Hinweis"),
-    ])
-    .style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD));
-
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Fill(3),
-            Constraint::Length(12),
-            Constraint::Fill(2),
-            Constraint::Length(22),
-        ],
-    )
-    .header(header)
-    .block(block)
-    .column_spacing(1)
-    .highlight_symbol("> ")
-    .highlight_spacing(HighlightSpacing::Always)
-    .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD));
-
-    frame.render_stateful_widget(table, area, &mut state.table_state);
-}
-
 fn draw_confirm_popup(frame: &mut Frame, area: Rect, dialog: &ConfirmDialog) {
-    let popup = popup_area(area, 11);
-    let lines = vec![
+    let popup = confirm_popup_area(area);
+    let content = vec![
         Line::from(vec![
             Span::raw("Ziel: "),
             Span::styled(
@@ -1641,23 +2710,18 @@ fn draw_confirm_popup(frame: &mut Frame, area: Rect, dialog: &ConfirmDialog) {
         Line::from(dialog.action_text()),
         Line::from(""),
         Line::from("Erfolg wird nur bei bestätigtem Endzustand gemeldet."),
-        Line::from(""),
-        Line::from(Span::styled(
-            "y/Enter: Wechsel starten   n/Esc: Abbrechen",
-            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-        )),
     ];
-    let block = Block::bordered()
-        .title(" Bestätigung ")
-        .border_style(Style::new().fg(Color::Yellow));
-    frame.render_widget(Clear, popup);
-    frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
+    draw_dialog_popup(
+        frame,
         popup,
+        "Bestätigung",
+        content,
+        dialog.action.confirm_button_label(),
+        CONFIRM_CANCEL_LABEL,
     );
 }
 
-fn draw_switch_popup(frame: &mut Frame, area: Rect, active: &ActiveSwitch) {
+fn draw_operation_popup(frame: &mut Frame, area: Rect, active: &ActiveOperation) {
     let popup = popup_area(area, 10);
     let elapsed = active.started.elapsed();
     let spinner = ["|", "/", "-", "\\"][(elapsed.as_millis() / 150 % 4) as usize];
@@ -1668,7 +2732,7 @@ fn draw_switch_popup(frame: &mut Frame, area: Rect, active: &ActiveSwitch) {
                 Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                format!("Modellwechsel läuft: {}", active.target),
+                format!("{} läuft: {}", active.kind.noun(), active.target),
                 Style::new().add_modifier(Modifier::BOLD),
             ),
         ]),
@@ -1679,7 +2743,10 @@ fn draw_switch_popup(frame: &mut Frame, area: Rect, active: &ActiveSwitch) {
         Line::from("Bitte warten; Terminal nicht schließen."),
     ];
     let block = Block::bordered()
-        .title(" Modellwechsel ")
+        .title(match active.kind {
+            OperationKind::Switch => " Modellwechsel ",
+            OperationKind::Unload => " Entladen ",
+        })
         .border_style(Style::new().fg(Color::Cyan));
     frame.render_widget(Clear, popup);
     frame.render_widget(
@@ -1708,7 +2775,7 @@ fn estimate_wrapped_lines(text: &str, width: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{FailureKind, ModelEntry};
+    use crate::app::FailureKind;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use std::fs;
@@ -1717,6 +2784,29 @@ mod tests {
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    fn click(column: u16, row: u16) -> MouseEvent {
+        mouse(MouseEventKind::Down(MouseButton::Left), column, row)
+    }
+
+    fn click_in(state: &mut TuiState, rect: Rect) -> UiAction {
+        assert!(
+            rect.width > 0 && rect.height > 0,
+            "Klickfläche muss sichtbar sein"
+        );
+        let column = rect.x + rect.width / 2;
+        let row = rect.y + rect.height / 2;
+        state.handle_mouse(click(column, row))
     }
 
     fn entry(id: &str, state: ModelState) -> ModelEntry {
@@ -1749,13 +2839,42 @@ mod tests {
         state
     }
 
-    fn render(state: &mut TuiState, width: u16, height: u16) -> String {
+    fn finish_switch(
+        state: &mut TuiState,
+        target: &str,
+        result: Result<SwitchOutcome, SwitchFailure>,
+    ) {
+        state.handle_worker_event(WorkerEvent::OperationFinished {
+            kind: OperationKind::Switch,
+            target: target.to_owned(),
+            result: OperationResult::Switch(result),
+        });
+    }
+
+    fn finish_unload(
+        state: &mut TuiState,
+        target: &str,
+        result: Result<UnloadOutcome, SwitchFailure>,
+    ) {
+        state.handle_worker_event(WorkerEvent::OperationFinished {
+            kind: OperationKind::Unload,
+            target: target.to_owned(),
+            result: OperationResult::Unload(result),
+        });
+    }
+
+    fn render_buffer(state: &mut TuiState, width: u16, height: u16) -> ratatui::buffer::Buffer {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).expect("TestBackend-Terminal");
-        let completed = terminal
+        terminal
             .draw(|frame| draw(frame, state, "http://127.0.0.1:8080"))
-            .expect("Zeichnen sollte klappen");
-        let buffer = completed.buffer;
+            .expect("Zeichnen sollte klappen")
+            .buffer
+            .clone()
+    }
+
+    fn render(state: &mut TuiState, width: u16, height: u16) -> String {
+        let buffer = render_buffer(state, width, height);
         let mut text = String::new();
         for row in 0..buffer.area.height {
             for column in 0..buffer.area.width {
@@ -1769,6 +2888,43 @@ mod tests {
         text
     }
 
+    fn write_models_ini(directory: &TempDir) -> PathBuf {
+        let path = directory.path().join("models.ini");
+        fs::write(
+            &path,
+            "[*]\nctx-size = 65536\napi-key = synthetisches-ini-geheimnis\n\n[alpha]\ntemp = 0.7\ntop-p = 0.95\n",
+        )
+        .expect("models.ini schreiben");
+        path
+    }
+
+    fn write_opencode_jsonc(directory: &TempDir) -> PathBuf {
+        let path = directory.path().join("opencode.jsonc");
+        fs::write(
+            &path,
+            r#"{
+  // bleibt erhalten
+  "providers": {
+    "DeepThought": {
+      "models": {
+        "alpha": {
+          "name": "Alpha (lokal)",
+          "limit": { "context": 32768, "output": 4096 },
+          "apiKey": "synthetisches-json-geheimnis"
+        },
+        "beta": {
+          "name": "Beta (lokal)"
+        }
+      }
+    }
+  }
+}
+"#,
+        )
+        .expect("opencode.jsonc schreiben");
+        path
+    }
+
     #[test]
     fn initial_status_is_loaded_and_rendered() {
         let mut state = TuiState::new();
@@ -1777,19 +2933,37 @@ mod tests {
         assert!(text.contains("DeepThought"));
         assert!(text.contains("Status wird geladen"));
         assert!(text.contains("Bestand wird geladen"));
+        assert!(text.contains("Laden/Wechseln"));
+        assert!(text.contains("Entladen"));
 
         state.handle_worker_event(WorkerEvent::Refresh {
             seq,
             result: Ok(snapshot_ab()),
         });
-        let text = render(&mut state, 100, 24);
+        let text = render(&mut state, 120, 24);
         assert!(text.contains("Geladen: alpha"));
         assert!(text.contains("alpha"));
         assert!(text.contains("alpha-alias"));
         assert!(text.contains("beta"));
         assert!(text.contains("loaded"));
         assert!(text.contains("unloaded"));
+        assert!(text.contains("Info · alpha"));
+        assert!(text.contains("llama · models.ini"));
+        assert!(text.contains("OpenCode · opencode.jsonc"));
         assert!(!text.contains("Status unbekannt"));
+    }
+
+    #[test]
+    fn loaded_model_is_marked_and_preselected() {
+        let order = Snapshot::new(vec![
+            entry("beta", ModelState::Unloaded),
+            entry("alpha", ModelState::Loaded),
+        ]);
+        let mut state = state_with(order);
+        assert_eq!(state.selected_model().unwrap().id, "alpha");
+        let text = render(&mut state, 120, 24);
+        assert!(text.contains("●"));
+        assert!(text.contains("Info · alpha"));
     }
 
     #[test]
@@ -1810,12 +2984,13 @@ mod tests {
         assert_eq!(state.handle_key(key(KeyCode::Down)), UiAction::None);
         assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
         let dialog = state.confirm.as_ref().expect("Bestätigungsdialog erwartet");
+        assert_eq!(dialog.action, OperationKind::Switch);
         assert_eq!(dialog.target, "beta");
         assert_eq!(dialog.active_ids, vec!["alpha"]);
 
         assert_eq!(
             state.handle_key(key(KeyCode::Char('y'))),
-            UiAction::StartSwitch("beta".to_owned())
+            UiAction::StartOperation(OperationKind::Switch, "beta".to_owned())
         );
         assert!(state.confirm.is_none());
     }
@@ -1843,6 +3018,108 @@ mod tests {
         assert_eq!(
             state.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
             UiAction::Quit
+        );
+    }
+
+    #[test]
+    fn tab_and_backtab_cycle_focus_through_all_panes() {
+        let mut state = state_with(snapshot_ab());
+        assert_eq!(state.focus, Focus::Models);
+        assert_eq!(state.handle_key(key(KeyCode::Tab)), UiAction::None);
+        assert_eq!(state.focus, Focus::LoadButton);
+        assert_eq!(state.handle_key(key(KeyCode::Tab)), UiAction::None);
+        assert_eq!(state.focus, Focus::UnloadButton);
+        assert_eq!(state.handle_key(key(KeyCode::Tab)), UiAction::None);
+        assert_eq!(state.focus, Focus::LlamaParams);
+        assert_eq!(state.handle_key(key(KeyCode::Tab)), UiAction::None);
+        assert_eq!(state.focus, Focus::OpencodeParams);
+        assert_eq!(state.handle_key(key(KeyCode::Tab)), UiAction::None);
+        assert_eq!(state.focus, Focus::Models);
+        assert_eq!(state.handle_key(key(KeyCode::BackTab)), UiAction::None);
+        assert_eq!(state.focus, Focus::OpencodeParams);
+        assert_eq!(state.handle_key(key(KeyCode::BackTab)), UiAction::None);
+        assert_eq!(state.focus, Focus::LlamaParams);
+    }
+
+    #[test]
+    fn load_and_unload_buttons_open_confirmation_and_start_operations() {
+        let mut state = state_with(snapshot_ab());
+        state.handle_key(key(KeyCode::Tab));
+        assert_eq!(state.focus, Focus::LoadButton);
+        assert_eq!(state.handle_key(key(KeyCode::Down)), UiAction::None);
+        assert_eq!(state.focus, Focus::UnloadButton);
+        assert_eq!(state.handle_key(key(KeyCode::Up)), UiAction::None);
+        assert_eq!(state.focus, Focus::LoadButton);
+
+        assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
+        let dialog = state.confirm.as_ref().expect("Wechselbestätigung");
+        assert_eq!(dialog.action, OperationKind::Switch);
+        assert_eq!(dialog.target, "alpha");
+        assert_eq!(
+            state.handle_key(key(KeyCode::Esc)),
+            UiAction::None,
+            "Abbrechen ohne Aktion"
+        );
+
+        assert_eq!(state.focus, Focus::LoadButton);
+        state.handle_key(key(KeyCode::Tab));
+        assert_eq!(state.focus, Focus::UnloadButton);
+        assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
+        let dialog = state.confirm.as_ref().expect("Entladebestätigung");
+        assert_eq!(dialog.action, OperationKind::Unload);
+        assert_eq!(dialog.target, "alpha");
+        assert!(dialog.action_text().contains("entladen"));
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('y'))),
+            UiAction::StartOperation(OperationKind::Unload, "alpha".to_owned())
+        );
+    }
+
+    #[test]
+    fn unload_shortcut_opens_confirmation_with_action_hint() {
+        let mut state = state_with(snapshot_ab());
+        assert_eq!(state.handle_key(key(KeyCode::Char('u'))), UiAction::None);
+        let dialog = state.confirm.as_ref().expect("Entladebestätigung");
+        assert_eq!(dialog.action, OperationKind::Unload);
+        assert_eq!(dialog.target, "alpha");
+        assert!(
+            dialog
+                .action_text()
+                .contains("Das geladene Modell wird entladen")
+        );
+        let text = render(&mut state, 110, 24);
+        assert!(text.contains("y/Enter: Entladen starten"));
+        assert!(text.contains("n/Esc: Abbrechen"));
+        state.handle_key(key(KeyCode::Esc));
+
+        state.handle_key(key(KeyCode::Down));
+        assert_eq!(state.handle_key(key(KeyCode::Char('u'))), UiAction::None);
+        let dialog = state.confirm.as_ref().expect("Entladebestätigung");
+        assert_eq!(dialog.target, "beta");
+        assert!(
+            dialog
+                .action_text()
+                .contains("nicht geladen (Zustand 'unloaded'); es wird nichts geändert."),
+            "Text: {}",
+            dialog.action_text()
+        );
+    }
+
+    #[test]
+    fn unload_confirmation_warns_about_other_active_models() {
+        let snapshot = Snapshot::new(vec![
+            entry("alpha", ModelState::Loaded),
+            entry("beta", ModelState::Sleeping),
+        ]);
+        let mut state = state_with(snapshot);
+        assert_eq!(state.handle_key(key(KeyCode::Char('u'))), UiAction::None);
+        let dialog = state.confirm.as_ref().expect("Entladebestätigung");
+        assert!(
+            dialog
+                .action_text()
+                .contains("Weitere Modelle sind aktiv (beta)"),
+            "Text: {}",
+            dialog.action_text()
         );
     }
 
@@ -1890,28 +3167,29 @@ mod tests {
     fn stale_refresh_result_is_ignored_during_switch() {
         let mut state = state_with(snapshot_ab());
         let stale_seq = state.begin_refresh().expect("Refresh sollte startbar sein");
-        state.begin_switch("beta".to_owned());
+        state.begin_operation(OperationKind::Switch, "beta".to_owned());
         assert!(!state.refreshing);
-        assert!(state.active_switch.is_some());
+        assert!(state.active_operation.is_some());
 
         state.handle_worker_event(WorkerEvent::Refresh {
             seq: stale_seq,
             result: Ok(Snapshot::new(vec![entry("nur-alt", ModelState::Unloaded)])),
         });
         assert_eq!(state.snapshot.as_ref().unwrap().models[0].id, "alpha");
-        assert!(state.active_switch.is_some());
+        assert!(state.active_operation.is_some());
     }
 
     #[test]
     fn switch_phase_events_update_progress_and_block_quit_keys() {
         let mut state = state_with(snapshot_ab());
-        state.begin_switch("beta".to_owned());
-        state.handle_worker_event(WorkerEvent::SwitchPhase {
+        state.begin_operation(OperationKind::Switch, "beta".to_owned());
+        state.handle_worker_event(WorkerEvent::OperationPhase {
+            kind: OperationKind::Switch,
             target: "beta".to_owned(),
             phase: Phase::UnloadConfirm,
         });
         assert_eq!(
-            state.active_switch.as_ref().unwrap().phase,
+            state.active_operation.as_ref().unwrap().phase,
             Phase::UnloadConfirm
         );
         assert_eq!(state.handle_key(key(KeyCode::Char('q'))), UiAction::None);
@@ -1928,22 +3206,44 @@ mod tests {
     }
 
     #[test]
+    fn unload_phase_events_update_progress_and_block_quit_keys() {
+        let mut state = state_with(snapshot_ab());
+        state.begin_operation(OperationKind::Unload, "alpha".to_owned());
+        state.handle_worker_event(WorkerEvent::OperationPhase {
+            kind: OperationKind::Unload,
+            target: "alpha".to_owned(),
+            phase: Phase::UnloadRequest,
+        });
+        assert_eq!(
+            state.active_operation.as_ref().unwrap().phase,
+            Phase::UnloadRequest
+        );
+        assert_eq!(state.handle_key(key(KeyCode::Char('q'))), UiAction::None);
+        assert_eq!(state.handle_key(key(KeyCode::Esc)), UiAction::None);
+        let text = render(&mut state, 100, 24);
+        assert!(text.contains("Entladen läuft: alpha"));
+        assert!(text.contains("Phase: Entladen anfordern"));
+        assert!(text.contains("Terminal nicht schließen"));
+    }
+
+    #[test]
     fn successful_switch_updates_inventory_selects_target_and_reports_result() {
         let mut state = state_with(snapshot_ab());
-        state.begin_switch("beta".to_owned());
+        state.begin_operation(OperationKind::Switch, "beta".to_owned());
         let final_snapshot = Snapshot::new(vec![
             entry("alpha", ModelState::Unloaded),
             entry("beta", ModelState::Loaded),
         ]);
-        state.handle_worker_event(WorkerEvent::SwitchFinished {
-            target: "beta".to_owned(),
-            result: Ok(SwitchOutcome::Switched {
+        finish_switch(
+            &mut state,
+            "beta",
+            Ok(SwitchOutcome::Switched {
                 previous: Some("alpha".to_owned()),
                 target: "beta".to_owned(),
                 snapshot: final_snapshot,
             }),
-        });
-        assert!(state.active_switch.is_none());
+        );
+        assert!(state.active_operation.is_none());
         assert_eq!(state.selected_model().unwrap().id, "beta");
         assert!(state.status_error.is_none());
         let notice = &state.notice.as_ref().unwrap().text;
@@ -1956,36 +3256,125 @@ mod tests {
     #[test]
     fn already_loaded_result_is_reported_without_change_claim() {
         let mut state = state_with(snapshot_ab());
-        state.begin_switch("alpha".to_owned());
-        state.handle_worker_event(WorkerEvent::SwitchFinished {
-            target: "alpha".to_owned(),
-            result: Ok(SwitchOutcome::AlreadyLoaded {
+        state.begin_operation(OperationKind::Switch, "alpha".to_owned());
+        finish_switch(
+            &mut state,
+            "alpha",
+            Ok(SwitchOutcome::AlreadyLoaded {
                 target: "alpha".to_owned(),
                 snapshot: snapshot_ab(),
             }),
-        });
+        );
         let notice = &state.notice.as_ref().unwrap().text;
         assert!(notice.contains("alpha ist bereits geladen; nichts geändert."));
     }
 
     #[test]
-    fn unconfirmed_switch_failure_reports_phase_and_last_confirmed_state() {
+    fn successful_unload_updates_inventory_selects_target_and_reports_result() {
         let mut state = state_with(snapshot_ab());
-        state.begin_switch("beta".to_owned());
-        state.handle_worker_event(WorkerEvent::SwitchPhase {
-            target: "beta".to_owned(),
+        state.begin_operation(OperationKind::Unload, "alpha".to_owned());
+        state.handle_worker_event(WorkerEvent::OperationPhase {
+            kind: OperationKind::Unload,
+            target: "alpha".to_owned(),
             phase: Phase::UnloadConfirm,
         });
-        state.handle_worker_event(WorkerEvent::SwitchFinished {
-            target: "beta".to_owned(),
-            result: Err(SwitchFailure {
+        let final_snapshot = Snapshot::new(vec![
+            entry("alpha", ModelState::Unloaded),
+            entry("beta", ModelState::Unloaded),
+        ]);
+        finish_unload(
+            &mut state,
+            "alpha",
+            Ok(UnloadOutcome::Unloaded {
+                target: "alpha".to_owned(),
+                snapshot: final_snapshot,
+            }),
+        );
+        assert!(state.active_operation.is_none());
+        assert_eq!(state.selected_model().unwrap().id, "alpha");
+        assert!(state.status_error.is_none());
+        let notice = state.notice.as_ref().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Success);
+        assert!(
+            notice
+                .text
+                .contains("Entladen bestätigt: alpha ist entladen.")
+        );
+        let text = render(&mut state, 120, 24);
+        assert!(text.contains("Kein Modell geladen"));
+        assert!(text.contains("Entladen bestätigt"));
+        assert!(text.contains("unloaded"));
+    }
+
+    #[test]
+    fn unload_not_loaded_result_is_reported_without_change_claim() {
+        let mut state = state_with(snapshot_ab());
+        state.begin_operation(OperationKind::Unload, "beta".to_owned());
+        finish_unload(
+            &mut state,
+            "beta",
+            Ok(UnloadOutcome::NotLoaded {
+                target: "beta".to_owned(),
+                snapshot: snapshot_ab(),
+            }),
+        );
+        let notice = &state.notice.as_ref().unwrap().text;
+        assert!(notice.contains("beta ist nicht geladen; nichts geändert."));
+    }
+
+    #[test]
+    fn unload_failure_reports_phase_and_last_confirmed_state() {
+        let mut state = state_with(snapshot_ab());
+        state.begin_operation(OperationKind::Unload, "alpha".to_owned());
+        state.handle_worker_event(WorkerEvent::OperationPhase {
+            kind: OperationKind::Unload,
+            target: "alpha".to_owned(),
+            phase: Phase::UnloadConfirm,
+        });
+        finish_unload(
+            &mut state,
+            "alpha",
+            Err(SwitchFailure {
                 phase: Phase::UnloadConfirm,
                 kind: FailureKind::Unconfirmed,
                 detail: "Zustand 'kein Modell aktiv' wurde nicht bestätigt".to_owned(),
                 last_confirmed: Some(snapshot_ab()),
             }),
+        );
+        assert!(state.active_operation.is_none());
+        let notice = state.notice.as_ref().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Error);
+        assert!(notice.text.contains("Fehler in Phase Entladen bestätigen"));
+        assert!(notice.text.contains("nicht bestätigt"));
+        assert!(
+            notice
+                .text
+                .contains("Zuletzt bestätigter Zustand: Geladen: alpha")
+        );
+        assert!(state.status_error.is_none());
+        assert_eq!(state.snapshot, Some(snapshot_ab()));
+    }
+
+    #[test]
+    fn unconfirmed_switch_failure_reports_phase_and_last_confirmed_state() {
+        let mut state = state_with(snapshot_ab());
+        state.begin_operation(OperationKind::Switch, "beta".to_owned());
+        state.handle_worker_event(WorkerEvent::OperationPhase {
+            kind: OperationKind::Switch,
+            target: "beta".to_owned(),
+            phase: Phase::UnloadConfirm,
         });
-        assert!(state.active_switch.is_none());
+        finish_switch(
+            &mut state,
+            "beta",
+            Err(SwitchFailure {
+                phase: Phase::UnloadConfirm,
+                kind: FailureKind::Unconfirmed,
+                detail: "Zustand 'kein Modell aktiv' wurde nicht bestätigt".to_owned(),
+                last_confirmed: Some(snapshot_ab()),
+            }),
+        );
+        assert!(state.active_operation.is_none());
         let notice = state.notice.as_ref().unwrap();
         assert_eq!(notice.kind, NoticeKind::Error);
         assert!(notice.text.contains("Fehler in Phase Entladen bestätigen"));
@@ -2007,16 +3396,17 @@ mod tests {
     #[test]
     fn switch_failure_without_confirmed_snapshot_marks_status_unknown() {
         let mut state = state_with(snapshot_ab());
-        state.begin_switch("beta".to_owned());
-        state.handle_worker_event(WorkerEvent::SwitchFinished {
-            target: "beta".to_owned(),
-            result: Err(SwitchFailure {
+        state.begin_operation(OperationKind::Switch, "beta".to_owned());
+        finish_switch(
+            &mut state,
+            "beta",
+            Err(SwitchFailure {
                 phase: Phase::Preflight,
                 kind: FailureKind::StatusUnavailable,
                 detail: "Statusabfrage fehlgeschlagen: Verbindungsfehler".to_owned(),
                 last_confirmed: None,
             }),
-        });
+        );
         assert!(state.status_error.is_some());
         let text = render(&mut state, 120, 24);
         assert!(text.contains("Status unbekannt"));
@@ -2069,7 +3459,7 @@ mod tests {
         let mut state = state_with(snapshot_ab());
         let text = render(&mut state, 40, 8);
         assert!(text.contains("Terminal zu klein"));
-        assert!(text.contains("60x14"));
+        assert!(text.contains("60x22"));
         assert!(text.contains("aktuell 40x8"));
     }
 
@@ -2080,9 +3470,12 @@ mod tests {
         assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
         assert!(!state.auto_refresh_allowed());
         state.confirm = None;
-        state.begin_switch("beta".to_owned());
+        state.begin_operation(OperationKind::Switch, "beta".to_owned());
         assert!(!state.auto_refresh_allowed());
-        state.active_switch = None;
+        state.active_operation = None;
+        state.begin_operation(OperationKind::Unload, "alpha".to_owned());
+        assert!(!state.auto_refresh_allowed());
+        state.active_operation = None;
         let seq = state.begin_refresh().expect("Refresh sollte startbar sein");
         assert!(!state.auto_refresh_allowed());
         state.handle_worker_event(WorkerEvent::Refresh {
@@ -2093,48 +3486,96 @@ mod tests {
     }
 
     #[test]
-    fn config_view_shows_masked_entries_and_opens_edit_only_for_plain_values() {
+    fn merged_view_shows_selected_model_params_masked_and_refuses_sensitive_edit() {
         let directory = TempDir::new().expect("Tempdir");
-        let models_path = directory.path().join("models.ini");
-        fs::write(
-            &models_path,
-            "[*]\nc = 4096\napi-key = synthetisches-ini-geheimnis\n",
-        )
-        .expect("models.ini schreiben");
+        let models_path = write_models_ini(&directory);
+        let opencode_path = write_opencode_jsonc(&directory);
         let mut state = state_with(snapshot_ab());
-        state.configure_files(Some(models_path), None);
+        state.configure_files(Some(models_path), Some(opencode_path));
 
-        assert_eq!(
-            state.handle_key(key(KeyCode::Char('c'))),
-            UiAction::ReloadConfig
-        );
-        state.reload_config();
-        let text = render(&mut state, 120, 30);
-        assert!(text.contains("[*] c"));
+        let text = render(&mut state, 140, 30);
+        assert!(text.contains("Info · alpha"));
+        assert!(text.contains("[*] ctx-size"));
+        assert!(text.contains("65536"));
+        assert!(text.contains("temp"));
+        assert!(text.contains("0.7"));
+        assert!(text.contains("name"));
+        assert!(text.contains("Alpha (lokal)"));
+        assert!(text.contains("limit/context"));
+        assert!(text.contains("32768"));
+        assert!(text.contains("limit/output"));
         assert!(text.contains("4096"));
         assert!(text.contains("<redacted>"));
         assert!(!text.contains("synthetisches-ini-geheimnis"));
+        assert!(!text.contains("synthetisches-json-geheimnis"));
+        assert!(!text.contains("/providers/DeepThought/models/alpha/name"));
+        assert!(!text.contains("Beta (lokal)"));
 
-        state.handle_key(key(KeyCode::Down));
+        // Fokus auf llama-Parameter: Einträge sind ctx-size, api-key, temp, top-p.
+        for _ in 0..3 {
+            state.handle_key(key(KeyCode::Tab));
+        }
+        assert_eq!(state.focus, Focus::LlamaParams);
+        assert_eq!(state.handle_key(key(KeyCode::Down)), UiAction::None);
+        assert_eq!(state.llama_selected, 1);
         assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
-        assert!(state.edit.is_none());
+        assert!(
+            state.edit.is_none(),
+            "sensible Werte sind nicht bearbeitbar"
+        );
         assert!(
             state
                 .notice
                 .as_ref()
                 .is_some_and(|notice| notice.text.contains("nicht bearbeitet"))
         );
+
+        // Fokus auf OpenCode-Parameter: apiKey (Index 3) ist ebenfalls geschützt.
+        state.handle_key(key(KeyCode::Tab));
+        assert_eq!(state.focus, Focus::OpencodeParams);
+        for _ in 0..3 {
+            state.handle_key(key(KeyCode::Down));
+        }
+        assert_eq!(state.opencode_selected, 3);
+        state.handle_key(key(KeyCode::Char('e')));
+        assert!(state.edit.is_none());
+    }
+
+    #[test]
+    fn models_without_params_show_hint() {
+        let directory = TempDir::new().expect("Tempdir");
+        let models_path = directory.path().join("models.ini");
+        fs::write(&models_path, "[beta]\nx = 1\n").expect("models.ini schreiben");
+        let opencode_path = directory.path().join("opencode.jsonc");
+        fs::write(
+            &opencode_path,
+            r#"{"providers":{"DeepThought":{"models":{"beta":{"name":"Beta"}}}}}"#,
+        )
+        .expect("opencode.jsonc schreiben");
+        let mut state = state_with(snapshot_ab());
+        state.configure_files(Some(models_path), Some(opencode_path));
+
+        let text = render(&mut state, 120, 24);
+        assert!(
+            text.matches("Keine Parameter für dieses Modell.").count() >= 2,
+            "Text: {text}"
+        );
+        assert!(!text.contains("Beta"));
+
+        state.handle_key(key(KeyCode::Down));
+        let text = render(&mut state, 120, 24);
+        assert!(text.contains("x"));
+        assert!(text.contains("Beta"));
     }
 
     #[test]
     fn config_edit_requires_confirmation_and_writes_only_after_it() {
         let directory = TempDir::new().expect("Tempdir");
         let models_path = directory.path().join("models.ini");
-        fs::write(&models_path, "[*]\nc = 4096\n").expect("models.ini schreiben");
+        fs::write(&models_path, "[alpha]\nc = 4096\n").expect("models.ini schreiben");
         let mut state = state_with(snapshot_ab());
         state.configure_files(Some(models_path.clone()), None);
-        state.view = MainView::Config;
-        state.reload_config();
+        state.focus = Focus::LlamaParams;
 
         assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
         assert!(state.edit.is_some());
@@ -2148,7 +3589,7 @@ mod tests {
         assert!(state.config_confirm.is_some());
         assert_eq!(
             fs::read_to_string(&models_path).unwrap(),
-            "[*]\nc = 4096\n",
+            "[alpha]\nc = 4096\n",
             "vor der Bestätigung darf nichts geschrieben werden"
         );
 
@@ -2157,7 +3598,10 @@ mod tests {
             panic!("Speichern erwartet, erhalten: {action:?}");
         };
         state.save_config_edit(edit);
-        assert_eq!(fs::read_to_string(&models_path).unwrap(), "[*]\nc = 8192\n");
+        assert_eq!(
+            fs::read_to_string(&models_path).unwrap(),
+            "[alpha]\nc = 8192\n"
+        );
         assert!(state.edit.is_none());
         assert!(
             state
@@ -2168,14 +3612,45 @@ mod tests {
     }
 
     #[test]
+    fn config_edit_works_for_opencode_param_pointer() {
+        let directory = TempDir::new().expect("Tempdir");
+        let opencode_path = write_opencode_jsonc(&directory);
+        let mut state = state_with(snapshot_ab());
+        state.configure_files(None, Some(opencode_path.clone()));
+        state.focus = Focus::OpencodeParams;
+        assert_eq!(state.opencode_selected, 0);
+
+        assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
+        let edit = state.edit.as_ref().expect("Eingabedialog");
+        assert_eq!(
+            edit.entry.label(),
+            "/providers/DeepThought/models/alpha/name"
+        );
+        for _ in 0.."Alpha (lokal)".len() {
+            state.handle_key(key(KeyCode::Backspace));
+        }
+        for character in "Alpha neu".chars() {
+            state.handle_key(key(KeyCode::Char(character)));
+        }
+        assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
+        let UiAction::SaveConfig(edit) = state.handle_key(key(KeyCode::Char('y'))) else {
+            panic!("Speichern erwartet");
+        };
+        state.save_config_edit(edit);
+        let updated = fs::read_to_string(&opencode_path).unwrap();
+        assert!(updated.contains("// bleibt erhalten"));
+        assert!(updated.contains("\"name\": \"Alpha neu\""));
+        assert!(updated.contains("\"apiKey\": \"synthetisches-json-geheimnis\""));
+    }
+
+    #[test]
     fn config_edit_refuses_when_file_changed_externally() {
         let directory = TempDir::new().expect("Tempdir");
         let models_path = directory.path().join("models.ini");
-        fs::write(&models_path, "[*]\nc = 4096\n").expect("models.ini schreiben");
+        fs::write(&models_path, "[alpha]\nc = 4096\n").expect("models.ini schreiben");
         let mut state = state_with(snapshot_ab());
         state.configure_files(Some(models_path.clone()), None);
-        state.view = MainView::Config;
-        state.reload_config();
+        state.focus = Focus::LlamaParams;
         state.handle_key(key(KeyCode::Enter));
         state.handle_key(key(KeyCode::Char('9')));
         state.handle_key(key(KeyCode::Enter));
@@ -2183,9 +3658,12 @@ mod tests {
             panic!("Speichern erwartet");
         };
 
-        fs::write(&models_path, "[*]\nc = 1\n").expect("Externe Änderung");
+        fs::write(&models_path, "[alpha]\nc = 1\n").expect("Externe Änderung");
         state.save_config_edit(edit);
-        assert_eq!(fs::read_to_string(&models_path).unwrap(), "[*]\nc = 1\n");
+        assert_eq!(
+            fs::read_to_string(&models_path).unwrap(),
+            "[alpha]\nc = 1\n"
+        );
         assert!(state.edit.is_some());
         let error = state
             .edit
@@ -2298,11 +3776,16 @@ mod tests {
                 .recv_timeout(Duration::from_secs(5))
                 .expect("Switch-Ereignis")
             {
-                WorkerEvent::SwitchPhase { target, phase } => {
+                WorkerEvent::OperationPhase {
+                    kind,
+                    target,
+                    phase,
+                } => {
+                    assert_eq!(kind, OperationKind::Switch);
                     assert_eq!(target, "beta");
                     phases.push(phase);
                 }
-                WorkerEvent::SwitchFinished { target, result } => {
+                WorkerEvent::OperationFinished { target, result, .. } => {
                     assert_eq!(target, "beta");
                     break result;
                 }
@@ -2320,13 +3803,490 @@ mod tests {
                 Phase::LoadConfirm,
             ]
         );
-        match finished.expect("Wechsel sollte bestätigt sein") {
-            SwitchOutcome::Switched { target, .. } => assert_eq!(target, "beta"),
-            other => panic!("unerwartetes Ergebnis: {other:?}"),
+        match finished {
+            OperationResult::Switch(Ok(SwitchOutcome::Switched { target, .. })) => {
+                assert_eq!(target, "beta")
+            }
+            _ => panic!("unerwartetes Ergebnis"),
         }
         assert!(
             SwitchLock::acquire_in(directory.path()).is_ok(),
             "Sperre muss nach dem Worker freigegeben sein"
         );
+    }
+
+    #[test]
+    fn unload_worker_uses_manager_phases_and_releases_lock_afterwards() {
+        let backend = Arc::new(ScriptedBackend::new(vec![
+            snapshot_ab(),
+            Snapshot::new(vec![
+                entry("alpha", ModelState::Unloaded),
+                entry("beta", ModelState::Unloaded),
+            ]),
+        ]));
+        let directory = TempDir::new().expect("Tempdir");
+        let lock = SwitchLock::acquire_in(directory.path()).expect("Sperre");
+        let (sender, receiver) = mpsc::channel();
+        let options = SwitchOptions {
+            wait_timeout: Duration::from_secs(5),
+            poll_interval: Duration::from_millis(10),
+        };
+        spawn_unload(backend, sender, options, "alpha".to_owned(), lock).expect("Unload-Worker");
+
+        let mut phases = Vec::new();
+        let finished = loop {
+            match receiver
+                .recv_timeout(Duration::from_secs(5))
+                .expect("Unload-Ereignis")
+            {
+                WorkerEvent::OperationPhase {
+                    kind,
+                    target,
+                    phase,
+                } => {
+                    assert_eq!(kind, OperationKind::Unload);
+                    assert_eq!(target, "alpha");
+                    phases.push(phase);
+                }
+                WorkerEvent::OperationFinished { target, result, .. } => {
+                    assert_eq!(target, "alpha");
+                    break result;
+                }
+                WorkerEvent::Refresh { .. } => panic!("unerwartetes Refresh-Ereignis"),
+            }
+        };
+
+        assert_eq!(
+            phases,
+            vec![Phase::Preflight, Phase::UnloadRequest, Phase::UnloadConfirm,]
+        );
+        match finished {
+            OperationResult::Unload(Ok(UnloadOutcome::Unloaded { target, .. })) => {
+                assert_eq!(target, "alpha")
+            }
+            _ => panic!("unerwartetes Ergebnis"),
+        }
+        assert!(
+            SwitchLock::acquire_in(directory.path()).is_ok(),
+            "Sperre muss nach dem Worker freigegeben sein"
+        );
+    }
+    #[test]
+    fn mouse_click_selects_model_and_action_buttons_open_and_resolve_confirmation() {
+        let mut state = state_with(snapshot_ab());
+        let area = Rect::new(0, 0, 120, 30);
+        let _ = render(&mut state, area.width, area.height);
+        let layout = UiLayout::compute(area, &state);
+
+        let second_row = layout.models_area.y + 2 + 1;
+        let row_click = click(layout.models_area.x + 3, second_row);
+        assert_eq!(state.handle_mouse(row_click), UiAction::None);
+        assert_eq!(state.focus, Focus::Models);
+        assert_eq!(state.selected, 1);
+        assert_eq!(state.selected_model_id(), Some("beta"));
+
+        let (load_button, unload_button) = action_button_rects(layout.actions_area);
+        assert_eq!(
+            state.handle_mouse(click(load_button.x + 2, load_button.y)),
+            UiAction::None
+        );
+        assert_eq!(state.focus, Focus::LoadButton);
+        let dialog = state.confirm.as_ref().expect("Wechselbestätigung");
+        assert_eq!(dialog.action, OperationKind::Switch);
+        assert_eq!(dialog.target, "beta");
+
+        let popup = confirm_popup_area(area);
+        let (_, cancel) = popup_button_rects(
+            popup,
+            OperationKind::Switch.confirm_button_label(),
+            CONFIRM_CANCEL_LABEL,
+        );
+        assert_eq!(click_in(&mut state, cancel), UiAction::None);
+        assert!(state.confirm.is_none());
+
+        let first_row = layout.models_area.y + 2;
+        assert_eq!(
+            state.handle_mouse(click(layout.models_area.x + 2, first_row)),
+            UiAction::None
+        );
+        assert_eq!(state.selected_model_id(), Some("alpha"));
+
+        assert_eq!(
+            state.handle_mouse(click(unload_button.x + 2, unload_button.y)),
+            UiAction::None
+        );
+        assert_eq!(state.focus, Focus::UnloadButton);
+        let dialog = state.confirm.as_ref().expect("Entladebestätigung");
+        assert_eq!(dialog.action, OperationKind::Unload);
+        assert_eq!(dialog.target, "alpha");
+
+        let popup = confirm_popup_area(area);
+        let (confirm, _) = popup_button_rects(
+            popup,
+            OperationKind::Unload.confirm_button_label(),
+            CONFIRM_CANCEL_LABEL,
+        );
+        assert_eq!(
+            click_in(&mut state, confirm),
+            UiAction::StartOperation(OperationKind::Unload, "alpha".to_owned())
+        );
+        assert!(state.confirm.is_none());
+    }
+
+    #[test]
+    fn mouse_wheel_scrolls_models_and_parameter_lists() {
+        let directory = TempDir::new().expect("Tempdir");
+        let models_path = write_models_ini(&directory);
+        let opencode_path = write_opencode_jsonc(&directory);
+        let mut state = state_with(snapshot_ab());
+        state.configure_files(Some(models_path), Some(opencode_path));
+        let area = Rect::new(0, 0, 140, 30);
+        let _ = render(&mut state, area.width, area.height);
+        let layout = UiLayout::compute(area, &state);
+
+        let models_point = (layout.models_area.x + 2, layout.models_area.y + 2);
+        assert_eq!(
+            state.handle_mouse(mouse(
+                MouseEventKind::ScrollDown,
+                models_point.0,
+                models_point.1
+            )),
+            UiAction::None
+        );
+        assert_eq!(state.focus, Focus::Models);
+        assert_eq!(state.selected, 1);
+        assert_eq!(
+            state.handle_mouse(mouse(
+                MouseEventKind::ScrollUp,
+                models_point.0,
+                models_point.1
+            )),
+            UiAction::None
+        );
+        assert_eq!(state.selected, 0);
+
+        let llama_point = (layout.llama_area.x + 2, layout.llama_area.y + 2);
+        assert_eq!(
+            state.handle_mouse(mouse(
+                MouseEventKind::ScrollDown,
+                llama_point.0,
+                llama_point.1
+            )),
+            UiAction::None
+        );
+        assert_eq!(state.focus, Focus::LlamaParams);
+        assert_eq!(state.llama_selected, 1);
+
+        let opencode_point = (layout.opencode_area.x + 2, layout.opencode_area.y + 2);
+        assert_eq!(
+            state.handle_mouse(mouse(
+                MouseEventKind::ScrollDown,
+                opencode_point.0,
+                opencode_point.1
+            )),
+            UiAction::None
+        );
+        assert_eq!(state.focus, Focus::OpencodeParams);
+        assert_eq!(state.opencode_selected, 1);
+    }
+
+    #[test]
+    fn mouse_click_selects_param_and_second_click_opens_edit_dialog() {
+        let directory = TempDir::new().expect("Tempdir");
+        let models_path = directory.path().join("models.ini");
+        fs::write(&models_path, "[alpha]\nc = 4096\n").expect("models.ini schreiben");
+        let mut state = state_with(snapshot_ab());
+        state.configure_files(Some(models_path.clone()), None);
+        let area = Rect::new(0, 0, 120, 30);
+        let _ = render(&mut state, area.width, area.height);
+        let layout = UiLayout::compute(area, &state);
+
+        let row = layout.llama_area.y + 2;
+        let column = layout.llama_area.x + 3;
+        assert_eq!(state.handle_mouse(click(column, row)), UiAction::None);
+        assert_eq!(state.focus, Focus::LlamaParams);
+        assert_eq!(state.llama_selected, 0);
+        assert!(state.edit.is_none());
+
+        assert_eq!(state.handle_mouse(click(column, row)), UiAction::None);
+        let edit = state.edit.as_ref().expect("Bearbeitungsdialog");
+        assert_eq!(edit.entry.label(), "[alpha] c");
+
+        let popup = edit_popup_area(area);
+        let (confirm, _) = popup_button_rects(popup, EDIT_CONFIRM_LABEL, EDIT_CANCEL_LABEL);
+        assert_eq!(click_in(&mut state, confirm), UiAction::None);
+        assert!(state.edit.is_none());
+        assert!(state.config_confirm.is_some());
+
+        let popup = config_confirm_popup_area(area);
+        let (_, cancel) =
+            popup_button_rects(popup, CONFIG_CONFIRM_LABEL, CONFIG_CONFIRM_CANCEL_LABEL);
+        assert_eq!(click_in(&mut state, cancel), UiAction::None);
+        assert!(state.config_confirm.is_none());
+        assert_eq!(
+            fs::read_to_string(&models_path).unwrap(),
+            "[alpha]\nc = 4096\n"
+        );
+
+        assert_eq!(state.handle_mouse(click(column, row)), UiAction::None);
+        let popup = edit_popup_area(area);
+        let (confirm, _) = popup_button_rects(popup, EDIT_CONFIRM_LABEL, EDIT_CANCEL_LABEL);
+        assert_eq!(click_in(&mut state, confirm), UiAction::None);
+        let popup = config_confirm_popup_area(area);
+        let (confirm, _) =
+            popup_button_rects(popup, CONFIG_CONFIRM_LABEL, CONFIG_CONFIRM_CANCEL_LABEL);
+        let UiAction::SaveConfig(edit) = click_in(&mut state, confirm) else {
+            panic!("Speichern per Mausklick erwartet");
+        };
+        state.save_config_edit(edit);
+        assert!(state.notice.as_ref().is_some_and(|notice| {
+            notice.kind == NoticeKind::Success && notice.text.contains("unverändert")
+        }));
+    }
+
+    #[test]
+    fn mouse_click_can_cancel_edit_dialog_and_is_ignored_during_operation() {
+        let directory = TempDir::new().expect("Tempdir");
+        let models_path = directory.path().join("models.ini");
+        fs::write(&models_path, "[alpha]\nc = 4096\n").expect("models.ini schreiben");
+        let mut state = state_with(snapshot_ab());
+        state.configure_files(Some(models_path), None);
+        let area = Rect::new(0, 0, 120, 30);
+        let _ = render(&mut state, area.width, area.height);
+        let layout = UiLayout::compute(area, &state);
+        let column = layout.llama_area.x + 3;
+        let row = layout.llama_area.y + 2;
+        state.handle_mouse(click(column, row));
+        state.handle_mouse(click(column, row));
+        assert!(state.edit.is_some());
+
+        let popup = edit_popup_area(area);
+        let (_, cancel) = popup_button_rects(popup, EDIT_CONFIRM_LABEL, EDIT_CANCEL_LABEL);
+        assert_eq!(click_in(&mut state, cancel), UiAction::None);
+        assert!(state.edit.is_none());
+
+        state.begin_operation(OperationKind::Switch, "beta".to_owned());
+        let (load_button, unload_button) = action_button_rects(layout.actions_area);
+        assert_eq!(
+            state.handle_mouse(click(load_button.x + 1, load_button.y)),
+            UiAction::None
+        );
+        assert_eq!(
+            state.handle_mouse(click(unload_button.x + 1, unload_button.y)),
+            UiAction::None
+        );
+        assert!(state.confirm.is_none());
+    }
+
+    #[test]
+    fn footer_hint_uses_bright_white_text() {
+        let mut state = state_with(snapshot_ab());
+        let area = Rect::new(0, 0, 120, 30);
+        let backend = TestBackend::new(area.width, area.height);
+        let mut terminal = Terminal::new(backend).expect("TestBackend-Terminal");
+        terminal
+            .draw(|frame| draw(frame, &mut state, "http://127.0.0.1:8080"))
+            .expect("Zeichnen");
+        let buffer = terminal.backend().buffer();
+        let layout = UiLayout::compute(area, &state);
+        let footer_cell = buffer
+            .cell((layout.footer_area.x, layout.footer_area.y))
+            .expect("Footer-Zelle");
+        assert_eq!(footer_cell.style().fg, Some(Color::White));
+        let footer: String = (layout.footer_area.x..layout.footer_area.right())
+            .filter_map(|column| buffer.cell((column, layout.footer_area.y)))
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(footer.contains("Aktualisieren"));
+        assert!(footer.contains("Maus"));
+    }
+    #[test]
+    fn scrollbar_appears_only_when_model_list_overflows() {
+        let area = Rect::new(0, 0, 120, 24);
+        let mut short = state_with(snapshot_ab());
+        let buffer = render_buffer(&mut short, area.width, area.height);
+        let layout = UiLayout::compute(area, &short);
+        let scrollbar_column = layout.models_area.x + layout.models_area.width - 2;
+        let short_cell = buffer
+            .cell((scrollbar_column, layout.models_area.y + 2))
+            .expect("Zelle sollte im Puffer liegen");
+        assert_ne!(short_cell.symbol(), "█");
+        assert_ne!(short_cell.symbol(), "│");
+
+        let visible = table_visible_rows(layout.models_area);
+        let models: Vec<ModelEntry> = (0..visible * 3)
+            .map(|index| entry(&format!("modell-{index}"), ModelState::Unloaded))
+            .collect();
+        let mut long = state_with(Snapshot::new(models));
+        let buffer = render_buffer(&mut long, area.width, area.height);
+        let layout = UiLayout::compute(area, &long);
+        let scrollbar_column = layout.models_area.x + layout.models_area.width - 2;
+        let thumb = buffer
+            .cell((scrollbar_column, layout.models_area.y + 2))
+            .expect("Zelle sollte im Puffer liegen");
+        assert_eq!(thumb.symbol(), "█");
+        assert_eq!(thumb.style().fg, Some(Color::White));
+        let last_data_row = layout.models_area.y + 2 + visible as u16 - 1;
+        let track = buffer
+            .cell((scrollbar_column, last_data_row))
+            .expect("Zelle sollte im Puffer liegen");
+        assert_eq!(track.symbol(), "│");
+        assert_eq!(track.style().fg, Some(Color::Gray));
+
+        assert_eq!(long.handle_key(key(KeyCode::End)), UiAction::None);
+        let _ = render_buffer(&mut long, area.width, area.height);
+        assert!(long.table_state.offset() > 0);
+    }
+
+    #[test]
+    fn scrollbar_appears_when_parameter_lists_overflow() {
+        let directory = TempDir::new().expect("Tempdir");
+        let models_path = directory.path().join("models.ini");
+        let mut ini = String::from("[alpha]\n");
+        for index in 0..20 {
+            ini.push_str(&format!("top-{index} = {index}\n"));
+        }
+        fs::write(&models_path, ini).expect("models.ini schreiben");
+        let opencode_path = directory.path().join("opencode.jsonc");
+        let mut json = String::from(
+            "{\n  \"providers\": {\n    \"DeepThought\": {\n      \"models\": {\n        \"alpha\": {\n",
+        );
+        for index in 0..20 {
+            json.push_str(&format!("          \"limit-{index}\": {index},\n"));
+        }
+        json.push_str("          \"name\": \"Alpha\"\n        }\n      }\n    }\n  }\n}\n");
+        fs::write(&opencode_path, json).expect("opencode.jsonc schreiben");
+
+        let mut state = state_with(snapshot_ab());
+        state.configure_files(Some(models_path), Some(opencode_path));
+        let area = Rect::new(0, 0, 120, 30);
+        let buffer = render_buffer(&mut state, area.width, area.height);
+        let layout = UiLayout::compute(area, &state);
+        assert!(state.llama_entries().len() > table_visible_rows(layout.llama_area));
+        assert!(state.opencode_entries().len() > table_visible_rows(layout.opencode_area));
+
+        for area in [layout.llama_area, layout.opencode_area] {
+            let scrollbar_column = area.x + area.width - 2;
+            let cell = buffer
+                .cell((scrollbar_column, area.y + 2))
+                .expect("Zelle sollte im Puffer liegen");
+            assert_eq!(cell.symbol(), "█");
+            assert_eq!(cell.style().fg, Some(Color::White));
+        }
+    }
+    #[test]
+    fn scrollbar_can_be_clicked_and_dragged_with_mouse() {
+        let area = Rect::new(0, 0, 120, 24);
+        let mut probe = state_with(snapshot_ab());
+        let _ = render_buffer(&mut probe, area.width, area.height);
+        let layout = UiLayout::compute(area, &probe);
+        let visible = table_visible_rows(layout.models_area);
+        let total = visible * 3;
+        let models: Vec<ModelEntry> = (0..total)
+            .map(|index| entry(&format!("modell-{index}"), ModelState::Unloaded))
+            .collect();
+        let mut state = state_with(Snapshot::new(models));
+        let _ = render_buffer(&mut state, area.width, area.height);
+        let layout = UiLayout::compute(area, &state);
+        let scrollbar = scrollbar_area_for_list(layout.models_area, total)
+            .expect("Scrollbar bei Überlauf erwartet");
+        let bottom_row = scrollbar.y + scrollbar.height - 1;
+
+        assert_eq!(
+            state.handle_mouse(click(scrollbar.x, bottom_row)),
+            UiAction::None
+        );
+        assert_eq!(state.focus, Focus::Models);
+        assert_eq!(state.table_state.offset(), total - visible);
+        assert_eq!(state.selected, total - visible);
+        assert!(state.scrollbar_drag.is_some());
+
+        assert_eq!(
+            state.handle_mouse(mouse(
+                MouseEventKind::Drag(MouseButton::Left),
+                scrollbar.x,
+                scrollbar.y,
+            )),
+            UiAction::None
+        );
+        assert_eq!(state.table_state.offset(), 0);
+        assert_eq!(state.selected, visible - 1);
+
+        assert_eq!(
+            state.handle_mouse(mouse(
+                MouseEventKind::Up(MouseButton::Left),
+                scrollbar.x,
+                scrollbar.y,
+            )),
+            UiAction::None
+        );
+        assert!(state.scrollbar_drag.is_none());
+        assert_eq!(
+            state.handle_mouse(mouse(
+                MouseEventKind::Drag(MouseButton::Left),
+                scrollbar.x,
+                bottom_row,
+            )),
+            UiAction::None
+        );
+        assert_eq!(state.table_state.offset(), 0);
+    }
+
+    #[test]
+    fn parameter_scrollbars_react_to_mouse_clicks() {
+        let directory = TempDir::new().expect("Tempdir");
+        let models_path = directory.path().join("models.ini");
+        let mut ini = String::from("[alpha]\n");
+        for index in 0..20 {
+            ini.push_str(&format!("top-{index} = {index}\n"));
+        }
+        fs::write(&models_path, ini).expect("models.ini schreiben");
+        let opencode_path = directory.path().join("opencode.jsonc");
+        let mut json = String::from(
+            "{\n  \"providers\": {\n    \"DeepThought\": {\n      \"models\": {\n        \"alpha\": {\n",
+        );
+        for index in 0..20 {
+            json.push_str(&format!("          \"limit-{index}\": {index},\n"));
+        }
+        json.push_str("          \"name\": \"Alpha\"\n        }\n      }\n    }\n  }\n}\n");
+        fs::write(&opencode_path, json).expect("opencode.jsonc schreiben");
+
+        let mut state = state_with(snapshot_ab());
+        state.configure_files(Some(models_path), Some(opencode_path));
+        let area = Rect::new(0, 0, 120, 30);
+        let _ = render_buffer(&mut state, area.width, area.height);
+        let layout = UiLayout::compute(area, &state);
+
+        let llama_total = state.llama_entries().len();
+        let llama_scrollbar = scrollbar_area_for_list(layout.llama_area, llama_total)
+            .expect("llama-Scrollbar erwartet");
+        let llama_bottom = llama_scrollbar.y + llama_scrollbar.height - 1;
+        assert_eq!(
+            state.handle_mouse(click(llama_scrollbar.x, llama_bottom)),
+            UiAction::None
+        );
+        assert_eq!(state.focus, Focus::LlamaParams);
+        let llama_visible = table_visible_rows(layout.llama_area);
+        assert_eq!(
+            state.llama_table_state.offset(),
+            llama_total - llama_visible
+        );
+        assert_eq!(state.llama_selected, llama_total - llama_visible);
+
+        let opencode_total = state.opencode_entries().len();
+        let opencode_scrollbar = scrollbar_area_for_list(layout.opencode_area, opencode_total)
+            .expect("OpenCode-Scrollbar erwartet");
+        let opencode_bottom = opencode_scrollbar.y + opencode_scrollbar.height - 1;
+        assert_eq!(
+            state.handle_mouse(click(opencode_scrollbar.x, opencode_bottom)),
+            UiAction::None
+        );
+        assert_eq!(state.focus, Focus::OpencodeParams);
+        let opencode_visible = table_visible_rows(layout.opencode_area);
+        assert_eq!(
+            state.opencode_table_state.offset(),
+            opencode_total - opencode_visible
+        );
+        assert_eq!(state.opencode_selected, opencode_total - opencode_visible);
     }
 }

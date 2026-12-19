@@ -12,7 +12,7 @@ use clap::{Parser, Subcommand};
 
 use crate::app::{
     FailureKind, Manager, ModelState, Snapshot, SwitchFailure, SwitchOptions, SwitchOutcome,
-    SystemClock,
+    SystemClock, UnloadOutcome,
 };
 use crate::config::Config;
 use crate::edit::{
@@ -112,7 +112,13 @@ pub enum Command {
         #[arg(value_name = "MODELL")]
         model: String,
     },
-    /// Interaktive Terminal-Oberfläche für Status und bestätigte Modellwechsel
+    /// Geladenes Modell bestätigt entladen
+    Unload {
+        /// Modell-ID oder Alias laut Router
+        #[arg(value_name = "MODELL")]
+        model: String,
+    },
+    /// Interaktive Terminal-Oberfläche für Status, Modellwechsel und Entladen
     Tui,
     /// Wirksame Tool-Konfiguration ohne API-Key-Wert anzeigen
     Config,
@@ -218,7 +224,7 @@ pub fn run() -> ExitCode {
 }
 
 fn execute(cli: Cli) -> u8 {
-    if let Command::Switch { model } = &cli.command
+    if let Command::Switch { model } | Command::Unload { model } = &cli.command
         && model.trim().is_empty()
     {
         eprintln!("Ungültiger Modellname: darf nicht leer sein.");
@@ -325,6 +331,35 @@ fn execute(cli: Cli) -> u8 {
                 }
                 Ok(SwitchOutcome::AlreadyLoaded { target, .. }) => {
                     println!("{target} ist bereits geladen; nichts geändert.");
+                    EXIT_OK
+                }
+                Err(failure) => {
+                    print_failure(&failure);
+                    exit_code_for(&failure)
+                }
+            }
+        }
+        Command::Unload { model } => {
+            let _lock = match SwitchLock::acquire() {
+                Ok(lock) => lock,
+                Err(LockError::Busy) => {
+                    eprintln!("Ein eigener Modellwechsel läuft bereits; nichts geändert.");
+                    return EXIT_SWITCH_IN_PROGRESS;
+                }
+                Err(LockError::Io(message)) => {
+                    eprintln!("Konfigurationsfehler: {message}");
+                    return EXIT_CONFIG;
+                }
+            };
+
+            let manager = Manager::new(&router, &clock, options);
+            match manager.unload(&model) {
+                Ok(UnloadOutcome::Unloaded { target, .. }) => {
+                    println!("Entladen bestätigt: {target} ist entladen.");
+                    EXIT_OK
+                }
+                Ok(UnloadOutcome::NotLoaded { target, .. }) => {
+                    println!("{target} ist nicht geladen; nichts geändert.");
                     EXIT_OK
                 }
                 Err(failure) => {

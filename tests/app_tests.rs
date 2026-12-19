@@ -5,7 +5,7 @@ use std::time::Duration;
 use common::{Call, FakeClock, FakeRouter, entry, failed_entry, simple_snap, snap, with_alias};
 use deepthought::app::{
     BackendError, Clock, FailureKind, Manager, ModelState, Phase, SwitchFailure, SwitchOptions,
-    SwitchOutcome,
+    SwitchOutcome, UnloadOutcome,
 };
 
 fn options() -> SwitchOptions {
@@ -675,6 +675,203 @@ fn switch_observed_reports_preflight_only_for_already_loaded_target() {
         .expect("bereits geladen ist Erfolg");
 
     assert!(matches!(outcome, SwitchOutcome::AlreadyLoaded { .. }));
+    assert_eq!(*phases.borrow(), vec![Phase::Preflight]);
+    assert!(router.state_calls().is_empty());
+}
+
+fn run_unload(
+    router: &FakeRouter,
+    target: &str,
+) -> (Result<UnloadOutcome, SwitchFailure>, FakeClock) {
+    let clock = FakeClock::new();
+    let manager = Manager::new(router, &clock, options());
+    (manager.unload(target), clock)
+}
+
+fn expect_unload_failure(result: Result<UnloadOutcome, SwitchFailure>) -> SwitchFailure {
+    match result {
+        Ok(outcome) => panic!("Entladen hätte fehlschlagen müssen: {outcome:?}"),
+        Err(failure) => failure,
+    }
+}
+
+#[test]
+fn unload_loaded_model_confirms_and_leaves_no_active_model() {
+    let router = FakeRouter::new()
+        .fetch(simple_snap(&[
+            ("a", ModelState::Loaded),
+            ("b", ModelState::Unloaded),
+        ]))
+        .unload_ok()
+        .fetch(simple_snap(&[
+            ("a", ModelState::Unloaded),
+            ("b", ModelState::Unloaded),
+        ]));
+
+    let (result, clock) = run_unload(&router, "a");
+    match result.expect("Entladen sollte bestätigt sein") {
+        UnloadOutcome::Unloaded { target, snapshot } => {
+            assert_eq!(target, "a");
+            assert!(snapshot.active_models().is_empty());
+        }
+        other => panic!("unerwartetes Ergebnis: {other:?}"),
+    }
+    assert_eq!(router.state_calls(), vec![Call::Unload("a".to_owned())]);
+    assert_eq!(router.fetch_count(), 2);
+    assert_eq!(clock.now(), Duration::ZERO);
+}
+
+#[test]
+fn unload_not_loaded_model_is_a_noop() {
+    let initial = simple_snap(&[("a", ModelState::Unloaded)]);
+    let router = FakeRouter::new().fetch(initial.clone());
+
+    let (result, _) = run_unload(&router, "a");
+    match result.expect("nicht geladen ist kein Fehler") {
+        UnloadOutcome::NotLoaded { target, snapshot } => {
+            assert_eq!(target, "a");
+            assert_eq!(snapshot, initial);
+        }
+        other => panic!("unerwartetes Ergebnis: {other:?}"),
+    }
+    assert!(router.state_calls().is_empty());
+    assert_eq!(router.fetch_count(), 1);
+}
+
+#[test]
+fn unload_resolves_alias_to_canonical_model_id() {
+    let router = FakeRouter::new()
+        .fetch(snap(vec![with_alias(
+            entry("a", ModelState::Loaded),
+            "alias-a",
+        )]))
+        .unload_ok()
+        .fetch(simple_snap(&[("a", ModelState::Unloaded)]));
+
+    let (result, _) = run_unload(&router, "alias-a");
+    match result.expect("Entladen über Alias sollte bestätigt sein") {
+        UnloadOutcome::Unloaded { target, .. } => assert_eq!(target, "a"),
+        other => panic!("unerwartetes Ergebnis: {other:?}"),
+    }
+    assert_eq!(router.state_calls(), vec![Call::Unload("a".to_owned())]);
+}
+
+#[test]
+fn unload_unknown_target_fails_in_preflight() {
+    let initial = simple_snap(&[("a", ModelState::Loaded)]);
+    let router = FakeRouter::new().fetch(initial.clone());
+
+    let failure = expect_unload_failure(run_unload(&router, "missing").0);
+    assert_eq!(failure.phase, Phase::Preflight);
+    assert_eq!(failure.kind, FailureKind::UnknownTarget);
+    assert!(failure.detail.contains("Unbekanntes Modell 'missing'"));
+    assert_eq!(failure.last_confirmed, Some(initial));
+    assert!(router.state_calls().is_empty());
+}
+
+#[test]
+fn unload_rejects_multiple_active_models_without_changes() {
+    let initial = simple_snap(&[("a", ModelState::Loaded), ("b", ModelState::Sleeping)]);
+    let router = FakeRouter::new().fetch(initial.clone());
+
+    let failure = expect_unload_failure(run_unload(&router, "a").0);
+    assert_eq!(failure.phase, Phase::Preflight);
+    assert_eq!(failure.kind, FailureKind::InvalidState);
+    assert!(failure.detail.contains("Mehrere Modelle sind aktiv"));
+    assert_eq!(failure.last_confirmed, Some(initial));
+    assert!(router.state_calls().is_empty());
+}
+
+#[test]
+fn unload_request_error_refreshes_without_retrying() {
+    let initial = simple_snap(&[("a", ModelState::Loaded)]);
+    let router = FakeRouter::new()
+        .fetch(initial.clone())
+        .unload_error(transport_error("Verbindung weg"))
+        .fetch(initial.clone());
+
+    let failure = expect_unload_failure(run_unload(&router, "a").0);
+    assert_eq!(failure.phase, Phase::UnloadRequest);
+    assert_eq!(failure.kind, FailureKind::RequestFailed);
+    assert!(failure.detail.contains("Entladen von 'a' fehlgeschlagen"));
+    assert_eq!(failure.last_confirmed, Some(initial));
+    assert_eq!(router.state_calls(), vec![Call::Unload("a".to_owned())]);
+    assert_eq!(router.fetch_count(), 2);
+}
+
+#[test]
+fn unload_timeout_confirms_eventual_success_without_retrying() {
+    let loaded = simple_snap(&[("a", ModelState::Loaded)]);
+    let unloaded = simple_snap(&[("a", ModelState::Unloaded)]);
+    let router = FakeRouter::new()
+        .fetch(loaded)
+        .unload_error(timeout_error())
+        .fallback_fetch(unloaded);
+
+    let (result, clock) = run_unload(&router, "a");
+    match result.expect("spätere Bestätigung ist Erfolg") {
+        UnloadOutcome::Unloaded { target, .. } => assert_eq!(target, "a"),
+        other => panic!("unerwartetes Ergebnis: {other:?}"),
+    }
+    assert_eq!(router.state_calls(), vec![Call::Unload("a".to_owned())]);
+    assert!(clock.now() < options().wait_timeout);
+}
+
+#[test]
+fn unload_timeout_without_confirmation_fails_unconfirmed() {
+    let loaded = simple_snap(&[("a", ModelState::Loaded)]);
+    let router = FakeRouter::new()
+        .fetch(loaded.clone())
+        .unload_error(timeout_error())
+        .fallback_fetch(loaded.clone());
+
+    let (result, clock) = run_unload(&router, "a");
+    let failure = expect_unload_failure(result);
+    assert_eq!(failure.phase, Phase::UnloadConfirm);
+    assert_eq!(failure.kind, FailureKind::Unconfirmed);
+    assert!(
+        failure
+            .detail
+            .contains("innerhalb von 100 ms nicht bestätigt")
+    );
+    assert_eq!(failure.last_confirmed, Some(loaded));
+    assert_eq!(router.state_calls(), vec![Call::Unload("a".to_owned())]);
+    assert!(clock.now() >= options().wait_timeout);
+}
+
+#[test]
+fn unload_observed_reports_phases_in_order() {
+    let router = FakeRouter::new()
+        .fetch(simple_snap(&[("a", ModelState::Loaded)]))
+        .unload_ok()
+        .fetch(simple_snap(&[("a", ModelState::Unloaded)]));
+    let clock = FakeClock::new();
+    let manager = Manager::new(&router, &clock, options());
+    let phases = std::cell::RefCell::new(Vec::new());
+
+    let outcome = manager
+        .unload_observed("a", |phase| phases.borrow_mut().push(phase))
+        .expect("Entladen sollte bestätigt sein");
+
+    assert!(matches!(outcome, UnloadOutcome::Unloaded { .. }));
+    assert_eq!(
+        *phases.borrow(),
+        vec![Phase::Preflight, Phase::UnloadRequest, Phase::UnloadConfirm]
+    );
+}
+
+#[test]
+fn unload_observed_reports_preflight_only_for_not_loaded_model() {
+    let router = FakeRouter::new().fetch(simple_snap(&[("a", ModelState::Unloaded)]));
+    let clock = FakeClock::new();
+    let manager = Manager::new(&router, &clock, options());
+    let phases = std::cell::RefCell::new(Vec::new());
+
+    let outcome = manager
+        .unload_observed("a", |phase| phases.borrow_mut().push(phase))
+        .expect("nicht geladen ist kein Fehler");
+
+    assert!(matches!(outcome, UnloadOutcome::NotLoaded { .. }));
     assert_eq!(*phases.borrow(), vec![Phase::Preflight]);
     assert!(router.state_calls().is_empty());
 }

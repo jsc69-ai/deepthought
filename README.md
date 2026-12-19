@@ -5,14 +5,17 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Routers **DeepThought**
 Bedarf: ein Bibliothekskern mit dünnem CLI, kein Verwaltungsdienst, kein
 Webfrontend und kein Proxy.
 
-**Stand:** Meilensteine 1 bis 3 sind umgesetzt und am echten Router geprüft:
-`deepthought status`, `deepthought switch <MODELL>`, die interaktive SSH-TUI
-`deepthought tui` (`ratatui`, inklusive bestätigtem Modellwechsel) und eine
-lokale Tool-Konfigurationsdatei mit API-Key und Pfaden (`deepthought config`;
-`status` nutzt den Schlüssel aus der Konfigurationsdatei). Meilenstein 4 ist
-umgesetzt und automatisiert geprüft: `deepthought models ...` und
-`deepthought opencode ...` zeigen die konfigurierten Dateien an und bearbeiten
-sie formatwahrend; die Live-Abnahme an den produktiven Dateien steht noch aus.
+**Stand:** Meilensteine 1 bis 5 sind umgesetzt. Am echten Router geprüft sind
+`deepthought status`, `deepthought switch <MODELL>`, das bestätigte Entladen
+mit `deepthought unload <MODELL>`, die interaktive SSH-TUI `deepthought tui`
+(`ratatui`, mit Modellliste, Lade-/Entlade-Schaltflächen, Maus- und
+Scrollbar-Bedienung sowie integrierter Parameteranzeige) und eine lokale
+Tool-Konfigurationsdatei mit API-Key und Pfaden (`deepthought config`;
+`status` nutzt den Schlüssel aus der Konfigurationsdatei). `deepthought
+models ...` und `deepthought opencode ...` (Meilenstein 4) sowie die
+Parameteranzeige und -bearbeitung in der TUI (Meilenstein 5) sind umgesetzt
+und automatisiert geprüft; die Live-Abnahme an den produktiven Dateien steht
+noch aus.
 Einzelheiten zur Abnahme stehen in [docs/abnahme.md](docs/abnahme.md).
 Telemetrie ist ein späterer Meilenstein.
 
@@ -83,6 +86,7 @@ Das Binary liegt danach unter `target/release/deepthought`.
 ```text
 deepthought [OPTIONEN] status
 deepthought [OPTIONEN] switch <MODELL>
+deepthought [OPTIONEN] unload <MODELL>
 deepthought [OPTIONEN] tui
 deepthought [OPTIONEN] config
 deepthought [OPTIONEN] models <show|get|set|unset> ...
@@ -111,6 +115,9 @@ deepthought --api-key-file /etc/llm/llama.env status
 
 # Modellwechsel mit denselben Optionen
 deepthought --api-key-file /etc/llm/llama.env switch qwen3-8b
+
+# Geladenes Modell bestätigt entladen
+deepthought --api-key-file /etc/llm/llama.env unload qwen3-8b
 
 # Interaktive TUI (benötigt stdin und stdout an einem Terminal, z. B. per SSH)
 deepthought --api-key-file /etc/llm/llama.env tui
@@ -248,56 +255,103 @@ Ablauf und Fehlerphasen:
    unerwartet aktives anderes Modell bricht sofort ab; ein abweichender oder
    unbekannter Endzustand läuft in den Timeout.
 
+### `unload <MODELL>`
+
+Entlädt ein geladenes Modell bestätigt und entspricht im Ablauf dem
+Entlade-Schritt von `switch`:
+
+1. **Vorprüfung** – Status lesen und das Ziel gegen den Bestand auflösen
+   (Modell-ID oder Alias). Unbekanntes oder mehrdeutiges Ziel: Exitcode `4`,
+   keine Änderung. Ist das Modell nicht geladen, wird ohne Änderung Erfolg
+   gemeldet („nichts geändert“). Sind mehrere Modelle aktiv: Exitcode `5`,
+   keine Änderung.
+2. **Entladen anfordern** – `POST /models/unload` mit der kanonischen ID. Bei
+   einem Fehler wird der Status einmal neu gelesen und abgebrochen; es wird nie
+   erneut entladen.
+3. **Entladen bestätigen** – solange pollen, bis kein Modell aktiv ist. Nach
+   einem Timeout der Anfrage wird nur beobachtet und nie blind wiederholt.
+   Ohne Bestätigung innerhalb von `--wait-timeout` oder bei einem unerwarteten
+   anderen aktiven Modell: Exitcode `5` mit Phase und zuletzt bestätigtem
+   Zustand. Erfolg wird nur bei bestätigter Entladung gemeldet.
+
 ### `tui`
 
-Startet eine interaktive Terminal-Oberfläche für denselben Bestand und
-dieselben bestätigten Modellwechsel wie das CLI. Sie verweigert den Start mit
-Exitcode `2`, wenn `stdin` oder `stdout` kein Terminal ist; diese Prüfung
-erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
+Startet eine interaktive Terminal-Oberfläche für denselben Bestand, dieselben
+bestätigten Modellwechsel und dasselbe Entladen wie das CLI. Sie verweigert den
+Start mit Exitcode `2`, wenn `stdin` oder `stdout` kein Terminal ist; diese
+Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
 
 - Status und Modellbestand werden im Hintergrund geladen und im Leerlauf
   regelmäßig aktualisiert; die Oberfläche bleibt während Netzwerk- und
   Wechselarbeit bedienbar.
-- Navigation: `↑`/`↓` oder `j`/`k`, `Seite auf`/`Seite ab`, `Pos1`/`Ende`.
-  `r` oder `F5` aktualisiert sofort, `q`/`Esc` beendet (außer während eines
-  Wechsels oder Dialogs).
-- `Enter` öffnet für das ausgewählte Modell einen Bestätigungsdialog mit Ziel,
-  Zustand und geplanter Aktion. `y`/`Enter` startet den Wechsel, `n`/`Esc`
-  bricht ohne Änderung ab. Erst diese ausdrückliche Bestätigung ruft
-  zustandsändernde Endpunkte auf.
-- Der Wechsel läuft in einem Hintergrundthread über dieselbe `Manager`-Logik
-  und dieselbe prozessübergreifende Wechselsperre wie das CLI. Ein laufender
-  Wechsel zeigt Ziel, aktuelle Phase und Laufzeit und kann nicht durch Tastatur
-  abgebrochen oder beendet werden; das Ergebnis wird nach bestätigtem
-  Endzustand angezeigt.
+- Ein einziges Hauptfenster zeigt links die Auswahlliste der Modelle mit
+  Zustand und Kennzeichnung `●` für das geladene Modell; das geladene Modell
+  ist beim Start vorausgewählt. Darunter liegen die Schaltflächen
+  `[ Laden/Wechseln ]` und `[ Entladen ]`. Rechts stehen die Infos zum
+  ausgewählten Modell, darunter die eingestellten llama-Parameter aus
+  `models.ini` (Modellsektion und globale Sektion `[*]`) und darunter die
+  OpenCode-Parameter aus `opencode.jsonc` für genau dieses Modell.
+- Fokus: `Tab`/`Umschalt+Tab` wechseln zwischen Modellliste, Lade-, Entlade-
+  Schaltfläche, llama-Parametern und OpenCode-Parametern. In der Modellliste
+  wählen `↑`/`↓` oder `j`/`k`, `Seite auf`/`Seite ab`, `Pos1`/`Ende`; `Enter`
+  öffnet für das ausgewählte Modell den Lade-/Wechseldialog, `u` den
+  Entladedialog. Auf den Schaltflächen lösen `Enter` oder Leertaste die
+  jeweilige Aktion aus, `↑`/`↓` wechseln zwischen beiden.
+- Mausbedienung: Ein Linksklick auf eine Modellzeile wählt sie aus und
+  fokussiert die Liste; ein Klick auf `[ Laden/Wechseln ]` beziehungsweise
+  `[ Entladen ]` öffnet den jeweiligen Bestätigungsdialog. In den
+  Parameterlisten wählt ein Klick die Zeile und fokussiert den Bereich; ein
+  weiterer Klick auf die bereits ausgewählte Zeile öffnet die Bearbeitung. Das
+  Mausrad scrollt in Modell- und Parameterlisten. Die Schaltflächen in
+  Bestätigungs- und Bearbeitungsdialogen sind ebenfalls anklickbar. Die
+  Maussteuerung wird beim Beenden oder bei einem Fehler wieder deaktiviert.
+- Reicht die Höhe einer Auflistung (Modelle, llama-Parameter,
+  OpenCode-Parameter) nicht für alle Einträge, erscheint rechts ein
+  Scrollbar mit aktuellem Ausschnitt; passt alles hinein, bleibt er
+  ausgeblendet. Der Scrollbar lässt sich mit der Maus bedienen: Ein Klick auf
+  die Schiene springt an die entsprechende Stelle, und der Daumen lässt sich
+  bei gedrückter linker Maustaste ziehen.
+- Feste Hinweis- und Hilfstexte (insbesondere die Fußzeile) werden in hellem
+  Weiß beziehungsweise hellem Grau statt dunkelgrau dargestellt.
+- `r` oder `F5` aktualisiert Router-Status und Konfigurationsdateien sofort,
+  `q`/`Esc` beendet (außer während eines laufenden Vorgangs oder Dialogs).
+- Jede Aktion öffnet zuerst einen Bestätigungsdialog mit Ziel, Zustand und
+  geplanter Aktion. `y`/`Enter` startet den Wechsel beziehungsweise das
+  Entladen, `n`/`Esc` bricht ohne Änderung ab. Erst diese ausdrückliche
+  Bestätigung ruft zustandsändernde Endpunkte auf.
+- Wechsel und Entladen laufen in Hintergrundthreads über dieselbe
+  `Manager`-Logik und dieselbe prozessübergreifende Wechselsperre wie das CLI.
+  Ein laufender Vorgang zeigt Ziel, aktuelle Phase und Laufzeit und kann nicht
+  durch Tastatur abgebrochen oder beendet werden; das Ergebnis wird nach
+  bestätigtem Endzustand angezeigt.
 - Nach Statusfehlern bleibt der letzte bekannte Bestand sichtbar, wird aber
-  deutlich als `Status unbekannt` gekennzeichnet; ein Wechsel ist dann erst
+  deutlich als `Status unbekannt` gekennzeichnet; eine Aktion ist dann erst
   nach erfolgreicher Aktualisierung wieder möglich. Fehlschläge nennen Phase
-  und zuletzt bestätigten Zustand. Ein bereits geladenes Ziel wird als
-  „nichts geändert“ gemeldet.
+  und zuletzt bestätigten Zustand. Ein bereits geladenes Ziel beziehungsweise
+  ein nicht geladenes Modell wird als „nichts geändert“ gemeldet.
 - Terminal-/Laufzeitfehler der TUI führen zu Exitcode `2`; das Terminal wird
   beim Beenden wiederhergestellt. Es wird keine eigene Async-Runtime verwendet.
-- `c` öffnet die Konfigurationsansicht für `models.ini` und `opencode.jsonc`
-  (Umschalten mit `1`, `2` oder `Tab`, `Esc`/`c` zurück zum Bestand, `r` lädt
-  neu). Die Dateien werden ohne API-Key und ohne HTTP gelesen; sensible Werte
-  erscheinen als `<redacted>`. Nicht konfigurierte oder ungültige Dateien
-  werden mit Hinweis angezeigt.
-- `Enter`/`e` bearbeitet einen nicht sensiblen Eintrag. Nach `Enter` im
-  Eingabedialog folgt eine Bestätigung; erst `y`/`Enter` schreibt die Datei.
-  Vor dem Schreiben wird der Dateiinhalt erneut gelesen: wurde die Datei extern
-  geändert, wird nichts geschrieben. Das Schreiben ist atomar und erhält
-  Kommentare, Format und Dateirechte. Sensible Werte werden in der TUI nicht
-  bearbeitet; dafür das CLI mit `--stdin` verwenden.
+- Die Parameterlisten werden ohne API-Key und ohne HTTP aus den in der
+  Tool-Konfiguration gesetzten Dateien gelesen; sensible Werte erscheinen als
+  `<redacted>`. Nicht konfigurierte oder ungültige Dateien werden mit Hinweis
+  angezeigt.
+- In einer Parameterliste bewegen `↑`/`↓`, `j`/`k`, `Seite auf`/`Seite ab`,
+  `Pos1`/`Ende` die Auswahl; `Enter` oder `e` bearbeitet einen nicht sensiblen
+  Eintrag. Nach `Enter` im Eingabedialog folgt eine Bestätigung; erst `y`/`Enter`
+  schreibt die Datei. Vor dem Schreiben wird der Dateiinhalt erneut gelesen:
+  wurde die Datei extern geändert, wird nichts geschrieben. Das Schreiben ist
+  atomar und erhält Kommentare, Format und Dateirechte. Sensible Werte werden
+  in der TUI nicht bearbeitet; dafür das CLI mit `--stdin` verwenden.
 
 ### Exitcodes
 
 | Code | Bedeutung |
 | --- | --- |
-| `0` | Erfolg (Status gelesen, Wechsel bestätigt oder Ziel bereits geladen) |
+| `0` | Erfolg (Status gelesen, Wechsel/Entladen bestätigt, Ziel bereits geladen oder Modell nicht geladen) |
 | `2` | Ungültige Argumente oder Konfiguration (z. B. fehlender API-Key, ungültige URL) |
 | `3` | Status unbekannt (einschließlich unbekannter Modellzustände) |
 | `4` | Zielmodell unbekannt oder mehrdeutig |
-| `5` | Modellwechsel nicht bestätigt bzw. ungültiger Ausgangszustand |
+| `5` | Modellwechsel/Entladen nicht bestätigt bzw. ungültiger Ausgangszustand |
 | `6` | Ein eigener Modellwechsel läuft bereits |
 | `7` | Angegebener Eintrag in `models.ini` oder `opencode.jsonc` nicht gefunden |
 
@@ -325,7 +379,7 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 
 | Datei | Aufgabe |
 | --- | --- |
-| `src/app.rs` | Domänentypen, `RouterBackend`-Trait, `Clock`-Trait, Status- und Wechselorchestrierung inklusive optionaler Phasenmeldung; kein HTTP, keine UI |
+| `src/app.rs` | Domänentypen, `RouterBackend`-Trait, `Clock`-Trait, Status-, Wechsel- und Entladeorchestrierung inklusive optionaler Phasenmeldung; kein HTTP, keine UI |
 | `src/router.rs` | `HttpRouter` mit `reqwest::blocking` und `serde`; kapselt Endpunkte, JSON-Vertrag und Fehlerabbildung |
 | `src/config.rs` | Tool-Konfiguration (TOML), Standardpfad, Pfadauflösung (absolut, relativ, `~/`), Rechteprüfung und schlüsselgeschützte Fehlerausgaben |
 | `src/edit.rs` | Gemeinsame Helfer für Dateibearbeitung: sensibler Schlüsselabgleich, Lesen/Schreiben mit erhaltenen Dateirechten und atomarem Ersetzen, `stdin`-Wert |
@@ -333,7 +387,7 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | `src/opencode.rs` | JSONC-Lesen/-Bearbeiten über den CST (`jsonc-parser`), JSON-Pointer, Typinterpretation und Maskierung sensibler Felder |
 | `src/cli.rs` | Argumente, API-Key-Quelle, gemeinsame Statusformatierung und Exitcodes |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
-| `src/tui.rs` | `ratatui`-Oberfläche, Zustandsmaschine, Hintergrund-Worker für Status/Wechsel und Terminal-Ereignisschleife |
+| `src/tui.rs` | `ratatui`-Oberfläche mit Modellliste, Aktionsschaltflächen und Parameterbereichen, Zustandsmaschine, Hintergrund-Worker für Status/Wechsel/Entladen und Terminal-Ereignisschleife |
 | `src/main.rs` | Dünner Einstieg |
 | `config.example.toml` | Eingecheckte, schlüsselfreie Vorlage für die lokale Tool-Konfiguration |
 
@@ -348,8 +402,9 @@ und benötigen keine Zugangsdaten:
 
 - `tests/app_tests.rs`: Skriptbarer `FakeRouter` mit virtueller Uhr für Erfolg,
   bereits geladenes Ziel, Alias-Auflösung, unbekanntes/mehrdeutiges Ziel,
-  Entlade-/Ladefehler, Timeouts mit anschließender Bestätigung, unbekanntem
-  oder abweichendem Endzustand, fremden aktiven Modellen und Mehrfachzuständen.
+  bestätigtes Entladen, Entlade-/Ladefehler, Timeouts mit anschließender
+  Bestätigung, unbekanntem oder abweichendem Endzustand, fremden aktiven
+  Modellen und Mehrfachzuständen.
 - `tests/router_tests.rs`: HTTP-Vertrag gegen lokale Stubs inklusive Pfaden,
   Methoden, JSON-Körpern, Bearer-Header, Fehlerabbildung, Timeout, ungültiger
   Antworten und Redaktion des API-Keys.
@@ -360,9 +415,14 @@ und benötigen keine Zugangsdaten:
 - Unit-Tests in `src/models_ini.rs`, `src/opencode.rs` und `src/edit.rs`:
   INI-Grammatik und Sektionen, JSONC-Pointer und CST-Erhalt, Maskierung und
   Erkennung sensibler Schlüssel.
-- Unit-Tests in `src/tui.rs`: Zustandsmaschine, Tastatursteuerung,
-  Bestätigungs-/Fortschrittsdialoge, Statusfehler, veraltete Refresh-Antworten,
-  Darstellung mit `TestBackend` sowie Hintergrund-Worker mit Fake-Backend.
+- Unit-Tests in `src/tui.rs`: Zustandsmaschine, Tastatur-, Maus- und
+  Fokussteuerung (Klick, Mausrad, Dialog-Schaltflächen), Bestätigungs-/
+  Fortschrittsdialoge, Statusfehler, veraltete Refresh-Antworten, Darstellung
+  des zusammengeführten Fensters mit `TestBackend` inklusive heller Fußzeile
+  und Scrollbar bei überlaufenden Listen inklusive Klick- und Ziehbedienung,
+  Filterung der Parameter nach ausgewähltem Modell, Maskierung, Bearbeiten mit
+  Bestätigung sowie Hintergrund-Worker für Status, Wechsel und Entladen mit
+  Fake-Backend.
 - Unit-Tests in `src/lock.rs`: gegenseitiger Ausschluss, Freigabe und private
   Dateirechte.
 - Unit-Tests in `src/config.rs` und CLI-Tests: Konfigurationsdatei, Vorlage
