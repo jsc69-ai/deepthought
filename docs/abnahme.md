@@ -21,11 +21,11 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
   Endzustand und nannte das vorherige Modell. Die Oberfläche ist inzwischen zu
   einem Hauptfenster zusammengeführt (links Modellliste mit Lade-/Entlade-
   Schaltflächen, rechts Infos und Parameter des ausgewählten Modells) und
-  unterstützt zusätzlich bestätigtes Entladen sowie `unload` im CLI; automatisiert
-  geprüft, ein Live-Lauf der neuen Ansicht steht aus. Weitere optionale
-  Prüfpunkte (z. B. gemeinsame Sperre zwischen TUI und CLI, Fehleranzeige bei
-  nicht erreichbarem Router) sind automatisiert abgedeckt und können bei Bedarf
-  separat live wiederholt werden.
+  unterstützt zusätzlich bestätigtes Entladen sowie `unload` im CLI; die neue
+  Ansicht wurde vom Nutzer getestet und am 19.12.2026 freigegeben. Weitere
+  optionale Prüfpunkte (z. B. gemeinsame Sperre zwischen TUI und CLI,
+  Fehleranzeige bei nicht erreichbarem Router) sind automatisiert abgedeckt und
+  können bei Bedarf separat live wiederholt werden.
 - **Milestone 3 (Konfiguration):** `deepthought config` und `deepthought status`
   mit der lokalen Konfigurationsdatei erfolgreich geprüft; der API-Key kam aus
   `api_key` der Konfigurationsdatei, wurde nicht ausgegeben, und die Pfade zu
