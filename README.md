@@ -13,9 +13,8 @@ Scrollbar-Bedienung sowie integrierter Parameteranzeige) und eine lokale
 Tool-Konfigurationsdatei mit API-Key und Pfaden (`deepthought config`;
 `status` nutzt den Schlüssel aus der Konfigurationsdatei). `deepthought
 models ...` und `deepthought opencode ...` (Meilenstein 4) sowie die
-Parameteranzeige und -bearbeitung in der TUI (Meilenstein 5) sind umgesetzt
-und automatisiert geprüft; die Live-Abnahme an den produktiven Dateien steht
-noch aus.
+Parameteranzeige und -bearbeitung in der TUI (Meilenstein 5) sind umgesetzt,
+automatisiert geprüft und vom Nutzer getestet und freigegeben.
 Einzelheiten zur Abnahme stehen in [docs/abnahme.md](docs/abnahme.md).
 Telemetrie ist ein späterer Meilenstein.
 

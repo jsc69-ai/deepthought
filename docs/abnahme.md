@@ -34,18 +34,21 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
 - **Milestone 4 (Dateianzeige und -bearbeitung):** umgesetzt und automatisiert
   geprüft (`models`/`opencode` mit `show`, `get`, `set`, `unset`, Maskierung,
   `--stdin` für sensible Werte, Format- und Rechteerhalt, atomares Schreiben).
-  Die produktiven Dateien wurden dafür nicht gelesen oder verändert; die
-  Live-Abnahme steht noch aus (siehe Abschnitt 6).
+  Vom Nutzer getestet und am 19.12.2026 ausdrücklich freigegeben; die
+  Live-Abnahme ist damit abgeschlossen.
 - **Milestone 5 (Parameter in der TUI):** umgesetzt und automatisiert geprüft
   (Parameterbereiche im zusammengeführten Hauptfenster, Filterung nach
   ausgewähltem Modell, Maskierung sensibler Werte, Bearbeiten mit Bestätigung,
-  Ablehnung bei extern geänderter Datei, Mausbedienung und Scrollbars). Nicht
-  live geprüft; die produktiven Dateien wurden nicht geöffnet.
+  Ablehnung bei extern geänderter Datei, Mausbedienung und Scrollbars). Vom
+  Nutzer getestet und am 19.12.2026 ausdrücklich freigegeben; die Live-Abnahme
+  ist damit abgeschlossen.
+- **Nutzerabnahme:** Der Nutzer hat die Änderungen am 19.12.2026 getestet und
+  freigegeben.
 - Noch nicht live geprüft (nur automatisiert bzw. optionale Abnahmeschritte):
-  Fehler- und Timeout-Pfade gegen den echten Dienst, die weiteren optionalen
-  TUI-/Konfigurationsprüfpunkte unten sowie die Dateianzeige/-bearbeitung.
-  Zustandsändernde Aufrufe und Änderungen an produktiven Dateien erfolgen
-  weiterhin nur nach ausdrücklicher Freigabe.
+  Fehler- und Timeout-Pfade gegen den echten Dienst sowie die weiteren
+  optionalen TUI-/Konfigurationsprüfpunkte unten. Zustandsändernde Aufrufe und
+  Änderungen an produktiven Dateien erfolgen weiterhin nur nach ausdrücklicher
+  Freigabe.
 
 ## Sicherheitsrahmen
 
