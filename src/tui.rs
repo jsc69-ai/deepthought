@@ -21,8 +21,8 @@ use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, Cell, Clear, HighlightSpacing, Padding, Paragraph, Row, Scrollbar, ScrollbarOrientation,
-    ScrollbarState, Table, TableState, Wrap,
+    Block, Cell, Clear, HighlightSpacing, LineGauge, Padding, Paragraph, Row, Scrollbar,
+    ScrollbarOrientation, ScrollbarState, Sparkline, Table, TableState, Wrap,
 };
 use ratatui::{DefaultTerminal, Frame};
 
@@ -33,6 +33,11 @@ use crate::app::{
 use crate::cli::{describe_unknown, summarize_snapshot};
 use crate::edit::{read_text, write_text_preserving_format};
 use crate::lock::{LockError, SwitchLock};
+use crate::telemetry::{
+    HostProbe, MemoryTelemetry, ModelTelemetry, SystemHostProbe, TelemetryBackend,
+    TelemetryCollector, TelemetrySnapshot, format_duration, format_memory, format_opt_f64,
+    format_opt_u64, format_power,
+};
 use crate::{models_ini, opencode};
 
 pub const NOT_INTERACTIVE_MESSAGE: &str =
@@ -42,6 +47,7 @@ const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 22;
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const TELEMETRY_HISTORY_LEN: usize = 60;
 
 const CONFIRM_CANCEL_LABEL: &str = "n/Esc: Abbrechen";
 const EDIT_CONFIRM_LABEL: &str = "Enter: Bestätigen";
@@ -58,6 +64,8 @@ pub struct TuiOptions {
     pub switch: SwitchOptions,
     /// Abstand automatischer Statusaktualisierungen, solange kein Dialog offen ist.
     pub refresh_interval: Duration,
+    /// Abstand der Telemetrie-Aktualisierungen, solange die Telemetrie-Ansicht offen ist.
+    pub telemetry_interval: Duration,
     /// Konfigurierter Pfad zur `models.ini` für die Anzeige/Bearbeitung in der TUI.
     pub models_ini: Option<PathBuf>,
     /// Konfigurierter Pfad zur `opencode.jsonc` für die Anzeige/Bearbeitung in der TUI.
@@ -70,6 +78,7 @@ impl Default for TuiOptions {
             router_url: String::new(),
             switch: SwitchOptions::default(),
             refresh_interval: Duration::from_secs(5),
+            telemetry_interval: Duration::from_secs(1),
             models_ini: None,
             opencode_jsonc: None,
         }
@@ -84,7 +93,7 @@ pub fn terminal_is_interactive() -> bool {
 /// Startet die TUI und kehrt nach normaler Beendigung mit restauriertem Terminal zurück.
 pub fn run<B>(backend: Arc<B>, options: TuiOptions) -> Result<(), String>
 where
-    B: RouterBackend + Send + Sync + 'static,
+    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
 {
     if !terminal_is_interactive() {
         return Err(NOT_INTERACTIVE_MESSAGE.to_owned());
@@ -413,6 +422,7 @@ enum UiAction {
     None,
     Quit,
     Refresh,
+    TelemetryRefresh,
     StartOperation(OperationKind, String),
     SaveConfig(ConfigEditDialog),
 }
@@ -426,6 +436,10 @@ enum WorkerEvent {
     Refresh {
         seq: u64,
         result: Result<Snapshot, BackendError>,
+    },
+    Telemetry {
+        seq: u64,
+        result: Result<Box<TelemetrySnapshot>, BackendError>,
     },
     OperationPhase {
         kind: OperationKind,
@@ -464,6 +478,17 @@ struct TuiState {
     opencode_table_state: TableState,
     edit: Option<ConfigEditDialog>,
     config_confirm: Option<ConfigEditDialog>,
+    telemetry_open: bool,
+    telemetry: Option<TelemetrySnapshot>,
+    telemetry_error: Option<String>,
+    telemetry_refreshing: bool,
+    telemetry_seq: u64,
+    telemetry_cpu_history: Vec<Option<u64>>,
+    telemetry_gpu_history: Vec<Option<u64>>,
+    telemetry_vram_history: Vec<Option<u64>>,
+    telemetry_mem_history: Vec<Option<u64>>,
+    telemetry_prompt_history: Vec<Option<u64>>,
+    telemetry_gen_history: Vec<Option<u64>>,
     last_area: Rect,
     scrollbar_drag: Option<ScrollbarDrag>,
 }
@@ -489,6 +514,17 @@ impl TuiState {
             opencode_table_state: TableState::new(),
             edit: None,
             config_confirm: None,
+            telemetry_open: false,
+            telemetry: None,
+            telemetry_error: None,
+            telemetry_refreshing: false,
+            telemetry_seq: 0,
+            telemetry_cpu_history: Vec::new(),
+            telemetry_gpu_history: Vec::new(),
+            telemetry_vram_history: Vec::new(),
+            telemetry_mem_history: Vec::new(),
+            telemetry_prompt_history: Vec::new(),
+            telemetry_gen_history: Vec::new(),
             last_area: Rect::default(),
             scrollbar_drag: None,
         }
@@ -793,16 +829,119 @@ impl TuiState {
 
     fn auto_refresh_allowed(&self) -> bool {
         !self.refreshing
+            && !self.telemetry_open
             && self.active_operation.is_none()
             && self.confirm.is_none()
             && self.edit.is_none()
             && self.config_confirm.is_none()
     }
 
+    fn open_telemetry(&mut self) {
+        self.telemetry_open = true;
+        self.telemetry = None;
+        self.telemetry_error = None;
+        self.telemetry_cpu_history.clear();
+        self.telemetry_gpu_history.clear();
+        self.telemetry_vram_history.clear();
+        self.telemetry_mem_history.clear();
+        self.telemetry_prompt_history.clear();
+        self.telemetry_gen_history.clear();
+    }
+
+    fn close_telemetry(&mut self) {
+        self.telemetry_open = false;
+        self.telemetry_refreshing = false;
+        self.telemetry_seq = self.telemetry_seq.wrapping_add(1);
+    }
+
+    fn begin_telemetry_refresh(&mut self) -> Option<u64> {
+        if !self.telemetry_open || self.telemetry_refreshing || self.active_operation.is_some() {
+            return None;
+        }
+        self.telemetry_seq = self.telemetry_seq.wrapping_add(1);
+        self.telemetry_refreshing = true;
+        Some(self.telemetry_seq)
+    }
+
+    fn fail_telemetry_start(&mut self, message: String) {
+        self.telemetry_refreshing = false;
+        self.telemetry_error = Some(message);
+    }
+
+    fn apply_telemetry_result(
+        &mut self,
+        seq: u64,
+        result: Result<TelemetrySnapshot, BackendError>,
+    ) {
+        if !self.telemetry_refreshing || seq != self.telemetry_seq {
+            return;
+        }
+        self.telemetry_refreshing = false;
+        match result {
+            Ok(snapshot) => {
+                self.record_telemetry_history(&snapshot);
+                self.telemetry = Some(snapshot);
+                self.telemetry_error = None;
+            }
+            Err(error) => {
+                self.telemetry_error = Some(error.to_string());
+            }
+        }
+    }
+
+    fn record_telemetry_history(&mut self, snapshot: &TelemetrySnapshot) {
+        let cpu = normalized_percent(snapshot.host.cpu_percent);
+        let gpu = normalized_percent(
+            snapshot
+                .host
+                .gpu
+                .as_ref()
+                .and_then(|gpu| gpu.utilization_percent),
+        );
+        let memory = normalized_percent(
+            snapshot
+                .host
+                .memory
+                .as_ref()
+                .and_then(|memory| memory.percent()),
+        );
+        let vram = normalized_percent(snapshot.host.gpu.as_ref().and_then(|gpu| {
+            match (gpu.memory_used_bytes, gpu.memory_total_bytes) {
+                (Some(used), Some(total)) if total > 0 => Some(100.0 * used as f64 / total as f64),
+                _ => None,
+            }
+        }));
+        let (prompt, generation) = match &snapshot.model {
+            ModelTelemetry::Model {
+                metrics: Ok(metrics),
+                ..
+            } => (
+                metrics
+                    .prompt_tokens_per_second
+                    .filter(|value| value.is_finite())
+                    .map(|value| value.max(0.0).round() as u64),
+                metrics
+                    .predicted_tokens_per_second
+                    .filter(|value| value.is_finite())
+                    .map(|value| value.max(0.0).round() as u64),
+            ),
+            _ => (None, None),
+        };
+        push_telemetry_history(&mut self.telemetry_cpu_history, cpu);
+        push_telemetry_history(&mut self.telemetry_gpu_history, gpu);
+        push_telemetry_history(&mut self.telemetry_vram_history, vram);
+        push_telemetry_history(&mut self.telemetry_mem_history, memory);
+        push_telemetry_history(&mut self.telemetry_prompt_history, prompt);
+        push_telemetry_history(&mut self.telemetry_gen_history, generation);
+    }
+
     fn begin_operation(&mut self, kind: OperationKind, target: String) {
         self.scrollbar_drag = None;
         self.refresh_seq = self.refresh_seq.wrapping_add(1);
         self.refreshing = false;
+        self.telemetry_open = false;
+        self.telemetry_refreshing = false;
+        self.telemetry_seq = self.telemetry_seq.wrapping_add(1);
         self.confirm = None;
         self.notice = None;
         self.active_operation = Some(ActiveOperation {
@@ -856,6 +995,9 @@ impl TuiState {
             return UiAction::None;
         }
         if self.active_operation.is_some() {
+            return UiAction::None;
+        }
+        if self.telemetry_open {
             return UiAction::None;
         }
         let area = self.last_area;
@@ -1176,7 +1318,11 @@ impl TuiState {
     }
 
     fn handle_mouse_scroll(&mut self, column: u16, row: u16, area: Rect, delta: isize) -> UiAction {
-        if self.edit.is_some() || self.config_confirm.is_some() || self.confirm.is_some() {
+        if self.telemetry_open
+            || self.edit.is_some()
+            || self.config_confirm.is_some()
+            || self.confirm.is_some()
+        {
             return UiAction::None;
         }
         let layout = UiLayout::compute(area, self);
@@ -1205,6 +1351,21 @@ impl TuiState {
             return UiAction::None;
         }
 
+        if self.telemetry_open {
+            if ctrl_c {
+                return UiAction::Quit;
+            }
+            return match key.code {
+                KeyCode::Esc | KeyCode::Char('t' | 'T') => {
+                    self.close_telemetry();
+                    UiAction::None
+                }
+                KeyCode::Char('q' | 'Q') => UiAction::Quit,
+                KeyCode::Char('r' | 'R') | KeyCode::F(5) => UiAction::TelemetryRefresh,
+                _ => UiAction::None,
+            };
+        }
+
         if self.edit.is_some() {
             return self.handle_edit_key(&key, ctrl_c);
         }
@@ -1231,6 +1392,10 @@ impl TuiState {
         match key.code {
             KeyCode::Char('q' | 'Q') | KeyCode::Esc => UiAction::Quit,
             KeyCode::Char('r' | 'R') | KeyCode::F(5) => UiAction::Refresh,
+            KeyCode::Char('t' | 'T') => {
+                self.open_telemetry();
+                UiAction::TelemetryRefresh
+            }
             KeyCode::Tab => {
                 self.focus = self.focus.next();
                 UiAction::None
@@ -1421,6 +1586,9 @@ impl TuiState {
     fn handle_worker_event(&mut self, event: WorkerEvent) {
         match event {
             WorkerEvent::Refresh { seq, result } => self.apply_refresh_result(seq, result),
+            WorkerEvent::Telemetry { seq, result } => {
+                self.apply_telemetry_result(seq, result.map(|snapshot| *snapshot))
+            }
             WorkerEvent::OperationPhase {
                 kind,
                 target,
@@ -1637,6 +1805,34 @@ where
         .map_err(|error| format!("Aktualisierung konnte nicht gestartet werden: {error}"))
 }
 
+fn spawn_telemetry<B>(backend: Arc<B>, sender: Sender<WorkerEvent>, seq: u64) -> Result<(), String>
+where
+    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
+{
+    spawn_telemetry_with_probe(backend, sender, seq, SystemHostProbe)
+}
+
+fn spawn_telemetry_with_probe<B, H>(
+    backend: Arc<B>,
+    sender: Sender<WorkerEvent>,
+    seq: u64,
+    mut host: H,
+) -> Result<(), String>
+where
+    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
+    H: HostProbe + 'static,
+{
+    thread::Builder::new()
+        .name("deepthought-telemetry".to_owned())
+        .spawn(move || {
+            let mut collector = TelemetryCollector::new(&*backend, &mut host);
+            let result = collector.collect().map(Box::new);
+            let _ = sender.send(WorkerEvent::Telemetry { seq, result });
+        })
+        .map(|_| ())
+        .map_err(|error| format!("Telemetrie konnte nicht gestartet werden: {error}"))
+}
+
 fn spawn_switch<B>(
     backend: Arc<B>,
     sender: Sender<WorkerEvent>,
@@ -1711,13 +1907,15 @@ fn run_loop<B>(
     options: TuiOptions,
 ) -> Result<(), String>
 where
-    B: RouterBackend + Send + Sync + 'static,
+    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
 {
     let (sender, receiver) = mpsc::channel();
     let mut state = TuiState::new();
     state.configure_files(options.models_ini.clone(), options.opencode_jsonc.clone());
     let refresh_interval = options.refresh_interval.max(Duration::from_secs(1));
+    let telemetry_interval = options.telemetry_interval.max(Duration::from_millis(100));
     let mut next_auto_refresh = Instant::now() + refresh_interval;
+    let mut next_telemetry_refresh = Instant::now();
 
     if let Some(seq) = state.begin_refresh()
         && let Err(message) =
@@ -1747,18 +1945,39 @@ where
             }
         }
 
+        if state.telemetry_open
+            && !state.telemetry_refreshing
+            && state.active_operation.is_none()
+            && now >= next_telemetry_refresh
+        {
+            next_telemetry_refresh = now + telemetry_interval;
+            if let Some(seq) = state.begin_telemetry_refresh()
+                && let Err(message) = spawn_telemetry(Arc::clone(&backend), sender.clone(), seq)
+            {
+                state.fail_telemetry_start(message);
+                next_telemetry_refresh = Instant::now() + telemetry_interval;
+            }
+        }
+
         terminal
             .draw(|frame| draw(frame, &mut state, &options.router_url))
             .map_err(|error| format!("Zeichnen fehlgeschlagen: {error}"))?;
 
-        let timeout = if state.active_operation.is_some() || state.refreshing {
+        let timeout = if state.active_operation.is_some()
+            || state.refreshing
+            || state.telemetry_refreshing
+        {
             WORKER_POLL_INTERVAL
         } else if state.confirm.is_some() || state.edit.is_some() || state.config_confirm.is_some()
         {
             IDLE_POLL_INTERVAL
         } else {
-            next_auto_refresh
-                .saturating_duration_since(Instant::now())
+            let next = if state.telemetry_open {
+                next_telemetry_refresh
+            } else {
+                next_auto_refresh
+            };
+            next.saturating_duration_since(Instant::now())
                 .min(IDLE_POLL_INTERVAL)
         };
 
@@ -1786,6 +2005,15 @@ where
                         spawn_refresh(Arc::clone(&backend), sender.clone(), options.switch, seq)
                     {
                         state.fail_refresh_start(message);
+                    }
+                }
+            }
+            UiAction::TelemetryRefresh => {
+                if let Some(seq) = state.begin_telemetry_refresh() {
+                    next_telemetry_refresh = Instant::now() + telemetry_interval;
+                    if let Err(message) = spawn_telemetry(Arc::clone(&backend), sender.clone(), seq)
+                    {
+                        state.fail_telemetry_start(message);
                     }
                 }
             }
@@ -2028,6 +2256,10 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
     }
 
     state.last_area = area;
+    if state.telemetry_open {
+        draw_telemetry_view(frame, area, state, router_url);
+        return;
+    }
     let layout = UiLayout::compute(area, state);
     let notice_text = state
         .notice
@@ -2109,16 +2341,16 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
     } else {
         match state.focus {
             Focus::Models => {
-                "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   Tab: Fokus   r: Aktualisieren   q: Beenden"
+                "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   q: Beenden"
             }
             Focus::LoadButton => {
-                "Enter/Klick: Laden/Wechseln   ↓: Entladen   Tab: Fokus   r: Aktualisieren   q: Beenden"
+                "Enter/Klick: Laden/Wechseln   ↓: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   q: Beenden"
             }
             Focus::UnloadButton => {
-                "Enter/Klick: Entladen   ↑: Laden/Wechseln   Tab: Fokus   r: Aktualisieren   q: Beenden"
+                "Enter/Klick: Entladen   ↑: Laden/Wechseln   Tab: Fokus   r: Aktualisieren   t: Telemetrie   q: Beenden"
             }
             Focus::LlamaParams | Focus::OpencodeParams => {
-                "↑/↓/Maus: Parameter   Enter/Klick: Bearbeiten   Tab: Fokus   r: Aktualisieren   q: Beenden"
+                "↑/↓/Maus: Parameter   Enter/Klick: Bearbeiten   Tab: Fokus   r: Aktualisieren   t: Telemetrie   q: Beenden"
             }
         }
     };
@@ -2136,6 +2368,833 @@ fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
     } else if let Some(confirm) = &state.config_confirm {
         draw_config_confirm_popup(frame, area, confirm);
     }
+}
+
+fn normalized_percent(value: Option<f64>) -> Option<u64> {
+    value
+        .filter(|value| value.is_finite())
+        .map(|value| value.clamp(0.0, 100.0).round() as u64)
+}
+
+fn push_telemetry_history(history: &mut Vec<Option<u64>>, value: Option<u64>) {
+    if history.len() >= TELEMETRY_HISTORY_LEN {
+        history.remove(0);
+    }
+    history.push(value);
+}
+
+fn telemetry_panel(title: String, color: Color) -> Block<'static> {
+    Block::bordered()
+        .title(Line::from(Span::styled(
+            title,
+            Style::new().fg(color).add_modifier(Modifier::BOLD),
+        )))
+        .border_style(Style::new().fg(color))
+}
+
+fn draw_telemetry_view(frame: &mut Frame, area: Rect, state: &TuiState, router_url: &str) {
+    let [header_area, body_area, footer_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+
+    let mut header_spans = vec![
+        Span::styled(
+            " DeepThought ",
+            Style::new()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            " Telemetrie ",
+            Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+    ];
+    if !router_url.is_empty() && area.width >= 80 {
+        header_spans.push(Span::styled(
+            format!("· {router_url} "),
+            Style::new().fg(Color::Gray),
+        ));
+    }
+    let (status_text, status_color) = if state.telemetry_error.is_some() {
+        ("● FEHLER", Color::Red)
+    } else if state.telemetry.is_some() {
+        ("● LIVE", Color::Green)
+    } else {
+        ("… LÄDT", Color::Yellow)
+    };
+    header_spans.push(Span::styled(
+        status_text,
+        Style::new().fg(status_color).add_modifier(Modifier::BOLD),
+    ));
+    frame.render_widget(Paragraph::new(Line::from(header_spans)), header_area);
+
+    let footer_text = if area.width >= 72 {
+        "  r/F5: aktualisieren  ·  Esc/t: zurück  ·  q: beenden"
+    } else {
+        "  r/F5  ·  Esc/t  ·  q"
+    };
+    let footer = Line::from(vec![
+        Span::styled(
+            " 1-s-Aktualisierung ",
+            Style::new().fg(Color::Black).bg(Color::Green),
+        ),
+        Span::raw(footer_text),
+    ]);
+    frame.render_widget(
+        Paragraph::new(footer).style(Style::new().fg(Color::White)),
+        footer_area,
+    );
+
+    let (error_area, dashboard_area) = if state.telemetry_error.is_some() {
+        let [error_area, dashboard_area] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(body_area);
+        (Some(error_area), dashboard_area)
+    } else {
+        (None, body_area)
+    };
+    if let (Some(error_area), Some(error)) = (error_area, state.telemetry_error.as_ref()) {
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(
+                    " Aktualisierung fehlgeschlagen: ",
+                    Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(error.clone(), Style::new().fg(Color::Red)),
+                Span::styled(
+                    "  ·  letzter Stand bleibt sichtbar",
+                    Style::new().fg(Color::Gray),
+                ),
+            ])),
+            error_area,
+        );
+    }
+
+    let Some(snapshot) = state.telemetry.as_ref() else {
+        let block = telemetry_panel(" Telemetrie ".to_owned(), Color::Cyan);
+        let message = if let Some(error) = &state.telemetry_error {
+            format!("Keine Telemetrie verfügbar: {error}")
+        } else {
+            "Telemetrie wird geladen ...".to_owned()
+        };
+        frame.render_widget(
+            Paragraph::new(message)
+                .centered()
+                .style(Style::new().fg(Color::Gray))
+                .wrap(Wrap { trim: true })
+                .block(block),
+            dashboard_area,
+        );
+        return;
+    };
+
+    let slot_lines = telemetry_slot_line_count(snapshot);
+    let slots_height = (slot_lines as u16 + 2)
+        .clamp(3, 8)
+        .min(dashboard_area.height.saturating_sub(8).max(3));
+
+    if dashboard_area.width >= 100 && dashboard_area.height >= 24 {
+        let [main_area, slots_area] =
+            Layout::vertical([Constraint::Min(10), Constraint::Length(slots_height)])
+                .areas(dashboard_area);
+        let [left_area, right_area] =
+            Layout::horizontal([Constraint::Percentage(56), Constraint::Percentage(44)])
+                .areas(main_area);
+        let [host_area, gpu_area] =
+            Layout::vertical([Constraint::Percentage(48), Constraint::Percentage(52)])
+                .areas(right_area);
+        draw_router_panel(frame, left_area, snapshot, state);
+        draw_host_panel(frame, host_area, snapshot, state);
+        draw_gpu_panel(frame, gpu_area, snapshot, state);
+        draw_slots_panel(frame, slots_area, snapshot);
+    } else {
+        let [router_area, host_area, gpu_area, slots_area] = Layout::vertical([
+            Constraint::Length(5),
+            Constraint::Length(5),
+            Constraint::Min(5),
+            Constraint::Length(slots_height.min(5)),
+        ])
+        .areas(dashboard_area);
+        draw_router_panel(frame, router_area, snapshot, state);
+        draw_host_panel(frame, host_area, snapshot, state);
+        draw_gpu_panel(frame, gpu_area, snapshot, state);
+        draw_slots_panel(frame, slots_area, snapshot);
+    }
+}
+
+fn telemetry_slot_line_count(snapshot: &TelemetrySnapshot) -> usize {
+    match &snapshot.model {
+        ModelTelemetry::Model {
+            slots: Ok(slots), ..
+        } => slots.len().max(1),
+        _ => 1,
+    }
+}
+
+fn draw_router_panel(
+    frame: &mut Frame,
+    area: Rect,
+    snapshot: &TelemetrySnapshot,
+    state: &TuiState,
+) {
+    let block = telemetry_panel(" Modell / Router ".to_owned(), Color::Cyan);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    match &snapshot.model {
+        ModelTelemetry::NoModel => {
+            lines.push(Line::from(Span::styled(
+                "Kein Modell geladen.",
+                Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            )));
+        }
+        ModelTelemetry::MultipleModels(ids) => {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    "Mehrere Modelle aktiv: ",
+                    Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(ids.join(", "), Style::new().fg(Color::Yellow)),
+            ]));
+            lines.push(Line::from(Span::styled(
+                "Router-Metriken werden nicht abgefragt.",
+                Style::new().fg(Color::Gray),
+            )));
+        }
+        ModelTelemetry::Model {
+            id,
+            state,
+            runtime_seconds,
+            metrics,
+            slots: _,
+        } => {
+            let state_color = match state {
+                ModelState::Loaded => Color::Green,
+                ModelState::Loading => Color::Yellow,
+                ModelState::Sleeping => Color::Blue,
+                _ => Color::Gray,
+            };
+            let runtime = runtime_seconds
+                .map(format_duration)
+                .unwrap_or_else(|| "unbekannt".to_owned());
+            lines.push(Line::from(vec![
+                Span::styled(
+                    id.clone(),
+                    Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(" "),
+                Span::styled(
+                    format!("[{}]", state.as_str()),
+                    Style::new().fg(state_color).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!("  ·  Laufzeit: {runtime}"),
+                    Style::new().fg(Color::Gray),
+                ),
+            ]));
+
+            match metrics {
+                Ok(metrics) => {
+                    lines.push(Line::from(vec![
+                        Span::styled("Anfragen  ", Style::new().fg(Color::Gray)),
+                        Span::styled(
+                            format!("{} aktiv", format_opt_u64(metrics.requests_processing)),
+                            Style::new().fg(Color::Yellow),
+                        ),
+                        Span::raw(" · "),
+                        Span::styled(
+                            format!("{} wartend", format_opt_u64(metrics.requests_deferred)),
+                            Style::new().fg(Color::Yellow),
+                        ),
+                        Span::raw(" · Busy/Decode "),
+                        Span::styled(
+                            format_opt_f64(metrics.busy_slots_per_decode, 2, ""),
+                            Style::new().fg(Color::Cyan),
+                        ),
+                    ]));
+                    lines.push(Line::from(vec![
+                        Span::styled("Durchsatz ", Style::new().fg(Color::Gray)),
+                        Span::raw("Prompt "),
+                        Span::styled(
+                            format_opt_f64(metrics.prompt_tokens_per_second, 1, "tok/s"),
+                            Style::new().fg(Color::Cyan),
+                        ),
+                        Span::raw(" · Generierung "),
+                        Span::styled(
+                            format_opt_f64(metrics.predicted_tokens_per_second, 1, "tok/s"),
+                            Style::new().fg(Color::Green),
+                        ),
+                    ]));
+                    lines.push(Line::from(vec![
+                        Span::styled("Tokens    ", Style::new().fg(Color::Gray)),
+                        Span::raw(format!(
+                            "Prompt {} · Cache {} · Generiert {}",
+                            format_opt_u64(metrics.prompt_tokens_total),
+                            format_opt_u64(metrics.prompt_tokens_cached_total),
+                            format_opt_u64(metrics.predicted_tokens_total),
+                        )),
+                    ]));
+                    lines.push(Line::from(vec![
+                        Span::styled("          ", Style::new().fg(Color::Gray)),
+                        Span::raw(format!(
+                            "Decode {} · Max. Sequenz {}",
+                            format_opt_u64(metrics.decode_total),
+                            format_opt_u64(metrics.max_sequence_tokens),
+                        )),
+                    ]));
+                }
+                Err(error) => {
+                    lines.push(
+                        Line::from(format!("Router-Metriken: nicht verfügbar: {error}"))
+                            .style(Style::new().fg(Color::Red)),
+                    );
+                }
+            }
+        }
+    }
+
+    let line_count = lines.len() as u16;
+    let text_height = line_count.min(inner.height);
+    let graph_height = inner.height.saturating_sub(text_height);
+    let text_area = Rect {
+        x: inner.x,
+        y: inner.y,
+        width: inner.width,
+        height: text_height,
+    };
+    frame.render_widget(Paragraph::new(lines), text_area);
+
+    if graph_height >= 8 {
+        let rows = ((graph_height.saturating_sub(2)) / 2).clamp(2, 12);
+        let mut y = inner.y + text_height;
+        draw_throughput_graph(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: rows + 1,
+            },
+            "Prompt tok/s · Verlauf der letzten 60 s",
+            &state.telemetry_prompt_history,
+            Color::Cyan,
+        );
+        y += rows + 1;
+        draw_throughput_graph(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: rows + 1,
+            },
+            "Generierung tok/s · Verlauf der letzten 60 s",
+            &state.telemetry_gen_history,
+            Color::Green,
+        );
+    } else if graph_height >= 3 {
+        draw_throughput_graph(
+            frame,
+            Rect {
+                x: inner.x,
+                y: inner.y + text_height,
+                width: inner.width,
+                height: graph_height,
+            },
+            "Generierung tok/s · Verlauf der letzten 60 s",
+            &state.telemetry_gen_history,
+            Color::Green,
+        );
+    }
+}
+
+fn draw_throughput_graph(
+    frame: &mut Frame,
+    area: Rect,
+    label: &str,
+    history: &[Option<u64>],
+    color: Color,
+) {
+    if area.height < 2 || area.width == 0 || history.iter().all(Option::is_none) {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new(label.to_owned()).style(Style::new().fg(Color::Gray)),
+        Rect { height: 1, ..area },
+    );
+    let start = history.len().saturating_sub(area.width as usize);
+    let visible = &history[start..];
+    let max = visible.iter().flatten().copied().max().unwrap_or(0).max(10);
+    frame.render_widget(
+        Sparkline::default()
+            .data(visible.iter().copied())
+            .max(max)
+            .absent_value_symbol(" ")
+            .absent_value_style(Style::new().fg(Color::DarkGray))
+            .style(Style::new().fg(color)),
+        Rect {
+            y: area.y + 1,
+            height: area.height - 1,
+            ..area
+        },
+    );
+}
+
+fn draw_percent_gauge(
+    frame: &mut Frame,
+    area: Rect,
+    label: String,
+    percent: Option<f64>,
+    low_color: Color,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let ratio = percent
+        .filter(|value| value.is_finite())
+        .map(|value| value.clamp(0.0, 100.0) / 100.0)
+        .unwrap_or(0.0);
+    let gauge_color = match percent {
+        None => Color::Gray,
+        Some(value) if value >= 85.0 => Color::Red,
+        Some(value) if value >= 60.0 => Color::Yellow,
+        Some(_) => low_color,
+    };
+    frame.render_widget(
+        LineGauge::default()
+            .ratio(ratio)
+            .label(Line::from(Span::styled(
+                label,
+                Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
+            )))
+            .filled_symbol("█")
+            .unfilled_symbol("░")
+            .filled_style(Style::new().fg(gauge_color))
+            .unfilled_style(Style::new().fg(Color::Gray))
+            .style(Style::new().fg(Color::White)),
+        area,
+    );
+}
+
+fn draw_host_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, state: &TuiState) {
+    let host = &snapshot.host;
+    let block = telemetry_panel(" Host ".to_owned(), Color::Blue);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let ram_graph_height = if inner.height >= 10 { 2 } else { 0 };
+    let cpu_graph_height = if inner.height >= 8 {
+        inner.height.saturating_sub(4 + ram_graph_height).min(8)
+    } else {
+        0
+    };
+    let mut y = inner.y;
+    let mut remaining = inner.height;
+
+    if remaining > 0 {
+        draw_percent_gauge(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: 1,
+            },
+            format!(
+                "CPU  {}  ·  Load {}",
+                format_opt_f64(host.cpu_percent, 1, "%"),
+                format_load_short(host.load.as_ref())
+            ),
+            host.cpu_percent,
+            Color::Cyan,
+        );
+        y += 1;
+        remaining -= 1;
+    }
+    if cpu_graph_height > 0 && remaining >= cpu_graph_height {
+        draw_history_sparkline(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: cpu_graph_height,
+            },
+            &state.telemetry_cpu_history,
+            Color::Cyan,
+        );
+        y += cpu_graph_height;
+        remaining -= cpu_graph_height;
+    }
+    if remaining > 0 {
+        draw_percent_gauge(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: 1,
+            },
+            format!("RAM  {}", format_memory(host.memory.as_ref())),
+            host.memory.as_ref().and_then(MemoryTelemetry::percent),
+            Color::Cyan,
+        );
+        y += 1;
+        remaining -= 1;
+    }
+    if ram_graph_height > 0 && remaining >= ram_graph_height {
+        draw_history_sparkline(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: ram_graph_height,
+            },
+            &state.telemetry_mem_history,
+            Color::Blue,
+        );
+        y += ram_graph_height;
+        remaining -= ram_graph_height;
+    }
+    if remaining > 0 {
+        draw_percent_gauge(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: 1,
+            },
+            format!("Swap {}", format_memory(host.swap.as_ref())),
+            host.swap.as_ref().and_then(MemoryTelemetry::percent),
+            Color::Cyan,
+        );
+        y += 1;
+        remaining -= 1;
+    }
+    if remaining > 0 {
+        let notes = if host.notes.is_empty() {
+            String::new()
+        } else {
+            format!("  ·  {}", host.notes.join("  ·  "))
+        };
+        let load = match &host.load {
+            Some(load) => format!("{:.2} / {:.2} / {:.2}", load.one, load.five, load.fifteen),
+            None => "–".to_owned(),
+        };
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled("Load Average  ", Style::new().fg(Color::Gray)),
+                Span::styled(load, Style::new().fg(Color::White)),
+                Span::styled(notes, Style::new().fg(Color::Gray)),
+            ]))
+            .wrap(Wrap { trim: false }),
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: remaining,
+            },
+        );
+    }
+}
+
+fn draw_history_sparkline(frame: &mut Frame, area: Rect, history: &[Option<u64>], color: Color) {
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+    let start = history.len().saturating_sub(area.width as usize);
+    frame.render_widget(
+        Sparkline::default()
+            .data(history[start..].iter().copied())
+            .max(100)
+            .absent_value_symbol(" ")
+            .absent_value_style(Style::new().fg(Color::DarkGray))
+            .style(Style::new().fg(color)),
+        area,
+    );
+}
+
+fn format_load_short(load: Option<&crate::telemetry::LoadTelemetry>) -> String {
+    match load {
+        Some(load) => format!("{:.2}", load.one),
+        None => "–".to_owned(),
+    }
+}
+
+fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, state: &TuiState) {
+    let block = telemetry_panel(" GPU ".to_owned(), Color::Magenta);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let Some(gpu) = &snapshot.host.gpu else {
+        frame.render_widget(
+            Paragraph::new("nicht verfügbar")
+                .style(Style::new().fg(Color::Gray))
+                .block(Block::default()),
+            inner,
+        );
+        return;
+    };
+
+    let temperature_lines = if inner.width < 60 { 2 } else { 1 };
+    let vram_graph_height = if inner.height >= 10 { 2 } else { 0 };
+    let gpu_graph_height = if inner.height >= 8 {
+        inner
+            .height
+            .saturating_sub(3 + temperature_lines + vram_graph_height)
+            .min(8)
+    } else {
+        0
+    };
+    let mut y = inner.y;
+    let mut remaining = inner.height;
+
+    if remaining > 0 {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                gpu.name.clone(),
+                Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD),
+            ))),
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: 1,
+            },
+        );
+        y += 1;
+        remaining -= 1;
+    }
+    if remaining > 0 {
+        draw_percent_gauge(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: 1,
+            },
+            format!("GPU  {}", format_opt_f64(gpu.utilization_percent, 1, "%")),
+            gpu.utilization_percent,
+            Color::Magenta,
+        );
+        y += 1;
+        remaining -= 1;
+    }
+    if gpu_graph_height > 0 && remaining >= gpu_graph_height {
+        draw_history_sparkline(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: gpu_graph_height,
+            },
+            &state.telemetry_gpu_history,
+            Color::Magenta,
+        );
+        y += gpu_graph_height;
+        remaining -= gpu_graph_height;
+    }
+    if remaining > 0 {
+        let vram_percent = match (gpu.memory_used_bytes, gpu.memory_total_bytes) {
+            (Some(used), Some(total)) if total > 0 => Some(100.0 * used as f64 / total as f64),
+            (Some(_), Some(_)) => Some(0.0),
+            _ => None,
+        };
+        let vram = match (gpu.memory_used_bytes, gpu.memory_total_bytes) {
+            (Some(used), Some(total)) => format_memory(Some(&MemoryTelemetry {
+                used_bytes: used,
+                total_bytes: total,
+            })),
+            _ => "–".to_owned(),
+        };
+        draw_percent_gauge(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: 1,
+            },
+            format!("VRAM {vram}"),
+            vram_percent,
+            Color::Magenta,
+        );
+        y += 1;
+        remaining -= 1;
+    }
+    if vram_graph_height > 0 && remaining >= vram_graph_height {
+        draw_history_sparkline(
+            frame,
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: vram_graph_height,
+            },
+            &state.telemetry_vram_history,
+            Color::Magenta,
+        );
+        y += vram_graph_height;
+        remaining -= vram_graph_height;
+    }
+    if remaining > 0 {
+        let temp_color = match gpu.temperature_c {
+            Some(value) if value >= 80.0 => Color::Red,
+            Some(value) if value >= 65.0 => Color::Yellow,
+            Some(_) => Color::Green,
+            None => Color::Gray,
+        };
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled("Temperatur ", Style::new().fg(Color::Gray)),
+                Span::styled(
+                    format_opt_f64(gpu.temperature_c, 1, "°C"),
+                    Style::new().fg(temp_color),
+                ),
+                Span::styled("  ·  Leistung ", Style::new().fg(Color::Gray)),
+                Span::styled(
+                    format_power(gpu.power_draw_w, gpu.power_limit_w),
+                    Style::new().fg(Color::White),
+                ),
+                Span::styled("  ·  Takt ", Style::new().fg(Color::Gray)),
+                Span::styled(
+                    format_opt_f64(gpu.graphics_clock_mhz, 0, "MHz"),
+                    Style::new().fg(Color::White),
+                ),
+            ]))
+            .wrap(Wrap { trim: false }),
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: remaining,
+            },
+        );
+    }
+}
+
+fn draw_slots_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot) {
+    let title = match &snapshot.model {
+        ModelTelemetry::Model {
+            slots: Ok(slots), ..
+        } => {
+            let active = slots.iter().filter(|slot| slot.is_processing).count();
+            format!(" Slots · {active}/{} aktiv ", slots.len())
+        }
+        _ => " Slots ".to_owned(),
+    };
+    let block = telemetry_panel(title, Color::Green);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    match &snapshot.model {
+        ModelTelemetry::NoModel => {
+            lines.push(Line::from(Span::styled(
+                "Kein Modell geladen.",
+                Style::new().fg(Color::Gray),
+            )));
+        }
+        ModelTelemetry::MultipleModels(_) => {
+            lines.push(Line::from(Span::styled(
+                "Mehrere Modelle aktiv; Slots werden nicht abgefragt.",
+                Style::new().fg(Color::Yellow),
+            )));
+        }
+        ModelTelemetry::Model { slots, .. } => match slots {
+            Ok(slots) => {
+                if slots.is_empty() {
+                    lines.push(Line::from(Span::styled(
+                        "Keine Slots gemeldet.",
+                        Style::new().fg(Color::Gray),
+                    )));
+                }
+                let compact = inner.width < 72;
+                let bar_width: usize = if compact { 6 } else { 12 };
+                for slot in slots {
+                    let status_color = if slot.is_processing {
+                        Color::Green
+                    } else {
+                        Color::Gray
+                    };
+                    let status_text = if slot.is_processing { "aktiv" } else { "frei" };
+                    let dot = if slot.is_processing { "●" } else { "○" };
+                    let (bar, context) = match (slot.n_prompt_tokens, slot.n_ctx) {
+                        (Some(used), Some(total)) => {
+                            let ratio = if total == 0 {
+                                0.0
+                            } else {
+                                used.min(total) as f64 / total as f64
+                            };
+                            let filled = (ratio * bar_width as f64).round() as usize;
+                            (
+                                format!(
+                                    "[{}{}]",
+                                    "█".repeat(filled),
+                                    "░".repeat(bar_width - filled)
+                                ),
+                                format!("{used}/{total}"),
+                            )
+                        }
+                        _ => (
+                            format!("[{}]", "░".repeat(bar_width)),
+                            format!(
+                                "{}/{}",
+                                format_opt_u64(slot.n_prompt_tokens),
+                                format_opt_u64(slot.n_ctx)
+                            ),
+                        ),
+                    };
+                    let decoded_label = if compact { "Gen." } else { "Generiert" };
+                    lines.push(Line::from(vec![
+                        Span::styled(dot, Style::new().fg(status_color)),
+                        Span::raw(" "),
+                        Span::styled(
+                            format!("Slot {:<2}", slot.id),
+                            Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::raw(" "),
+                        Span::styled(format!("{status_text:<5}"), Style::new().fg(status_color)),
+                        Span::raw("  Kontext "),
+                        Span::styled(bar, Style::new().fg(status_color)),
+                        Span::raw(format!(" {context}")),
+                        Span::styled(
+                            format!("  ·  {decoded_label} {}", format_opt_u64(slot.n_decoded)),
+                            Style::new().fg(Color::Gray),
+                        ),
+                    ]));
+                }
+            }
+            Err(error) => {
+                lines.push(
+                    Line::from(format!("Slots: nicht verfügbar: {error}"))
+                        .style(Style::new().fg(Color::Red)),
+                );
+            }
+        },
+    }
+
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 fn sanitize_cell(value: &str) -> String {
@@ -2776,6 +3835,10 @@ fn estimate_wrapped_lines(text: &str, width: usize) -> usize {
 mod tests {
     use super::*;
     use crate::app::FailureKind;
+    use crate::telemetry::{
+        HostTelemetry, MemoryTelemetry, ModelTelemetry, RouterMetrics, SlotTelemetry,
+        TelemetryBackend,
+    };
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use std::fs;
@@ -2816,6 +3879,51 @@ mod tests {
             state,
             failed: false,
             exit_code: None,
+        }
+    }
+
+    fn telemetry_sample() -> TelemetrySnapshot {
+        TelemetrySnapshot {
+            observed_at_unix: 100,
+            model: ModelTelemetry::Model {
+                id: "alpha".to_owned(),
+                state: ModelState::Loaded,
+                runtime_seconds: Some(65),
+                metrics: Ok(Box::new(RouterMetrics {
+                    prompt_tokens_per_second: Some(123.5),
+                    predicted_tokens_per_second: Some(45.25),
+                    requests_processing: Some(1),
+                    requests_deferred: Some(0),
+                    ..RouterMetrics::default()
+                })),
+                slots: Ok(vec![SlotTelemetry {
+                    id: 0,
+                    n_ctx: Some(32768),
+                    is_processing: true,
+                    n_prompt_tokens: Some(1200),
+                    n_prompt_tokens_processed: Some(1000),
+                    n_prompt_tokens_cache: Some(200),
+                    n_decoded: Some(55),
+                }]),
+            },
+            host: HostTelemetry {
+                cpu_percent: Some(12.5),
+                memory: Some(MemoryTelemetry {
+                    used_bytes: 8 * 1024 * 1024 * 1024,
+                    total_bytes: 16 * 1024 * 1024 * 1024,
+                }),
+                ..HostTelemetry::default()
+            },
+        }
+    }
+
+    struct FakeHostProbe {
+        value: HostTelemetry,
+    }
+
+    impl HostProbe for FakeHostProbe {
+        fn sample(&mut self) -> HostTelemetry {
+            self.value.clone()
         }
     }
 
@@ -3476,6 +4584,9 @@ mod tests {
         state.begin_operation(OperationKind::Unload, "alpha".to_owned());
         assert!(!state.auto_refresh_allowed());
         state.active_operation = None;
+        state.open_telemetry();
+        assert!(!state.auto_refresh_allowed());
+        state.close_telemetry();
         let seq = state.begin_refresh().expect("Refresh sollte startbar sein");
         assert!(!state.auto_refresh_allowed());
         state.handle_worker_event(WorkerEvent::Refresh {
@@ -3730,6 +4841,213 @@ mod tests {
         }
     }
 
+    impl TelemetryBackend for ScriptedBackend {
+        fn fetch_router_metrics(&self, _model_id: &str) -> Result<RouterMetrics, BackendError> {
+            Ok(RouterMetrics::default())
+        }
+
+        fn fetch_slots(&self, _model_id: &str) -> Result<Vec<SlotTelemetry>, BackendError> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn telemetry_dashboard_renders_at_minimum_size() {
+        let mut state = state_with(snapshot_ab());
+        state.open_telemetry();
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(telemetry_sample())),
+        });
+
+        let text = render(&mut state, 60, 22);
+        assert!(text.contains("Modell / Router"));
+        assert!(text.contains("alpha [loaded]"));
+        assert!(text.contains("Host"));
+        assert!(text.contains("CPU"));
+        assert!(text.contains("GPU"));
+        assert!(text.contains("Slots"));
+        assert!(text.contains("1-s-Aktualisierung"));
+        assert!(text.contains("Esc/t"));
+        assert!(text.contains("q"));
+    }
+
+    #[test]
+    fn telemetry_history_tracks_rounded_values_and_resets_on_open() {
+        let mut state = TuiState::new();
+        state.open_telemetry();
+        let mut sample = telemetry_sample();
+        sample.host.gpu = Some(crate::telemetry::GpuTelemetry {
+            name: "Test-GPU".to_owned(),
+            utilization_percent: Some(76.0),
+            memory_used_bytes: Some(9 * 1024 * 1024 * 1024),
+            memory_total_bytes: Some(11 * 1024 * 1024 * 1024),
+            temperature_c: None,
+            power_draw_w: None,
+            power_limit_w: None,
+            graphics_clock_mhz: None,
+        });
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(sample.clone())),
+        });
+        assert_eq!(state.telemetry_cpu_history, vec![Some(13)]);
+        assert_eq!(state.telemetry_gpu_history, vec![Some(76)]);
+        assert_eq!(state.telemetry_mem_history, vec![Some(50)]);
+        assert_eq!(state.telemetry_prompt_history, vec![Some(124)]);
+        assert_eq!(state.telemetry_gen_history, vec![Some(45)]);
+        assert_eq!(state.telemetry_vram_history, vec![Some(82)]);
+
+        for _ in 0..70 {
+            let seq = state
+                .begin_telemetry_refresh()
+                .expect("Telemetrie startbar");
+            state.handle_worker_event(WorkerEvent::Telemetry {
+                seq,
+                result: Ok(Box::new(sample.clone())),
+            });
+        }
+        assert_eq!(state.telemetry_cpu_history.len(), TELEMETRY_HISTORY_LEN);
+        assert_eq!(state.telemetry_gen_history.len(), TELEMETRY_HISTORY_LEN);
+
+        state.close_telemetry();
+        state.open_telemetry();
+        assert!(state.telemetry_cpu_history.is_empty());
+        assert!(state.telemetry_gpu_history.is_empty());
+        assert!(state.telemetry_mem_history.is_empty());
+        assert!(state.telemetry_prompt_history.is_empty());
+        assert!(state.telemetry_gen_history.is_empty());
+        assert!(state.telemetry_vram_history.is_empty());
+    }
+
+    #[test]
+    fn telemetry_view_toggles_with_t_and_escape_and_renders_without_countdown() {
+        let mut state = state_with(snapshot_ab());
+        assert!(state.begin_telemetry_refresh().is_none());
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('t'))),
+            UiAction::TelemetryRefresh
+        );
+        assert!(state.telemetry_open);
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        assert!(
+            state.begin_telemetry_refresh().is_none(),
+            "laufende Abfrage darf nicht überlappen"
+        );
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(telemetry_sample())),
+        });
+        assert!(!state.telemetry_refreshing);
+
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("Telemetrie"));
+        assert!(text.contains("Modell / Router"));
+        assert!(text.contains("alpha [loaded]"));
+        assert!(text.contains("Laufzeit: 1m 05s"));
+        assert!(text.contains("CPU  12.5 %"));
+        assert!(text.contains("Host"));
+        assert!(text.contains("GPU"));
+        assert!(text.contains("Slots"));
+        assert!(text.contains("1-s-Aktualisierung"));
+        assert!(!text.contains("vor "));
+        assert!(!text.contains("Countdown"));
+
+        assert_eq!(
+            state.handle_key(key(KeyCode::Char('r'))),
+            UiAction::TelemetryRefresh
+        );
+        assert_eq!(state.handle_key(key(KeyCode::Esc)), UiAction::None);
+        assert!(!state.telemetry_open);
+        assert_eq!(state.handle_key(key(KeyCode::Char('q'))), UiAction::Quit);
+    }
+
+    #[test]
+    fn telemetry_ignores_closed_and_stale_results_and_keeps_last_on_error() {
+        let mut state = state_with(snapshot_ab());
+        state.open_telemetry();
+        let stale = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.close_telemetry();
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq: stale,
+            result: Ok(Box::new(telemetry_sample())),
+        });
+        assert!(state.telemetry.is_none());
+
+        state.open_telemetry();
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(telemetry_sample())),
+        });
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Err(BackendError::Transport("Router weg".to_owned())),
+        });
+        assert!(state.telemetry.is_some());
+        assert_eq!(
+            state.telemetry_error.as_deref(),
+            Some("Verbindungsfehler: Router weg")
+        );
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("Aktualisierung fehlgeschlagen"));
+        assert!(text.contains("letzter Stand"));
+        assert!(text.contains("alpha [loaded]"));
+
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(telemetry_sample())),
+        });
+        assert!(state.telemetry_error.is_none());
+    }
+
+    #[test]
+    fn telemetry_worker_uses_fake_host_and_backend() {
+        let backend = Arc::new(ScriptedBackend::new(vec![snapshot_ab()]));
+        let (sender, receiver) = mpsc::channel();
+        let host = FakeHostProbe {
+            value: HostTelemetry {
+                cpu_percent: Some(12.5),
+                ..HostTelemetry::default()
+            },
+        };
+        spawn_telemetry_with_probe(backend, sender, 9, host).expect("Telemetrie-Worker");
+
+        let event = receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("Telemetrie-Ereignis");
+        match event {
+            WorkerEvent::Telemetry { seq, result } => {
+                assert_eq!(seq, 9);
+                let snapshot = result.expect("Momentaufnahme");
+                assert_eq!(snapshot.host.cpu_percent, Some(12.5));
+                assert!(matches!(
+                    snapshot.model,
+                    ModelTelemetry::Model { ref id, .. } if id == "alpha"
+                ));
+            }
+            _ => panic!("unerwartetes Ereignis"),
+        }
+    }
+
     #[test]
     fn refresh_worker_sends_snapshot_with_request_sequence() {
         let backend = Arc::new(ScriptedBackend::new(vec![snapshot_ab()]));
@@ -3790,6 +5108,7 @@ mod tests {
                     break result;
                 }
                 WorkerEvent::Refresh { .. } => panic!("unerwartetes Refresh-Ereignis"),
+                WorkerEvent::Telemetry { .. } => panic!("unerwartetes Telemetrie-Ereignis"),
             }
         };
 
@@ -3853,6 +5172,7 @@ mod tests {
                     break result;
                 }
                 WorkerEvent::Refresh { .. } => panic!("unerwartetes Refresh-Ereignis"),
+                WorkerEvent::Telemetry { .. } => panic!("unerwartetes Telemetrie-Ereignis"),
             }
         };
 

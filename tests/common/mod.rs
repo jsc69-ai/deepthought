@@ -223,6 +223,7 @@ pub struct StubResponse {
     pub content_type: String,
     pub body: String,
     pub delay: Duration,
+    pub headers: BTreeMap<String, String>,
 }
 
 impl StubResponse {
@@ -232,7 +233,23 @@ impl StubResponse {
             content_type: "application/json".to_owned(),
             body: body.into(),
             delay: Duration::ZERO,
+            headers: BTreeMap::new(),
         }
+    }
+
+    pub fn text(status: u16, body: impl Into<String>) -> Self {
+        Self {
+            status,
+            content_type: "text/plain; version=0.0.4".to_owned(),
+            body: body.into(),
+            delay: Duration::ZERO,
+            headers: BTreeMap::new(),
+        }
+    }
+
+    pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
+        self.headers.insert(name.to_owned(), value.into());
+        self
     }
 
     pub fn delayed(mut self, delay: Duration) -> Self {
@@ -391,12 +408,16 @@ fn write_response(mut stream: TcpStream, response: &StubResponse) -> std::io::Re
     let body = response.body.as_bytes();
     write!(
         stream,
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
         response.status,
         reason,
         response.content_type,
         body.len()
     )?;
+    for (name, value) in &response.headers {
+        write!(stream, "{name}: {value}\r\n")?;
+    }
+    write!(stream, "\r\n")?;
     stream.write_all(body)?;
     stream.flush()
 }

@@ -18,6 +18,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::app::{BackendError, ModelEntry, ModelState, RouterBackend, Snapshot};
+use crate::telemetry::{
+    RouterMetrics, SlotTelemetry, TelemetryBackend, parse_prometheus_metrics, parse_slots_json,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouterInitError(String);
@@ -132,6 +135,28 @@ impl HttpRouter {
         Ok(())
     }
 
+    fn get_text_for_model(
+        &self,
+        path: &str,
+        model_id: &str,
+    ) -> Result<(String, Option<u64>), BackendError> {
+        let mut url = self.endpoint(path)?;
+        url.query_pairs_mut().append_pair("model", model_id);
+        let response = self
+            .client
+            .get(url)
+            .bearer_auth(&self.api_key)
+            .send()
+            .map_err(map_reqwest)?;
+        let process_start_unix = response
+            .headers()
+            .get("process-start-time-unix")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        let body = self.read_success_body(response)?;
+        Ok((body, process_start_unix))
+    }
+
     /// Liest die Antwort und entfernt den API-Key vorsorglich aus Fehlermeldungen.
     fn read_success_body(&self, response: Response) -> Result<String, BackendError> {
         match read_success_body(response) {
@@ -189,6 +214,18 @@ impl RouterBackend for HttpRouter {
 
     fn unload_model(&self, model_id: &str) -> Result<(), BackendError> {
         self.post_model("/models/unload", model_id)
+    }
+}
+
+impl TelemetryBackend for HttpRouter {
+    fn fetch_router_metrics(&self, model_id: &str) -> Result<RouterMetrics, BackendError> {
+        let (body, process_start_unix) = self.get_text_for_model("/metrics", model_id)?;
+        parse_prometheus_metrics(&body, process_start_unix).map_err(BackendError::Protocol)
+    }
+
+    fn fetch_slots(&self, model_id: &str) -> Result<Vec<SlotTelemetry>, BackendError> {
+        let (body, _) = self.get_text_for_model("/slots", model_id)?;
+        parse_slots_json(&body).map_err(BackendError::Protocol)
     }
 }
 

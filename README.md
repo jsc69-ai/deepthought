@@ -5,7 +5,7 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Routers **DeepThought**
 Bedarf: ein Bibliothekskern mit dünnem CLI, kein Verwaltungsdienst, kein
 Webfrontend und kein Proxy.
 
-**Stand:** Meilensteine 1 bis 5 sind umgesetzt. Am echten Router geprüft sind
+**Stand:** Meilensteine 1 bis 6 sind umgesetzt. Am echten Router geprüft sind
 `deepthought status`, `deepthought switch <MODELL>`, das bestätigte Entladen
 mit `deepthought unload <MODELL>`, die interaktive SSH-TUI `deepthought tui`
 (`ratatui`, mit Modellliste, Lade-/Entlade-Schaltflächen, Maus- und
@@ -15,8 +15,12 @@ Tool-Konfigurationsdatei mit API-Key und Pfaden (`deepthought config`;
 models ...` und `deepthought opencode ...` (Meilenstein 4) sowie die
 Parameteranzeige und -bearbeitung in der TUI (Meilenstein 5) sind umgesetzt,
 automatisiert geprüft und vom Nutzer getestet und freigegeben.
-Einzelheiten zur Abnahme stehen in [docs/abnahme.md](docs/abnahme.md).
-Telemetrie ist ein späterer Meilenstein.
+`deepthought telemetry` und die Telemetrie-Ansicht der TUI (Meilenstein 6)
+sind umgesetzt, automatisiert geprüft und am 20.12.2026 live am echten Router
+gelesen worden (mit `--metrics` und `--slots`). Die Modell-Laufzeit bleibt
+dabei `unbekannt`, weil der Build b12977 im Header `Process-Start-Time-Unix`
+einen Mikrosekunden-Zeitstempel statt Unix-Sekunden liefert. Einzelheiten zur
+Abnahme stehen in [docs/abnahme.md](docs/abnahme.md).
 
 ## Sicherheits- und Verhaltensregeln
 
@@ -86,6 +90,7 @@ Das Binary liegt danach unter `target/release/deepthought`.
 deepthought [OPTIONEN] status
 deepthought [OPTIONEN] switch <MODELL>
 deepthought [OPTIONEN] unload <MODELL>
+deepthought [OPTIONEN] telemetry
 deepthought [OPTIONEN] tui
 deepthought [OPTIONEN] config
 deepthought [OPTIONEN] models <show|get|set|unset> ...
@@ -117,6 +122,9 @@ deepthought --api-key-file /etc/llm/llama.env switch qwen3-8b
 
 # Geladenes Modell bestätigt entladen
 deepthought --api-key-file /etc/llm/llama.env unload qwen3-8b
+
+# Telemetrie-Momentaufnahme (Router und lokaler Host, nur lesend)
+deepthought --api-key-file /etc/llm/llama.env telemetry
 
 # Interaktive TUI (benötigt stdin und stdout an einem Terminal, z. B. per SSH)
 deepthought --api-key-file /etc/llm/llama.env tui
@@ -273,6 +281,45 @@ Entlade-Schritt von `switch`:
    anderen aktiven Modell: Exitcode `5` mit Phase und zuletzt bestätigtem
    Zustand. Erfolg wird nur bei bestätigter Entladung gemeldet.
 
+### `telemetry`
+
+Gibt eine einmalige Momentaufnahme der Router- und Host-Telemetrie als Text
+aus. Das Kommando ist ausschließlich lesend und verändert weder Modelle noch
+Dateien; es speichert keine Verlaufsdaten und besitzt bewusst keine
+Schleifen-, Verlaufs- oder JSON-Ausgabeoption. Es wird nur der laufende
+Moment erfasst.
+
+- **Router:** `GET /models` bestimmt den aktiven Bestand. Bei genau einem
+  aktiven Modell werden `GET /metrics?model=<ID>` (Prometheus-Text inklusive
+  `Process-Start-Time-Unix` für die Laufzeit) und `GET /slots?model=<ID>`
+  abgefragt. Die Laufzeit bleibt `unbekannt`, wenn der Headerwert keine
+  Unix-Sekunden in der Vergangenheit enthält; der Build b12977 liefert dort
+  einen Mikrosekunden-Zeitstempel. Bei keinem aktiven Modell erscheint „Kein
+  Modell geladen“; bei mehreren aktiven Modellen wird die Mehrdeutigkeit
+  ausdrücklich genannt und auf eine geratene Abfrage verzichtet.
+- **Host:** Die Werte stammen von dem Rechner, auf dem das Werkzeug läuft:
+  CPU-Auslastung und Load Average aus `/proc`, RAM und Swap aus
+  `/proc/meminfo` sowie GPU-Auslastung, VRAM, Temperatur, Leistung und Takt
+  über `nvidia-smi`. Fehlt `nvidia-smi` oder eine andere Quelle, werden die
+  übrigen Werte weiterhin angezeigt und der Ausfall wird je Bereich
+  ausgewiesen.
+- **Optionale Router-Endpunkte:** Ist `/metrics` oder `/slots` am Router nicht
+  aktiviert oder schlägt die Abfrage fehl, wird nur dieser Bereich als „nicht
+  verfügbar“ gemeldet; die übrige Momentaufnahme bleibt sichtbar. Exitcode
+  `0` gilt, sobald `/models` erfolgreich gelesen wurde. Ist der Router-Status
+  unbekannt, endet das Kommando mit Exitcode `3` und einer Meldung auf
+  `stderr`.
+- **Darstellung:** Die Textausgabe nutzt Unicode-Balkenanzeigen für CPU, RAM,
+  Swap, GPU-Auslastung und VRAM. An einem interaktiven Terminal werden die
+  Abschnitte und Balken zusätzlich farbig hervorgehoben (grün/gelb/rot je nach
+  Auslastung); bei umgeleiteter Ausgabe, `NO_COLOR` oder `TERM=dumb` bleibt die
+  Ausgabe ohne ANSI-Steuercodes. Es gibt weiterhin keine Verlaufsdaten, keine
+  Schleife und kein JSON.
+- **Sicherheit:** Der API-Key wird nur im `Authorization`-Header verwendet und
+  erscheint nicht in Ausgaben oder Fehlermeldungen. Prompt- und
+  Generierungstexte aus `/slots` werden nicht ausgewertet oder angezeigt;
+  übernommen werden ausschließlich numerische Metrikfelder.
+
 ### `tui`
 
 Startet eine interaktive Terminal-Oberfläche für denselben Bestand, dieselben
@@ -313,7 +360,25 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
 - Feste Hinweis- und Hilfstexte (insbesondere die Fußzeile) werden in hellem
   Weiß beziehungsweise hellem Grau statt dunkelgrau dargestellt.
 - `r` oder `F5` aktualisiert Router-Status und Konfigurationsdateien sofort,
-  `q`/`Esc` beendet (außer während eines laufenden Vorgangs oder Dialogs).
+  `t` öffnet die Telemetrie-Ansicht, `q`/`Esc` beendet (außer während eines
+  laufenden Vorgangs oder Dialogs).
+- Die Telemetrie-Ansicht (`t`) zeigt dieselbe Momentaufnahme aus Router- und
+  Host-Werten wie `deepthought telemetry`, jedoch als grafisches Dashboard im
+  Stil von `btop`: farbige, umrandete Bereiche für Modell/Router, Host, GPU und
+  Slots mit Balkenanzeigen für CPU, RAM, Swap, GPU-Auslastung, VRAM und
+  Slot-Kontext sowie Sparklines für CPU, RAM, GPU, VRAM und Prompt-/
+  Generierungsdurchsatz der letzten 60 Sekunden. Die Sparkline-Verläufe
+  existieren nur im Speicher der laufenden Ansicht und werden beim Öffnen
+  zurückgesetzt; es werden keine Verlaufsdaten persistiert. Auf schmalen oder
+  niedrigen Terminals wechselt das Layout in eine kompakte Anordnung mit
+  kürzeren Beschriftungen. Ein Statusfeld oben zeigt `LIVE`, `LÄDT` oder
+  `FEHLER`. Beim Öffnen wird sofort eine erste Probe gestartet und danach ohne
+  Überlappung im Abstand von einer Sekunde aktualisiert; es gibt keine
+  Countdown-Anzeige. `r`/`F5` löst eine sofortige Aktualisierung aus,
+  `t`/`Esc` schließt die Ansicht wieder, `q` beendet die TUI. Schlägt eine
+  Aktualisierung fehl, bleibt der letzte Stand sichtbar und der Fehler wird
+  ausgewiesen. Während eines Modellwechsels oder Entladens ist die Ansicht
+  geschlossen und startet keine Abfragen.
 - Jede Aktion öffnet zuerst einen Bestätigungsdialog mit Ziel, Zustand und
   geplanter Aktion. `y`/`Enter` startet den Wechsel beziehungsweise das
   Entladen, `n`/`Esc` bricht ohne Änderung ab. Erst diese ausdrückliche
@@ -346,9 +411,9 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
 
 | Code | Bedeutung |
 | --- | --- |
-| `0` | Erfolg (Status gelesen, Wechsel/Entladen bestätigt, Ziel bereits geladen oder Modell nicht geladen) |
+| `0` | Erfolg (Status gelesen, Telemetrie gelesen, Wechsel/Entladen bestätigt, Ziel bereits geladen oder Modell nicht geladen) |
 | `2` | Ungültige Argumente oder Konfiguration (z. B. fehlender API-Key, ungültige URL) |
-| `3` | Status unbekannt (einschließlich unbekannter Modellzustände) |
+| `3` | Status unbekannt (einschließlich unbekannter Modellzustände oder nicht erreichbarer Telemetrie-Status) |
 | `4` | Zielmodell unbekannt oder mehrdeutig |
 | `5` | Modellwechsel/Entladen nicht bestätigt bzw. ungültiger Ausgangszustand |
 | `6` | Ein eigener Modellwechsel läuft bereits |
@@ -370,6 +435,17 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
   wenn der Zielzustand erreicht ist. Deshalb wird anschließend bestätigt.
 - Alle drei Endpunkte verlangen `Authorization: Bearer ...`; `/health` und UI
   sind öffentlich.
+- Für die Telemetrie liefert `GET /metrics?model=<ID>` Prometheus-Text mit den
+  ungelabelten `llamacpp:`-Metriken (u. a. `prompt_tokens_seconds`,
+  `predicted_tokens_seconds`, `requests_processing`, `requests_deferred`,
+  `n_busy_slots_per_decode`, Token-Zähler und `n_tokens_max`) und im Header
+  `Process-Start-Time-Unix` die Startzeit des Modellprozesses. `GET
+  /slots?model=<ID>` liefert JSON mit numerischen Slot-Feldern (`id`, `n_ctx`,
+  `is_processing`, `n_prompt_tokens`, `n_prompt_tokens_processed`,
+  `n_prompt_tokens_cache`, `next_token[].n_decoded`); Prompt- und
+  Generierungstexte werden ignoriert. Beide Endpunkte setzen eine laufende
+  Modellinstanz und die Router-Optionen `--metrics` beziehungsweise `--slots`
+  voraus.
 - Der Router erzwingt ohne weitere Konfiguration nicht zwingend ein einzelnes
   Modell (`models_max`). Das Werkzeug prüft die Ein-Modell-Invariante deshalb
   selbst und verändert bei mehreren aktiven Modellen nichts.
@@ -386,12 +462,13 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | `src/opencode.rs` | JSONC-Lesen/-Bearbeiten über den CST (`jsonc-parser`), JSON-Pointer, Typinterpretation und Maskierung sensibler Felder |
 | `src/cli.rs` | Argumente, API-Key-Quelle, gemeinsame Statusformatierung und Exitcodes |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
-| `src/tui.rs` | `ratatui`-Oberfläche mit Modellliste, Aktionsschaltflächen und Parameterbereichen, Zustandsmaschine, Hintergrund-Worker für Status/Wechsel/Entladen und Terminal-Ereignisschleife |
+| `src/tui.rs` | `ratatui`-Oberfläche mit Modellliste, Aktionsschaltflächen, Parameterbereichen und Telemetrie-Ansicht, Zustandsmaschine, Hintergrund-Worker für Status/Telemetrie/Wechsel/Entladen und Terminal-Ereignisschleife |
+| `src/telemetry.rs` | Lesende Telemetrie: Abfrage von Router-Metriken und Slots, lokale Host-Werte (`/proc`, `nvidia-smi`), Parser sowie Textformatierung mit Balkenanzeigen und optionaler ANSI-Farbe für das CLI; die TUI rendert dieselbe Momentaufnahme als grafisches Dashboard |
 | `src/main.rs` | Dünner Einstieg |
 | `config.example.toml` | Eingecheckte, schlüsselfreie Vorlage für die lokale Tool-Konfiguration |
 
-Das Modul `telemetry` wird erst angelegt, wenn die Funktion umgesetzt wird. TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik
-(`app`) wie das CLI.
+TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik
+(`app`) und denselben Telemetrie-Collector wie das CLI.
 
 ## Tests
 
@@ -406,11 +483,18 @@ und benötigen keine Zugangsdaten:
   Modellen und Mehrfachzuständen.
 - `tests/router_tests.rs`: HTTP-Vertrag gegen lokale Stubs inklusive Pfaden,
   Methoden, JSON-Körpern, Bearer-Header, Fehlerabbildung, Timeout, ungültiger
-  Antworten und Redaktion des API-Keys.
+  Antworten, Redaktion des API-Keys sowie `/metrics?model=...` mit
+  `Process-Start-Time-Unix` und `/slots?model=...`.
 - `tests/cli_tests.rs`: End-to-End-Aufrufe des Binaries mit synthetischem
   Router, API-Key-Datei, Exitcodes, Ausgabe, eigener Wechselsperre,
   Nicht-Terminal-Prüfung der TUI sowie `models`-/`opencode`-Bearbeitung mit
-  synthetischen Dateien (Format-/Rechteerhalt, Maskierung, `--stdin`).
+  synthetischen Dateien (Format-/Rechteerhalt, Maskierung, `--stdin`) und
+  `telemetry` inklusive Host-Werten, fehlendem `nvidia-smi`, nicht verfügbaren
+  Router-Endpunkten, keinem/mehreren aktiven Modellen und Statusfehler.
+- Unit-Tests in `src/telemetry.rs`: Prometheus- und Slot-Parser (ohne
+  Prompt-/Generierungstexte), `/proc`-Parser, `nvidia-smi`-Zeilenparser,
+  Collector mit injizierter Host-Probe sowie Formatierung mit Balkenanzeigen,
+  optionaler ANSI-Farbe und für genau ein, kein oder mehrere aktive Modelle.
 - Unit-Tests in `src/models_ini.rs`, `src/opencode.rs` und `src/edit.rs`:
   INI-Grammatik und Sektionen, JSONC-Pointer und CST-Erhalt, Maskierung und
   Erkennung sensibler Schlüssel.
@@ -420,17 +504,15 @@ und benötigen keine Zugangsdaten:
   des zusammengeführten Fensters mit `TestBackend` inklusive heller Fußzeile
   und Scrollbar bei überlaufenden Listen inklusive Klick- und Ziehbedienung,
   Filterung der Parameter nach ausgewähltem Modell, Maskierung, Bearbeiten mit
-  Bestätigung sowie Hintergrund-Worker für Status, Wechsel und Entladen mit
-  Fake-Backend.
+  Bestätigung, grafische Telemetrie-Ansicht per `t`/`Esc` mit Balken,
+  Sparkline-Verlauf (im Speicher, beim Öffnen zurückgesetzt), Mindestgröße
+  60×22, 1-s-Aktualisierung ohne Countdown sowie Hintergrund-Worker für Status,
+  Telemetrie, Wechsel und Entladen mit Fake-Backend.
 - Unit-Tests in `src/lock.rs`: gegenseitiger Ausschluss, Freigabe und private
   Dateirechte.
 - Unit-Tests in `src/config.rs` und CLI-Tests: Konfigurationsdatei, Vorlage
   ohne aktiven Schlüssel, absolute/relative/`~/`-Pfade, API-Key-Reihenfolge,
   Rechteprüfung und Fehlerausgaben ohne Schlüsselinhalt.
-
-## Später geplante Meilensteine
-
-- **Telemetrie** (z. B. Auslastung, Speicher, Laufzeit) ohne dauerhaften Dienst.
 
 ## Abnahme
 

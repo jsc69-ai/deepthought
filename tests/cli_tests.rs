@@ -1152,3 +1152,158 @@ fn config_with_api_key_rejects_open_permissions() {
     assert!(!err.contains(TEST_KEY));
     assert!(!stdout(&output).contains(TEST_KEY));
 }
+
+#[test]
+fn telemetry_prints_router_and_host_snapshot_without_secrets() {
+    let metrics_body = "\
+llamacpp:prompt_tokens_seconds 123.5\n\
+llamacpp:predicted_tokens_seconds 45.25\n\
+llamacpp:requests_processing 1\n\
+llamacpp:requests_deferred 2\n\
+llamacpp:n_busy_slots_per_decode 0.75\n\
+llamacpp:prompt_tokens_total 1000\n\
+llamacpp:prompt_tokens_cached_total 200\n\
+llamacpp:tokens_predicted_total 500\n\
+llamacpp:n_decode_total 42\n\
+llamacpp:n_tokens_max 4096\n";
+    let slots_body = r#"[{"id":0,"n_ctx":32768,"is_processing":true,"n_prompt_tokens":1200,
+        "n_prompt_tokens_processed":1000,"n_prompt_tokens_cache":200,
+        "next_token":[{"n_decoded":55}],"prompt":"geheimer Prompt","generated":"geheime Antwort"}]"#;
+    let stub = StubServer::start(vec![
+        StubResponse::json(200, models(&model("qwen-test", "loaded"))),
+        StubResponse::text(200, metrics_body),
+        StubResponse::json(200, slots_body),
+    ]);
+    let mut cmd = command(&stub.base_url());
+    cmd.env("LLAMA_API_KEY", TEST_KEY);
+    cmd.env("PATH", "/nonexistent");
+    cmd.arg("telemetry");
+
+    let output = output_of(cmd);
+    assert_eq!(output.status.code(), Some(0));
+    let out = stdout(&output);
+    assert!(out.contains("qwen-test [loaded]"));
+    assert!(out.contains("Anfragen: 1 aktiv, 2 wartend"));
+    assert!(out.contains("Durchsatz: Prompt 123.5 tok/s · Generierung 45.2 tok/s"));
+    assert!(out.contains("Slots: 1/1 aktiv"));
+    assert!(out.contains("Slot 0: aktiv · Kontext 1200/32768 · Generiert 55"));
+    assert!(out.contains("Host"));
+    assert!(out.contains("CPU   ["));
+    assert!(out.contains("RAM   ["));
+    assert!(out.contains("GPU   nicht verfügbar"));
+    assert!(out.contains('█'));
+    assert!(!out.contains('\x1b'), "Pipe-Ausgabe bleibt ohne ANSI");
+    assert!(!out.contains(TEST_KEY));
+    assert!(!out.contains("geheimer Prompt"));
+    assert!(!out.contains("geheime Antwort"));
+    assert_eq!(stderr(&output), "");
+
+    let requests = stub.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0].path, "/models");
+    assert_eq!(requests[1].path, "/metrics?model=qwen-test");
+    assert_eq!(requests[2].path, "/slots?model=qwen-test");
+    for request in requests {
+        assert_eq!(request.method, "GET");
+        assert_eq!(
+            request.header("authorization"),
+            Some("Bearer synthetic-secret-key")
+        );
+    }
+}
+
+#[test]
+fn telemetry_reports_unavailable_router_metrics_but_keeps_host_values() {
+    let stub = StubServer::start(vec![
+        StubResponse::json(200, models(&model("qwen-test", "loaded"))),
+        StubResponse::json(
+            501,
+            r#"{"error":{"message":"Start it with --metrics","code":501}}"#,
+        ),
+        StubResponse::json(
+            501,
+            r#"{"error":{"message":"Start it with --slots","code":501}}"#,
+        ),
+    ]);
+    let mut cmd = command(&stub.base_url());
+    cmd.env("LLAMA_API_KEY", TEST_KEY);
+    cmd.env("PATH", "/nonexistent");
+    cmd.arg("telemetry");
+
+    let output = output_of(cmd);
+    assert_eq!(output.status.code(), Some(0));
+    let out = stdout(&output);
+    assert!(out.contains("Router-Metriken: nicht verfügbar: HTTP 501"));
+    assert!(out.contains("Slots: nicht verfügbar: HTTP 501"));
+    assert!(out.contains("Host"));
+    assert!(!out.contains(TEST_KEY));
+}
+
+#[test]
+fn telemetry_exits_with_status_unknown_when_models_endpoint_fails() {
+    let stub = StubServer::start(vec![StubResponse::json(
+        500,
+        r#"{"error":{"message":"Router defekt","code":500}}"#,
+    )]);
+    let mut cmd = command(&stub.base_url());
+    cmd.env("LLAMA_API_KEY", TEST_KEY);
+    cmd.env("PATH", "/nonexistent");
+    cmd.arg("telemetry");
+
+    let output = output_of(cmd);
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(stdout(&output), "");
+    let err = stderr(&output);
+    assert!(err.contains("Status unbekannt"));
+    assert!(err.contains("HTTP 500"));
+    assert!(!err.contains(TEST_KEY));
+}
+
+#[test]
+fn telemetry_without_loaded_model_reports_no_model_and_host_values() {
+    let stub = StubServer::start(vec![StubResponse::json(
+        200,
+        models(&model("qwen-test", "unloaded")),
+    )]);
+    let mut cmd = command(&stub.base_url());
+    cmd.env("LLAMA_API_KEY", TEST_KEY);
+    cmd.env("PATH", "/nonexistent");
+    cmd.arg("telemetry");
+
+    let output = output_of(cmd);
+    assert_eq!(output.status.code(), Some(0));
+    let out = stdout(&output);
+    assert!(out.contains("Kein Modell geladen."));
+    assert!(out.contains("Host"));
+    assert!(out.contains("CPU   ["));
+    assert!(out.contains("RAM   ["));
+    let requests = stub.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/models");
+}
+
+#[test]
+fn telemetry_with_multiple_active_models_reports_ambiguity_without_guessing() {
+    let stub = StubServer::start(vec![StubResponse::json(
+        200,
+        models(&format!(
+            "{},{}",
+            model("qwen-test", "loaded"),
+            model("llama-test", "sleeping")
+        )),
+    )]);
+    let mut cmd = command(&stub.base_url());
+    cmd.env("LLAMA_API_KEY", TEST_KEY);
+    cmd.env("PATH", "/nonexistent");
+    cmd.arg("telemetry");
+
+    let output = output_of(cmd);
+    assert_eq!(output.status.code(), Some(0));
+    let out = stdout(&output);
+    assert!(out.contains("Mehrere Modelle aktiv: qwen-test, llama-test"));
+    assert!(out.contains("nicht abgefragt"));
+    assert!(out.contains("Host"));
+    let requests = stub.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/models");
+}

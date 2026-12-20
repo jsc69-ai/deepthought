@@ -5,6 +5,7 @@ use std::time::Duration;
 use common::{StubResponse, StubServer};
 use deepthought::app::{BackendError, ModelState, RouterBackend};
 use deepthought::router::HttpRouter;
+use deepthought::telemetry::TelemetryBackend;
 
 const TEST_KEY: &str = "synthetic-secret-key";
 
@@ -212,6 +213,7 @@ fn non_json_error_body_reduces_to_status_code() {
         content_type: "text/html".to_owned(),
         body: "<html>geheime-seite</html>".to_owned(),
         delay: Duration::ZERO,
+        headers: std::collections::BTreeMap::new(),
     }]);
     let client = router(&stub.base_url(), Duration::from_secs(1));
 
@@ -350,4 +352,78 @@ fn invalid_configuration_is_rejected_without_echoing_secrets() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn telemetry_endpoints_encode_model_query_and_parse_metrics_slots() {
+    let metrics_body = "\
+# TYPE llamacpp:prompt_tokens_seconds gauge\n\
+llamacpp:prompt_tokens_seconds 120.5\n\
+llamacpp:predicted_tokens_seconds 44.25\n\
+llamacpp:requests_processing 1\n\
+llamacpp:requests_deferred 0\n\
+llamacpp:n_busy_slots_per_decode 0.5\n\
+llamacpp:prompt_tokens_total 1000\n\
+llamacpp:prompt_tokens_cached_total 200\n\
+llamacpp:tokens_predicted_total 500\n\
+llamacpp:n_decode_total 42\n\
+llamacpp:n_tokens_max 4096\n";
+    let slots_body = r#"[
+        {"id":0,"n_ctx":32768,"is_processing":true,"n_prompt_tokens":1200,
+         "n_prompt_tokens_processed":1000,"n_prompt_tokens_cache":200,
+         "next_token":[{"n_decoded":55}],
+         "prompt":"darf nicht ausgewertet werden","generated":"ebenso wenig"}
+    ]"#;
+    let stub = StubServer::start(vec![
+        StubResponse::text(200, metrics_body).header("Process-Start-Time-Unix", "1700000000"),
+        StubResponse::json(200, slots_body),
+    ]);
+    let client = router(&stub.base_url(), Duration::from_secs(1));
+
+    let metrics = client
+        .fetch_router_metrics("qwen/test")
+        .expect("Metriken sollten lesbar sein");
+    assert_eq!(metrics.prompt_tokens_per_second, Some(120.5));
+    assert_eq!(metrics.requests_processing, Some(1));
+    assert_eq!(metrics.max_sequence_tokens, Some(4096));
+    assert_eq!(metrics.process_start_unix, Some(1_700_000_000));
+
+    let slots = client.fetch_slots("qwen/test").expect("Slots lesbar");
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].id, 0);
+    assert!(slots[0].is_processing);
+    assert_eq!(slots[0].n_decoded, Some(55));
+
+    let requests = stub.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].path, "/metrics?model=qwen%2Ftest");
+    assert_eq!(
+        requests[0].header("authorization"),
+        Some("Bearer synthetic-secret-key")
+    );
+    assert_eq!(requests[1].method, "GET");
+    assert_eq!(requests[1].path, "/slots?model=qwen%2Ftest");
+    assert_eq!(
+        requests[1].header("authorization"),
+        Some("Bearer synthetic-secret-key")
+    );
+}
+
+#[test]
+fn telemetry_endpoint_errors_are_mapped_and_redact_key() {
+    let stub = StubServer::start(vec![StubResponse::json(
+        501,
+        r#"{"error":{"message":"nicht unterstützt synthetic-secret-key","code":501}}"#,
+    )]);
+    let client = router(&stub.base_url(), Duration::from_secs(1));
+
+    let error = client
+        .fetch_router_metrics("alpha")
+        .expect_err("501 muss ein Fehler sein");
+    let rendered = error.to_string();
+    assert!(rendered.contains("HTTP 501"));
+    assert!(rendered.contains("[redacted]"));
+    assert!(!rendered.contains(TEST_KEY));
+    assert_eq!(stub.requests()[0].path, "/metrics?model=alpha");
 }

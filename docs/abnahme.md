@@ -1,4 +1,4 @@
-# Abnahme – Meilensteine 1 bis 5
+# Abnahme – Meilensteine 1 bis 6
 
 Diese Abnahme wird nur nach ausdrücklicher Freigabe durchgeführt. Automatisierte
 Tests (`cargo test`) benötigen weder GPU noch echten Router und sind separat
@@ -9,7 +9,7 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
 ## Stand der Abnahme (19.12.2026)
 
 - **Automatisierte Prüfung:** `cargo fmt --check`,
-  `cargo clippy --all-targets -- -D warnings`, `cargo test` (155 Tests) und
+  `cargo clippy --all-targets -- -D warnings`, `cargo test` (175 Tests) und
   `cargo build --release` erfolgreich; Tests nutzen ausschließlich Fakes,
   lokale synthetische Stubs und synthetische Temporärdateien.
 - **Milestone 1 (CLI):** Am echten Router erfolgreich geprüft: `status`,
@@ -42,8 +42,17 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
   Ablehnung bei extern geänderter Datei, Mausbedienung und Scrollbars). Vom
   Nutzer getestet und am 19.12.2026 ausdrücklich freigegeben; die Live-Abnahme
   ist damit abgeschlossen.
-- **Nutzerabnahme:** Der Nutzer hat die Änderungen am 19.12.2026 getestet und
-  freigegeben.
+- **Milestone 6 (Telemetrie):** umgesetzt und automatisiert geprüft
+  (`deepthought telemetry` als einmalige Text-Momentaufnahme mit Balken und
+  optionaler ANSI-Farbe, grafische `btop`-artige Telemetrie-Ansicht der TUI per
+  `t` mit Balken, Sparklines der letzten 60 s im Speicher, sofortiger erster
+  Probe und 1-s-Aktualisierung ohne Überlappung/Countdown, Router- und
+  Host-Werte, optionale Fehler je Bereich, kein Modell/mehrere Modelle, keine
+  Prompt-/Generierungstexte und keine Secrets in Ausgaben/Fehlern). Am
+  20.12.2026 live am echten Router gelesen (siehe Abschnitt 7); eine förmliche
+  Nutzerfreigabe steht noch aus.
+- **Nutzerabnahme:** Der Nutzer hat die Änderungen der Meilensteine 1 bis 5 am
+  19.12.2026 getestet und freigegeben.
 - Noch nicht live geprüft (nur automatisiert bzw. optionale Abnahmeschritte):
   Fehler- und Timeout-Pfade gegen den echten Dienst sowie die weiteren
   optionalen TUI-/Konfigurationsprüfpunkte unten. Zustandsändernde Aufrufe und
@@ -289,7 +298,69 @@ Erwartung:
   separater Freigabe) ist ein eigener Abnahmeschritt; ein Neustart des Routers
   gehört nicht dazu.
 
-## 7. Abschluss
+## 7. Telemetrie-Abnahme (lesend, keine Zustandsänderung)
+
+Die Telemetrie ist ausschließlich lesend. Sie fragt `GET /models`, bei genau
+einem aktiven Modell zusätzlich `GET /metrics?model=<ID>` und
+`GET /slots?model=<ID>` ab und liest lokale Systemwerte (`/proc`,
+`nvidia-smi`). Sie ändert keine Modelle und schreibt keine Dateien; Verlaufs-
+daten werden nicht dauerhaft gespeichert (die TUI hält Sparklines nur im
+Speicher der laufenden Ansicht).
+
+```bash
+deepthought --api-key-file /etc/llm/llama.env telemetry
+deepthought --api-key-file /etc/llm/llama.env tui   # danach t drücken
+```
+
+Erwartung:
+
+- `deepthought telemetry` gibt eine einmalige deutsche Text-Momentaufnahme mit
+  Abschnitten `Modell` und `Host` sowie Unicode-Balkenanzeigen für CPU, RAM,
+  Swap, GPU und VRAM aus und beendet mit Exitcode `0`, sobald `/models`
+  erfolgreich gelesen wurde. Am Terminal sind die Balken farbig (rot/gelb/grün
+  nach Auslastung); in einer Pipe oder mit `NO_COLOR`/`TERM=dumb` erscheinen
+  keine ANSI-Codes.
+- Bei genau einem aktiven Modell erscheinen Modell-ID, Zustand, Laufzeit aus
+  `Process-Start-Time-Unix`, Router-Metriken (Anfragen, Durchsatz, Tokens) und
+  Slot-Zahlen; Prompt- und Generierungstexte aus `/slots` tauchen nirgends
+  auf.
+- Kein Modell geladen: Ausgabe nennt „Kein Modell geladen.“ und zeigt
+  weiterhin die Host-Werte. Mehrere aktive Modelle: Ausgabe nennt sie
+  ausdrücklich und fragt `/metrics` beziehungsweise `/slots` nicht ab.
+- Host: CPU, Load Average, RAM, Swap und GPU-Werte des ausführenden Rechners
+  erscheinen; fehlt `nvidia-smi`, werden die übrigen Werte weiterhin angezeigt
+  und die GPU als nicht verfügbar gemeldet. Ist `/metrics` oder `/slots` am
+  Router nicht aktiviert (`--metrics`/`--slots`), wird nur der jeweilige
+  Bereich als nicht verfügbar ausgewiesen; Exitcode bleibt `0`.
+- Ist `/models` nicht erreichbar oder ungültig, erscheint `Status unbekannt:`
+  auf `stderr`, Exitcode `3`, und der API-Key taucht nicht auf.
+- In der TUI öffnet `t` die eigene grafische Telemetrie-Ansicht mit farbigen
+  Bereichen, Balkenanzeigen und Sparklines (CPU, RAM, GPU, VRAM, Prompt-/
+  Generierungsdurchsatz; letzte 60 s nur im Speicher, beim Öffnen
+  zurückgesetzt). Beim Öffnen startet sofort eine erste Probe; danach
+  aktualisiert die Ansicht etwa jede Sekunde ohne überlappende Abfragen und
+  ohne Countdown-Anzeige. `r`/`F5` aktualisiert sofort, `t`/`Esc` schließt die
+  Ansicht, `q` beendet die TUI. Auf kleinen Terminals (ab 60×22) wechselt das
+  Layout in eine kompakte Anordnung. Bei einem Aktualisierungsfehler bleibt der
+  letzte Stand sichtbar, der Status zeigt `FEHLER` und der Fehler wird
+  angezeigt.
+- Während eines Modellwechsels oder Entladens bleibt die Telemetrie-Ansicht
+  geschlossen; Telemetrie löst keine Zustandsänderung aus und verwendet
+  dieselbe API-Key-Quelle wie die übrigen Befehle.
+
+### Ergebnis der Live-Prüfung am 20.12.2026
+
+Der Router wurde mit `--metrics` neu gestartet (das genutzte `--slots` war
+bereits aktiv). `deepthought telemetry` las anschließend `/models`, `/metrics`
+und `/slots` sowie die Host-Werte und endete mit Exitcode `0`: Modellzustand,
+Anfragen, Durchsatz, Token-Zähler, Slot-Zahlen und Host-/GPU-Anzeigen waren
+vorhanden; die 501-Meldung für `/metrics` verschwand. Die Modell-Laufzeit
+zeigte `unbekannt`, weil der Router b12977 im Header `Process-Start-Time-Unix`
+einen Mikrosekunden-Zeitstempel (`t_start = ggml_time_us()`) und damit keine
+Unix-Sekunden liefert; DeepThought übernimmt nur Zeitpunkte, die nicht nach der
+Beobachtungszeit liegen, und bleibt ansonsten bei `unbekannt`.
+
+## 8. Abschluss
 
 - Ergebnisse, Exitcodes und Abweichungen dokumentieren.
 - Keine Secrets in Protokollen oder Commits.

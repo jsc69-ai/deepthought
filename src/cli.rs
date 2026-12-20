@@ -3,6 +3,7 @@
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -22,6 +23,9 @@ use crate::lock::{LockError, SwitchLock};
 use crate::models_ini;
 use crate::opencode;
 use crate::router::HttpRouter;
+use crate::telemetry::{
+    SystemHostProbe, TelemetryCollector, format_telemetry, format_telemetry_colored,
+};
 use crate::tui::{self, TuiOptions};
 
 pub const EXIT_OK: u8 = 0;
@@ -118,6 +122,8 @@ pub enum Command {
         #[arg(value_name = "MODELL")]
         model: String,
     },
+    /// Momentaufnahme der Router- und Host-Telemetrie anzeigen
+    Telemetry,
     /// Interaktive Terminal-Oberfläche für Status, Modellwechsel und Entladen
     Tui,
     /// Wirksame Tool-Konfiguration ohne API-Key-Wert anzeigen
@@ -368,12 +374,36 @@ fn execute(cli: Cli) -> u8 {
                 }
             }
         }
+        Command::Telemetry => {
+            let mut host = SystemHostProbe;
+            let mut collector = TelemetryCollector::new(&router, &mut host);
+            match collector.collect() {
+                Ok(snapshot) => {
+                    let color = std::io::stdout().is_terminal()
+                        && std::env::var_os("NO_COLOR").is_none()
+                        && std::env::var("TERM")
+                            .map(|term| term != "dumb")
+                            .unwrap_or(true);
+                    if color {
+                        print!("{}", format_telemetry_colored(&snapshot));
+                    } else {
+                        print!("{}", format_telemetry(&snapshot));
+                    }
+                    EXIT_OK
+                }
+                Err(error) => {
+                    eprintln!("Status unbekannt: {error}");
+                    EXIT_STATUS_UNKNOWN
+                }
+            }
+        }
         Command::Tui => {
             let router_url = cli.url.clone();
             let tui_options = TuiOptions {
                 router_url,
                 switch: options,
                 refresh_interval: Duration::from_secs(5),
+                telemetry_interval: Duration::from_secs(1),
                 models_ini: config.models_ini.clone(),
                 opencode_jsonc: config.opencode_jsonc.clone(),
             };

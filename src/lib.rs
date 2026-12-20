@@ -6,4 +6,5 @@ mod lock;
 pub mod models_ini;
 pub mod opencode;
 pub mod router;
+pub mod telemetry;
 pub mod tui;
