@@ -296,7 +296,15 @@ Moment erfasst.
   Unix-Sekunden in der Vergangenheit enthält; der Build b12977 liefert dort
   einen Mikrosekunden-Zeitstempel. Bei keinem aktiven Modell erscheint „Kein
   Modell geladen“; bei mehreren aktiven Modellen wird die Mehrdeutigkeit
-  ausdrücklich genannt und auf eine geratene Abfrage verzichtet.
+  ausdrücklich genannt und auf eine geratene Abfrage verzichtet. Der
+  angezeigte Durchsatz ist kumuliert und wird aus den Zählern
+  `prompt_tokens_total` / `prompt_seconds_total` beziehungsweise
+  `tokens_predicted_total` / `tokens_predicted_seconds_total` berechnet; damit
+  zählt nur die tatsächliche Verarbeitungszeit und der Wert fällt im Leerlauf
+  nicht auf 0 zurück. Fehlen die Sekunden-Zähler (ältere Router-Builds), wird
+  auf die bisherigen Durchsatz-Gauges zurückgefallen. Die Sparklines der TUI
+  zeigen dagegen den Durchsatz je Messintervall aus den Zählerdeltas, damit
+  Lastspitzen sichtbar bleiben.
 - **Host:** Die Werte stammen von dem Rechner, auf dem das Werkzeug läuft:
   CPU-Auslastung gesamt und je logischem Thread (`cpu0` … `cpuN`) sowie Load
   Average aus `/proc`, RAM und Swap aus
@@ -369,8 +377,9 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   Stil von `btop`: zwei gleich breite Spalten – links Modell/Router über GPU,
   rechts Host über CPU-Threads – sowie darunter Slots, mit Balkenanzeigen für
   CPU, CPU-Threads, RAM, Swap, GPU-Auslastung, VRAM und Slot-Kontext sowie
-  Sparklines für CPU, RAM, GPU, VRAM und Prompt-/Generierungsdurchsatz der
-  letzten 60 Sekunden. Die Durchsatzdiagramme sind bewusst kompakt. Die
+  Sparklines für CPU, RAM, GPU, VRAM und den Prompt-/Generierungsdurchsatz
+  je Messintervall (aus den Zählerdeltas zwischen zwei Proben) der letzten
+  60 Sekunden. Die Durchsatzdiagramme sind bewusst kompakt. Die
   Sparkline-Verläufe existieren nur im Speicher der laufenden Ansicht und
   werden beim Öffnen zurückgesetzt; es werden keine Verlaufsdaten persistiert.
   Auf schmalen oder niedrigen Terminals wechselt das Layout in eine kompakte
@@ -441,7 +450,8 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 - Für die Telemetrie liefert `GET /metrics?model=<ID>` Prometheus-Text mit den
   ungelabelten `llamacpp:`-Metriken (u. a. `prompt_tokens_seconds`,
   `predicted_tokens_seconds`, `requests_processing`, `requests_deferred`,
-  `n_busy_slots_per_decode`, Token-Zähler und `n_tokens_max`) und im Header
+  `n_busy_slots_per_decode`, Token-Zähler, `prompt_seconds_total`,
+  `tokens_predicted_seconds_total` und `n_tokens_max`) und im Header
   `Process-Start-Time-Unix` die Startzeit des Modellprozesses. `GET
   /slots?model=<ID>` liefert JSON mit numerischen Slot-Feldern (`id`, `n_ctx`,
   `is_processing`, `n_prompt_tokens`, `n_prompt_tokens_processed`,

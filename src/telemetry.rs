@@ -23,6 +23,7 @@ const GPU_COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
 /// Kennzahlen aus dem Prometheus-Text von `GET /metrics`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RouterMetrics {
+    /// Durchsatz-Gauge des Routers (letzter/aktueller Request, im Leerlauf 0).
     pub prompt_tokens_per_second: Option<f64>,
     pub predicted_tokens_per_second: Option<f64>,
     pub requests_processing: Option<u64>,
@@ -31,9 +32,46 @@ pub struct RouterMetrics {
     pub prompt_tokens_total: Option<u64>,
     pub prompt_tokens_cached_total: Option<u64>,
     pub predicted_tokens_total: Option<u64>,
+    /// Kumulierte Zeit für Prompt-Verarbeitung bzw. Generierung in Sekunden.
+    pub prompt_seconds_total: Option<f64>,
+    pub predicted_seconds_total: Option<f64>,
     pub decode_total: Option<u64>,
     pub max_sequence_tokens: Option<u64>,
     pub process_start_unix: Option<u64>,
+}
+
+impl RouterMetrics {
+    /// Kumulierter Prompt-Durchsatz über die tatsächliche Verarbeitungszeit.
+    pub fn cumulative_prompt_tokens_per_second(&self) -> Option<f64> {
+        cumulative_tokens_per_second(
+            self.prompt_tokens_total,
+            self.prompt_seconds_total,
+            self.prompt_tokens_per_second,
+        )
+    }
+
+    /// Kumulierter Generierungsdurchsatz über die tatsächliche Verarbeitungszeit.
+    pub fn cumulative_predicted_tokens_per_second(&self) -> Option<f64> {
+        cumulative_tokens_per_second(
+            self.predicted_tokens_total,
+            self.predicted_seconds_total,
+            self.predicted_tokens_per_second,
+        )
+    }
+}
+
+fn cumulative_tokens_per_second(
+    tokens: Option<u64>,
+    seconds: Option<f64>,
+    fallback: Option<f64>,
+) -> Option<f64> {
+    match seconds {
+        Some(seconds) if seconds.is_finite() && seconds > 0.0 => tokens
+            .map(|tokens| tokens as f64 / seconds)
+            .filter(|value| value.is_finite()),
+        Some(_) => None,
+        None => fallback.filter(|value| value.is_finite()),
+    }
 }
 
 /// Numerische Werte eines Slots aus `GET /slots`.
@@ -293,6 +331,9 @@ pub fn parse_prometheus_metrics(
         prompt_tokens_total: counter("prompt_tokens_total"),
         prompt_tokens_cached_total: counter("prompt_tokens_cached_total"),
         predicted_tokens_total: counter("tokens_predicted_total"),
+        prompt_seconds_total: gauge("prompt_seconds_total").map(|value| value.max(0.0)),
+        predicted_seconds_total: gauge("tokens_predicted_seconds_total")
+            .map(|value| value.max(0.0)),
         decode_total: counter("n_decode_total"),
         max_sequence_tokens: counter("n_tokens_max"),
         process_start_unix,
@@ -388,9 +429,13 @@ fn format_telemetry_impl(snapshot: &TelemetrySnapshot, color: bool) -> String {
                     );
                     let _ = writeln!(
                         out,
-                        "  Durchsatz: Prompt {} · Generierung {}",
-                        format_opt_f64(metrics.prompt_tokens_per_second, 1, "tok/s"),
-                        format_opt_f64(metrics.predicted_tokens_per_second, 1, "tok/s")
+                        "  Durchsatz kumuliert: Prompt {} · Generierung {}",
+                        format_opt_f64(metrics.cumulative_prompt_tokens_per_second(), 1, "tok/s"),
+                        format_opt_f64(
+                            metrics.cumulative_predicted_tokens_per_second(),
+                            1,
+                            "tok/s"
+                        )
                     );
                     let _ = writeln!(
                         out,
@@ -897,6 +942,8 @@ mod tests {
          llamacpp:prompt_tokens_total 1000\n\
          llamacpp:prompt_tokens_cached_total 200\n\
          llamacpp:tokens_predicted_total 500\n\
+         llamacpp:prompt_seconds_total 8.0\n\
+         llamacpp:tokens_predicted_seconds_total 10.0\n\
          llamacpp:n_decode_total 42\n\
          llamacpp:n_tokens_max 4096\n\
          llamacpp:spec_decode_num_accepted_tokens_per_pos_total{position=\"0\"} 10\n"
@@ -914,9 +961,39 @@ mod tests {
         assert_eq!(metrics.prompt_tokens_total, Some(1000));
         assert_eq!(metrics.prompt_tokens_cached_total, Some(200));
         assert_eq!(metrics.predicted_tokens_total, Some(500));
+        assert_eq!(metrics.prompt_seconds_total, Some(8.0));
+        assert_eq!(metrics.predicted_seconds_total, Some(10.0));
+        assert_eq!(metrics.cumulative_prompt_tokens_per_second(), Some(125.0));
+        assert_eq!(metrics.cumulative_predicted_tokens_per_second(), Some(50.0));
         assert_eq!(metrics.decode_total, Some(42));
         assert_eq!(metrics.max_sequence_tokens, Some(4096));
         assert_eq!(metrics.process_start_unix, Some(1_700_000_000));
+    }
+
+    #[test]
+    fn cumulative_throughput_falls_back_to_gauges_without_seconds_and_hides_zero_window() {
+        let fallback = RouterMetrics {
+            prompt_tokens_per_second: Some(123.5),
+            predicted_tokens_per_second: Some(45.25),
+            ..RouterMetrics::default()
+        };
+        assert_eq!(fallback.cumulative_prompt_tokens_per_second(), Some(123.5));
+        assert_eq!(
+            fallback.cumulative_predicted_tokens_per_second(),
+            Some(45.25)
+        );
+
+        let zero_window = RouterMetrics {
+            prompt_tokens_per_second: Some(123.5),
+            predicted_tokens_per_second: Some(45.25),
+            prompt_tokens_total: Some(0),
+            predicted_tokens_total: Some(0),
+            prompt_seconds_total: Some(0.0),
+            predicted_seconds_total: Some(0.0),
+            ..RouterMetrics::default()
+        };
+        assert_eq!(zero_window.cumulative_prompt_tokens_per_second(), None);
+        assert_eq!(zero_window.cumulative_predicted_tokens_per_second(), None);
     }
 
     #[test]
@@ -1106,7 +1183,7 @@ mod tests {
         };
         let text = format_telemetry(&snapshot);
         assert!(text.contains("alpha [loaded] · Laufzeit: 1h 01m 05s"));
-        assert!(text.contains("Prompt 123.5 tok/s"));
+        assert!(text.contains("Durchsatz kumuliert: Prompt 125.0 tok/s · Generierung 50.0 tok/s"));
         assert!(text.contains("Slots: 1/1 aktiv"));
         assert!(text.contains("CPU   ["));
         assert!(text.contains("12.5 % · Load: 0.10 / 0.20 / 0.30"));

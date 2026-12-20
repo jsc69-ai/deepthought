@@ -1164,6 +1164,8 @@ llamacpp:n_busy_slots_per_decode 0.75\n\
 llamacpp:prompt_tokens_total 1000\n\
 llamacpp:prompt_tokens_cached_total 200\n\
 llamacpp:tokens_predicted_total 500\n\
+llamacpp:prompt_seconds_total 8\n\
+llamacpp:tokens_predicted_seconds_total 10\n\
 llamacpp:n_decode_total 42\n\
 llamacpp:n_tokens_max 4096\n";
     let slots_body = r#"[{"id":0,"n_ctx":32768,"is_processing":true,"n_prompt_tokens":1200,
@@ -1184,7 +1186,7 @@ llamacpp:n_tokens_max 4096\n";
     let out = stdout(&output);
     assert!(out.contains("qwen-test [loaded]"));
     assert!(out.contains("Anfragen: 1 aktiv, 2 wartend"));
-    assert!(out.contains("Durchsatz: Prompt 123.5 tok/s · Generierung 45.2 tok/s"));
+    assert!(out.contains("Durchsatz kumuliert: Prompt 125.0 tok/s · Generierung 50.0 tok/s"));
     assert!(out.contains("Slots: 1/1 aktiv"));
     assert!(out.contains("Slot 0: aktiv · Kontext 1200/32768 · Generiert 55"));
     assert!(out.contains("Host"));

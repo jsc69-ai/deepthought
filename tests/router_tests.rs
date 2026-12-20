@@ -366,6 +366,8 @@ llamacpp:n_busy_slots_per_decode 0.5\n\
 llamacpp:prompt_tokens_total 1000\n\
 llamacpp:prompt_tokens_cached_total 200\n\
 llamacpp:tokens_predicted_total 500\n\
+llamacpp:prompt_seconds_total 8\n\
+llamacpp:tokens_predicted_seconds_total 10\n\
 llamacpp:n_decode_total 42\n\
 llamacpp:n_tokens_max 4096\n";
     let slots_body = r#"[
@@ -384,6 +386,10 @@ llamacpp:n_tokens_max 4096\n";
         .fetch_router_metrics("qwen/test")
         .expect("Metriken sollten lesbar sein");
     assert_eq!(metrics.prompt_tokens_per_second, Some(120.5));
+    assert_eq!(metrics.prompt_seconds_total, Some(8.0));
+    assert_eq!(metrics.predicted_seconds_total, Some(10.0));
+    assert_eq!(metrics.cumulative_prompt_tokens_per_second(), Some(125.0));
+    assert_eq!(metrics.cumulative_predicted_tokens_per_second(), Some(50.0));
     assert_eq!(metrics.requests_processing, Some(1));
     assert_eq!(metrics.max_sequence_tokens, Some(4096));
     assert_eq!(metrics.process_start_unix, Some(1_700_000_000));

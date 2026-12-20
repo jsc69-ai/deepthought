@@ -34,7 +34,7 @@ use crate::cli::{describe_unknown, summarize_snapshot};
 use crate::edit::{read_text, write_text_preserving_format};
 use crate::lock::{LockError, SwitchLock};
 use crate::telemetry::{
-    HostProbe, MemoryTelemetry, ModelTelemetry, SystemHostProbe, TelemetryBackend,
+    HostProbe, MemoryTelemetry, ModelTelemetry, RouterMetrics, SystemHostProbe, TelemetryBackend,
     TelemetryCollector, TelemetrySnapshot, format_duration, format_memory, format_opt_f64,
     format_opt_u64, format_power,
 };
@@ -460,6 +460,47 @@ struct ScrollbarDrag {
     grab_offset: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ThroughputCounters {
+    prompt_tokens: Option<u64>,
+    prompt_seconds: Option<f64>,
+    predicted_tokens: Option<u64>,
+    predicted_seconds: Option<f64>,
+}
+
+impl ThroughputCounters {
+    fn from_metrics(metrics: &RouterMetrics) -> Self {
+        Self {
+            prompt_tokens: metrics.prompt_tokens_total,
+            prompt_seconds: metrics.prompt_seconds_total,
+            predicted_tokens: metrics.predicted_tokens_total,
+            predicted_seconds: metrics.predicted_seconds_total,
+        }
+    }
+}
+
+fn interval_tokens_per_second(
+    previous_tokens: Option<u64>,
+    previous_seconds: Option<f64>,
+    tokens: Option<u64>,
+    seconds: Option<f64>,
+) -> Option<f64> {
+    let (Some(previous_tokens), Some(previous_seconds), Some(tokens), Some(seconds)) =
+        (previous_tokens, previous_seconds, tokens, seconds)
+    else {
+        return None;
+    };
+    if tokens < previous_tokens || seconds < previous_seconds {
+        return None;
+    }
+    let seconds_delta = seconds - previous_seconds;
+    if !seconds_delta.is_finite() || seconds_delta <= 0.0 {
+        return None;
+    }
+    let tokens_delta = tokens - previous_tokens;
+    Some(tokens_delta as f64 / seconds_delta).filter(|value| value.is_finite())
+}
+
 struct TuiState {
     snapshot: Option<Snapshot>,
     status_error: Option<String>,
@@ -490,6 +531,7 @@ struct TuiState {
     telemetry_mem_history: Vec<Option<u64>>,
     telemetry_prompt_history: Vec<Option<u64>>,
     telemetry_gen_history: Vec<Option<u64>>,
+    telemetry_prev_throughput: Option<ThroughputCounters>,
     last_area: Rect,
     scrollbar_drag: Option<ScrollbarDrag>,
 }
@@ -526,6 +568,7 @@ impl TuiState {
             telemetry_mem_history: Vec::new(),
             telemetry_prompt_history: Vec::new(),
             telemetry_gen_history: Vec::new(),
+            telemetry_prev_throughput: None,
             last_area: Rect::default(),
             scrollbar_drag: None,
         }
@@ -847,12 +890,14 @@ impl TuiState {
         self.telemetry_mem_history.clear();
         self.telemetry_prompt_history.clear();
         self.telemetry_gen_history.clear();
+        self.telemetry_prev_throughput = None;
     }
 
     fn close_telemetry(&mut self) {
         self.telemetry_open = false;
         self.telemetry_refreshing = false;
         self.telemetry_seq = self.telemetry_seq.wrapping_add(1);
+        self.telemetry_prev_throughput = None;
     }
 
     fn begin_telemetry_refresh(&mut self) -> Option<u64> {
@@ -886,6 +931,7 @@ impl TuiState {
             }
             Err(error) => {
                 self.telemetry_error = Some(error.to_string());
+                self.telemetry_prev_throughput = None;
             }
         }
     }
@@ -916,17 +962,38 @@ impl TuiState {
             ModelTelemetry::Model {
                 metrics: Ok(metrics),
                 ..
-            } => (
-                metrics
-                    .prompt_tokens_per_second
+            } => {
+                let current = ThroughputCounters::from_metrics(metrics);
+                let previous = self.telemetry_prev_throughput;
+                let prompt = previous
+                    .and_then(|previous| {
+                        interval_tokens_per_second(
+                            previous.prompt_tokens,
+                            previous.prompt_seconds,
+                            current.prompt_tokens,
+                            current.prompt_seconds,
+                        )
+                    })
                     .filter(|value| value.is_finite())
-                    .map(|value| value.max(0.0).round() as u64),
-                metrics
-                    .predicted_tokens_per_second
+                    .map(|value| value.max(0.0).round() as u64);
+                let generation = previous
+                    .and_then(|previous| {
+                        interval_tokens_per_second(
+                            previous.predicted_tokens,
+                            previous.predicted_seconds,
+                            current.predicted_tokens,
+                            current.predicted_seconds,
+                        )
+                    })
                     .filter(|value| value.is_finite())
-                    .map(|value| value.max(0.0).round() as u64),
-            ),
-            _ => (None, None),
+                    .map(|value| value.max(0.0).round() as u64);
+                self.telemetry_prev_throughput = Some(current);
+                (prompt, generation)
+            }
+            _ => {
+                self.telemetry_prev_throughput = None;
+                (None, None)
+            }
         };
         push_telemetry_history(&mut self.telemetry_cpu_history, cpu);
         push_telemetry_history(&mut self.telemetry_gpu_history, gpu);
@@ -2767,15 +2834,23 @@ fn draw_router_panel(
                         ),
                     ]));
                     lines.push(Line::from(vec![
-                        Span::styled("Durchsatz ", Style::new().fg(Color::Gray)),
+                        Span::styled("Ø-Durchsatz ", Style::new().fg(Color::Gray)),
                         Span::raw("Prompt "),
                         Span::styled(
-                            format_opt_f64(metrics.prompt_tokens_per_second, 1, "tok/s"),
+                            format_opt_f64(
+                                metrics.cumulative_prompt_tokens_per_second(),
+                                1,
+                                "tok/s",
+                            ),
                             Style::new().fg(Color::Cyan),
                         ),
                         Span::raw(" · Generierung "),
                         Span::styled(
-                            format_opt_f64(metrics.predicted_tokens_per_second, 1, "tok/s"),
+                            format_opt_f64(
+                                metrics.cumulative_predicted_tokens_per_second(),
+                                1,
+                                "tok/s",
+                            ),
                             Style::new().fg(Color::Green),
                         ),
                     ]));
@@ -4039,6 +4114,10 @@ mod tests {
                 metrics: Ok(Box::new(RouterMetrics {
                     prompt_tokens_per_second: Some(123.5),
                     predicted_tokens_per_second: Some(45.25),
+                    prompt_tokens_total: Some(1000),
+                    predicted_tokens_total: Some(500),
+                    prompt_seconds_total: Some(8.0),
+                    predicted_seconds_total: Some(10.0),
                     requests_processing: Some(1),
                     requests_deferred: Some(0),
                     ..RouterMetrics::default()
@@ -5114,9 +5193,30 @@ mod tests {
         assert_eq!(state.telemetry_cpu_history, vec![Some(13)]);
         assert_eq!(state.telemetry_gpu_history, vec![Some(76)]);
         assert_eq!(state.telemetry_mem_history, vec![Some(50)]);
-        assert_eq!(state.telemetry_prompt_history, vec![Some(124)]);
-        assert_eq!(state.telemetry_gen_history, vec![Some(45)]);
+        assert_eq!(state.telemetry_prompt_history, vec![None]);
+        assert_eq!(state.telemetry_gen_history, vec![None]);
         assert_eq!(state.telemetry_vram_history, vec![Some(82)]);
+
+        let mut advanced = sample.clone();
+        if let ModelTelemetry::Model {
+            metrics: Ok(metrics),
+            ..
+        } = &mut advanced.model
+        {
+            metrics.prompt_tokens_total = Some(1080);
+            metrics.prompt_seconds_total = Some(8.5);
+            metrics.predicted_tokens_total = Some(530);
+            metrics.predicted_seconds_total = Some(10.4);
+        }
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(advanced.clone())),
+        });
+        assert_eq!(state.telemetry_prompt_history, vec![None, Some(160)]);
+        assert_eq!(state.telemetry_gen_history, vec![None, Some(75)]);
 
         for _ in 0..70 {
             let seq = state
@@ -5124,7 +5224,7 @@ mod tests {
                 .expect("Telemetrie startbar");
             state.handle_worker_event(WorkerEvent::Telemetry {
                 seq,
-                result: Ok(Box::new(sample.clone())),
+                result: Ok(Box::new(advanced.clone())),
             });
         }
         assert_eq!(state.telemetry_cpu_history.len(), TELEMETRY_HISTORY_LEN);
@@ -5138,6 +5238,26 @@ mod tests {
         assert!(state.telemetry_prompt_history.is_empty());
         assert!(state.telemetry_gen_history.is_empty());
         assert!(state.telemetry_vram_history.is_empty());
+    }
+
+    #[test]
+    fn interval_throughput_uses_counter_deltas_and_ignores_resets() {
+        assert_eq!(
+            interval_tokens_per_second(Some(100), Some(2.0), Some(160), Some(2.5)),
+            Some(120.0)
+        );
+        assert_eq!(
+            interval_tokens_per_second(Some(100), Some(2.0), Some(100), Some(2.0)),
+            None
+        );
+        assert_eq!(
+            interval_tokens_per_second(Some(100), Some(2.0), Some(90), Some(2.5)),
+            None
+        );
+        assert_eq!(
+            interval_tokens_per_second(Some(100), Some(2.0), Some(120), Some(1.9)),
+            None
+        );
     }
 
     #[test]

@@ -322,7 +322,8 @@ Erwartung:
   die Balken farbig (rot/gelb/grün nach Auslastung); in einer Pipe oder mit
   `NO_COLOR`/`TERM=dumb` erscheinen keine ANSI-Codes.
 - Bei genau einem aktiven Modell erscheinen Modell-ID, Zustand, Laufzeit aus
-  `Process-Start-Time-Unix`, Router-Metriken (Anfragen, Durchsatz, Tokens) und
+  `Process-Start-Time-Unix`, Router-Metriken (Anfragen, kumulierter Durchsatz
+  aus Token- und Verarbeitungszeit-Zählern, Tokens) und
   Slot-Zahlen; Prompt- und Generierungstexte aus `/slots` tauchen nirgends
   auf.
 - Kein Modell geladen: Ausgabe nennt „Kein Modell geladen.“ und zeigt
@@ -338,8 +339,9 @@ Erwartung:
   auf `stderr`, Exitcode `3`, und der API-Key taucht nicht auf.
 - In der TUI öffnet `t` die eigene grafische Telemetrie-Ansicht mit farbigen
   Bereichen, Balkenanzeigen, dem Raster aller CPU-Threads (`CPU-Threads`) und
-  Sparklines (CPU, RAM, GPU, VRAM, Prompt-/Generierungsdurchsatz; letzte 60 s
-  nur im Speicher, beim Öffnen zurückgesetzt). Im breiten Layout stehen links
+  Sparklines (CPU, RAM, GPU, VRAM sowie Prompt-/Generierungsdurchsatz je
+  Messintervall aus Zählerdeltas; letzte 60 s nur im Speicher, beim Öffnen
+  zurückgesetzt). Im breiten Layout stehen links
   Modell/Router über der GPU und rechts Host über den CPU-Threads (beide
   Spalten gleich breit), darunter die Slots; die Durchsatzdiagramme bleiben
   kompakt. Beim Öffnen startet sofort eine erste Probe; danach aktualisiert die
@@ -359,7 +361,7 @@ Erwartung:
 Der Router wurde mit `--metrics` neu gestartet (das genutzte `--slots` war
 bereits aktiv). `deepthought telemetry` las anschließend `/models`, `/metrics`
 und `/slots` sowie die Host-Werte und endete mit Exitcode `0`: Modellzustand,
-Anfragen, Durchsatz, Token-Zähler, Slot-Zahlen sowie Host-/GPU-Anzeigen
+Anfragen, kumulierter Durchsatz, Token-Zähler, Slot-Zahlen sowie Host-/GPU-Anzeigen
 (inklusive CPU-Thread-Raster) vorhanden; die 501-Meldung für `/metrics`
 verschwand. Die Modell-Laufzeit
 zeigte `unbekannt`, weil der Router b12977 im Header `Process-Start-Time-Unix`
