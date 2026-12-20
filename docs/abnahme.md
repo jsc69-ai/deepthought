@@ -49,10 +49,11 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
   Probe und 1-s-Aktualisierung ohne Überlappung/Countdown, Router- und
   Host-Werte, optionale Fehler je Bereich, kein Modell/mehrere Modelle, keine
   Prompt-/Generierungstexte und keine Secrets in Ausgaben/Fehlern). Am
-  20.12.2026 live am echten Router gelesen (siehe Abschnitt 7); eine förmliche
-  Nutzerfreigabe steht noch aus.
+  20.12.2026 live am echten Router gelesen (siehe Abschnitt 7) und vom Nutzer
+  getestet und ausdrücklich freigegeben; die Live-Abnahme ist damit
+  abgeschlossen.
 - **Nutzerabnahme:** Der Nutzer hat die Änderungen der Meilensteine 1 bis 5 am
-  19.12.2026 getestet und freigegeben.
+  19.12.2026 und von Meilenstein 6 am 20.12.2026 getestet und freigegeben.
 - Noch nicht live geprüft (nur automatisiert bzw. optionale Abnahmeschritte):
   Fehler- und Timeout-Pfade gegen den echten Dienst sowie die weiteren
   optionalen TUI-/Konfigurationsprüfpunkte unten. Zustandsändernde Aufrufe und
@@ -377,6 +378,10 @@ zeigte `unbekannt`, weil der Router b12977 im Header `Process-Start-Time-Unix`
 einen Mikrosekunden-Zeitstempel (`t_start = ggml_time_us()`) und damit keine
 Unix-Sekunden liefert; DeepThought übernimmt nur Zeitpunkte, die nicht nach der
 Beobachtungszeit liegen, und bleibt ansonsten bei `unbekannt`.
+
+Der Nutzer hat den Stand von Meilenstein 6 am 20.12.2026 getestet und
+freigegeben. Die Modell-Laufzeit wird bewusst nicht weiterverfolgt und bleibt
+bei diesem Router-Build `unbekannt`.
 
 ## 8. Abschluss
 

@@ -16,8 +16,9 @@ models ...` und `deepthought opencode ...` (Meilenstein 4) sowie die
 Parameteranzeige und -bearbeitung in der TUI (Meilenstein 5) sind umgesetzt,
 automatisiert geprüft und vom Nutzer getestet und freigegeben.
 `deepthought telemetry` und die Telemetrie-Ansicht der TUI (Meilenstein 6)
-sind umgesetzt, automatisiert geprüft und am 20.12.2026 live am echten Router
-gelesen worden (mit `--metrics` und `--slots`). Die Modell-Laufzeit bleibt
+sind umgesetzt, automatisiert geprüft, am 20.12.2026 live am echten Router
+gelesen (mit `--metrics` und `--slots`) und vom Nutzer getestet und
+freigegeben. Die Modell-Laufzeit bleibt
 dabei `unbekannt`, weil der Build b12977 im Header `Process-Start-Time-Unix`
 einen Mikrosekunden-Zeitstempel statt Unix-Sekunden liefert. Einzelheiten zur
 Abnahme stehen in [docs/abnahme.md](docs/abnahme.md).
