@@ -794,14 +794,12 @@ fn parse_meminfo(content: &str) -> Option<(MemoryTelemetry, Option<MemoryTelemet
         values.insert(key.trim(), value);
     }
 
+    // „Gebraucht“ ist Gesamt minus freier Speicher und umfasst damit bewusst
+    // auch Puffer/Cache und gemeinsam genutzten Speicher; MemAvailable wird
+    // nicht herangezogen.
     let total_kb = *values.get("MemTotal")?;
-    let available_kb = values.get("MemAvailable").copied().or_else(|| {
-        let free = *values.get("MemFree")?;
-        let buffers = *values.get("Buffers").unwrap_or(&0);
-        let cached = *values.get("Cached").unwrap_or(&0);
-        Some(free + buffers + cached)
-    })?;
-    let used_kb = total_kb.saturating_sub(available_kb);
+    let free_kb = *values.get("MemFree")?;
+    let used_kb = total_kb.saturating_sub(free_kb);
     let memory = MemoryTelemetry {
         used_bytes: used_kb.saturating_mul(1024),
         total_bytes: total_kb.saturating_mul(1024),
@@ -1062,6 +1060,8 @@ mod tests {
 
     #[test]
     fn meminfo_and_loadavg_parsers_handle_standard_proc_fixtures() {
+        // Gebraucht ist Gesamt minus freier Speicher; MemAvailable wird
+        // bewusst ignoriert.
         let meminfo = "MemTotal:       32768000 kB\n\
                        MemFree:        1000000 kB\n\
                        MemAvailable:   16384000 kB\n\
@@ -1069,14 +1069,16 @@ mod tests {
                        SwapFree:        4194304 kB\n";
         let (memory, swap) = parse_meminfo(meminfo).expect("meminfo");
         assert_eq!(memory.total_bytes, 32768000 * 1024);
-        assert_eq!(memory.used_bytes, (32768000 - 16384000) * 1024);
+        assert_eq!(memory.used_bytes, (32768000 - 1000000) * 1024);
         let swap = swap.expect("Swap");
         assert_eq!(swap.total_bytes, 8388608 * 1024);
         assert_eq!(swap.used_bytes, 4194304 * 1024);
 
-        let fallback = "MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 50 kB\nCached: 150 kB\n";
-        let (memory, swap) = parse_meminfo(fallback).expect("Fallback");
-        assert_eq!(memory.used_bytes, 700 * 1024);
+        // Ohne MemAvailable zählen Puffer/Cache mit: used = total - free.
+        let without_available =
+            "MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 50 kB\nCached: 150 kB\n";
+        let (memory, swap) = parse_meminfo(without_available).expect("ohne MemAvailable");
+        assert_eq!(memory.used_bytes, 900 * 1024);
         assert!(swap.is_none());
 
         let load = parse_loadavg("0.10 0.20 0.30 1/123 456\n").expect("loadavg");

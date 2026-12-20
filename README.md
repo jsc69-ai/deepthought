@@ -309,7 +309,9 @@ Moment erfasst.
 - **Host:** Die Werte stammen von dem Rechner, auf dem das Werkzeug läuft:
   CPU-Auslastung gesamt und je logischem Thread (`cpu0` … `cpuN`) sowie Load
   Average aus `/proc`, RAM und Swap aus
-  `/proc/meminfo` sowie GPU-Auslastung, VRAM, Temperatur, Leistung und Takt
+  `/proc/meminfo` (RAM „gebraucht“ als Gesamt minus freier Speicher, das
+  heißt inklusive Puffer/Cache und gemeinsam genutztem Speicher) sowie
+  GPU-Auslastung, VRAM, Temperatur, Leistung und Takt
   über `nvidia-smi`. Fehlt `nvidia-smi` oder eine andere Quelle, werden die
   übrigen Werte weiterhin angezeigt und der Ausfall wird je Bereich
   ausgewiesen.

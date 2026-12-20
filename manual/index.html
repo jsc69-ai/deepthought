@@ -264,7 +264,7 @@ DeepThought berechnet den Durchsatz daher kumuliert aus den Monoton-Zählern; di
 <table>
   <tr><th>Anzeige</th><th>Bedeutung</th></tr>
   <tr><td><code>CPU X %</code> + Balken + Sparkline</td><td>Gesamt-CPU-Auslastung aus <code>/proc/stat</code>; Sparkline fest auf 0–100 % skaliert.</td></tr>
-  <tr><td><code>RAM genutzt/gesamt</code> + Balken + Sparkline</td><td>Arbeitsspeicher aus <code>/proc/meminfo</code>.</td></tr>
+  <tr><td><code>RAM genutzt/gesamt</code> + Balken + Sparkline</td><td>Gebrauchter Arbeitsspeicher aus <code>/proc/meminfo</code>: Gesamt minus freier Speicher – das umfasst bewusst auch Puffer/Cache und gemeinsam genutzten Speicher.</td></tr>
   <tr><td><code>Swap genutzt/gesamt</code></td><td>Swap-Auslastung.</td></tr>
   <tr><td><code>Load Average a / b / c</code></td><td>Ladedurchschnitt für 1, 5 und 15 Minuten aus <code>/proc/loadavg</code>.</td></tr>
   <tr><td>Hinweise</td><td>Optionale Anmerkungen (z. B. fehlende Quellen), grau an die Load-Zeile gereiht.</td></tr>
