@@ -374,17 +374,20 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   laufenden Vorgangs oder Dialogs).
 - Die Telemetrie-Ansicht (`t`) zeigt dieselbe Momentaufnahme aus Router- und
   Host-Werten wie `deepthought telemetry`, jedoch als grafisches Dashboard im
-  Stil von `btop`: zwei gleich breite Spalten, oben Modell/Router links und
-  Host rechts in gemeinsamer, kompakter Höhe, darunter GPU links und
-  CPU-Threads rechts über die restliche Höhe, darunter die Slots in voller
-  Breite. Balkenanzeigen gibt es für CPU, CPU-Threads, RAM, Swap,
-  GPU-Auslastung, VRAM und Slot-Kontext; Sparklines für CPU, RAM, GPU, VRAM
-  und den Prompt-/Generierungsdurchsatz je Messintervall (aus den
-  Zählerdeltas zwischen zwei Proben) der letzten 60 Sekunden. Im Router stehen
-  die beiden Durchsatz-Sparklines kompakt in je einer Zeile neben ihrer
-  Beschriftung; die GPU-Sparkline nutzt die verfügbare Höhe. Alle Sparklines
-  skalieren auf den sichtbaren Maximalwert, damit auch niedrige Werte ihre
-  Fläche füllen. Das Thread-Raster verwendet bei ausreichender Höhe breitere
+  Stil von `btop`: zwei gleich breite Spalten; links stehen Modell/Router oben
+  und GPU darunter über die restliche Höhe, rechts Host oben über die
+  verfügbare Höhe und CPU-Threads darunter in kompakter, für breite Balken
+  ausreichender Höhe; darunter die Slots in voller Breite. Balkenanzeigen gibt
+  es für CPU, CPU-Threads, RAM, Swap, GPU-Auslastung, VRAM und Slot-Kontext;
+  Sparklines für CPU, RAM, GPU, VRAM und den Prompt-/Generierungsdurchsatz je
+  Messintervall (aus den Zählerdeltas zwischen zwei Proben) der letzten 60
+  Sekunden. Im Router stehen die beiden Durchsatz-Sparklines kompakt in je
+  einer Zeile neben ihrer Beschriftung. GPU- und VRAM-Sparkline füllen die
+  verfügbare Höhe im Verhältnis 3:2, CPU- und RAM-Sparkline im Host im
+  Verhältnis 1:1; der Host-Bereich wächst dabei mit der Terminalhöhe.
+  Prozent-Sparklines (CPU, RAM, GPU, VRAM) sind fest auf 0–100 % skaliert,
+  damit der Füllstand absolut ablesbar bleibt; nur die Durchsatz-Sparklines
+  skalieren auf den sichtbaren Maximalwert. Das Thread-Raster verwendet bei ausreichender Höhe breitere
   Balken und zentriert übrige Zeilen. Die Sparkline-Verläufe existieren nur im
   Speicher der laufenden Ansicht und werden beim Öffnen zurückgesetzt; es
   werden keine Verlaufsdaten persistiert. Auf schmalen oder niedrigen

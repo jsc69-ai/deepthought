@@ -341,12 +341,16 @@ Erwartung:
   Bereichen, Balkenanzeigen, dem Raster aller CPU-Threads (`CPU-Threads`) und
   Sparklines (CPU, RAM, GPU, VRAM sowie Prompt-/Generierungsdurchsatz je
   Messintervall aus Zählerdeltas; letzte 60 s nur im Speicher, beim Öffnen
-  zurückgesetzt). Im breiten Layout bilden Modell/Router links und Host rechts
-  eine gemeinsame obere Zeile; darunter füllen GPU links und CPU-Threads rechts
-  die restliche Höhe, darunter stehen die Slots in voller Breite. Die
-  Durchsatz-Sparklines im Router sind einzeilig und stehen neben ihrer
-  Beschriftung, die GPU-Sparkline wächst in die verfügbare Höhe, und alle
-  Sparklines skalieren auf den sichtbaren Maximalwert. Das Thread-Raster nutzt
+  zurückgesetzt). Im breiten Layout stehen links Modell/Router oben und GPU
+  darunter über die restliche Höhe, rechts Host oben über die verfügbare Höhe
+  und CPU-Threads darunter in kompakter Höhe; darunter stehen die Slots in
+  voller Breite. Die Durchsatz-Sparklines im Router sind einzeilig und stehen
+  neben ihrer Beschriftung. GPU- und VRAM-Sparkline füllen die verfügbare Höhe
+  im Verhältnis 3:2, CPU- und RAM-Sparkline im Host im Verhältnis 1:1; der
+  Host-Bereich wächst mit der Terminalhöhe.
+  Prozent-Sparklines (CPU, RAM, GPU, VRAM) sind fest auf 0–100 % skaliert;
+  nur die Durchsatz-Sparklines skalieren auf den sichtbaren Maximalwert. Das
+  Thread-Raster nutzt
   bei ausreichender Höhe breitere Balken und zentriert übrige Zeilen. Beim
   Öffnen startet sofort eine erste Probe; danach aktualisiert die Ansicht etwa
   jede Sekunde ohne überlappende Abfragen und ohne Countdown-Anzeige.
