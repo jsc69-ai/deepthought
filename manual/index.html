@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeepThought – Handbuch</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #c9d1d9;
+    --muted: #8b949e;
+    --cyan: #56d4dd;
+    --green: #57ab5a;
+    --yellow: #e3b341;
+    --magenta: #d2a8ff;
+    --blue: #79c0ff;
+    --red: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    line-height: 1.6;
+  }
+  code, kbd, pre {
+    font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+  header { border-bottom: 1px solid var(--border); padding-bottom: 1.5rem; margin-bottom: 2rem; }
+  h1 { color: var(--cyan); margin: 0 0 .25rem; font-size: 2rem; }
+  h1 .dot { color: var(--green); }
+  .subtitle { color: var(--muted); margin: 0; }
+  h2 { color: var(--cyan); border-bottom: 1px solid var(--border); padding-bottom: .3rem; margin-top: 2.5rem; }
+  h3 { color: var(--blue); margin-top: 1.5rem; }
+  a { color: var(--blue); }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1rem 1.25rem;
+    margin: 1rem 0;
+  }
+  .note {
+    border-left: 4px solid var(--yellow);
+    background: rgba(227, 179, 65, 0.08);
+    padding: .75rem 1rem;
+    border-radius: 0 8px 8px 0;
+    margin: 1rem 0;
+  }
+  .figure { margin: 1.5rem 0; }
+  .figure img {
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    display: block;
+  }
+  .figure figcaption { color: var(--muted); font-size: .85rem; margin-top: .5rem; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .92rem; }
+  th, td { border: 1px solid var(--border); padding: .45rem .7rem; text-align: left; vertical-align: top; }
+  th { background: var(--panel); color: var(--cyan); }
+  td code { color: var(--magenta); white-space: nowrap; }
+  kbd {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    padding: .05rem .4rem;
+    font-size: .85em;
+  }
+  .tag { display: inline-block; border-radius: 999px; padding: 0 .6rem; font-size: .8em; font-weight: 600; }
+  .tag.loaded { background: rgba(87,171,90,.15); color: var(--green); }
+  .tag.unloaded { background: rgba(139,148,158,.15); color: var(--muted); }
+  .tag.loading { background: rgba(227,179,65,.15); color: var(--yellow); }
+  footer { border-top: 1px solid var(--border); margin-top: 3rem; padding-top: 1rem; color: var(--muted); font-size: .85rem; }
+  nav.toc { columns: 2; font-size: .95rem; }
+  nav.toc a { display: block; margin: .2rem 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1><span class="dot">●</span> DeepThought</h1>
+  <p class="subtitle">Handbuch – Verwaltung des lokalen llama.cpp-Servers „DeepThought“ (headless, GTX 1080 Ti, nur ein Modell gleichzeitig)</p>
+</header>
+
+<nav class="toc panel">
+  <a href="#ueberblick">1. Überblick</a>
+  <a href="#starten">2. Starten</a>
+  <a href="#cli">3. CLI-Befehle</a>
+  <a href="#tui">4. TUI-Hauptfenster</a>
+  <a href="#telemetrie">5. Telemetrie-Ansicht</a>
+  <a href="#werte">6. Werte im Detail</a>
+  <a href="#konfiguration">7. Konfiguration</a>
+  <a href="#sicherheit">8. Sicherheit</a>
+</nav>
+
+<h2 id="ueberblick">1. Überblick</h2>
+<p>
+DeepThought ist ein Rust-Werkzeug zur Verwaltung eines lokalen llama.cpp-Servers mit Modell-Router.
+Es läuft nur bei Bedarf – es gibt keinen dauerhaften Verwaltungsdienst, kein Webfrontend und keinen Proxy.
+Umgesetzt sind:
+</p>
+<ul>
+  <li>ein <strong>Bibliothekskern</strong> mit dünnem <strong>CLI</strong> (<code>status</code>, <code>switch</code>, <code>unload</code>, <code>telemetry</code>, <code>config</code>),</li>
+  <li>eine <strong>SSH-TUI</strong> auf Basis von <code>ratatui</code> mit Modellliste, Modellwechsel und Parameterbearbeitung,</li>
+  <li>die formatwahrende Anzeige und Bearbeitung der konfigurierten <code>models.ini</code> und <code>opencode.jsonc</code>,</li>
+  <li>lesende <strong>Telemetrie</strong> für Router und lokalen Host (CLI-Momentaufnahme und grafische TUI-Ansicht im Stil von <code>btop</code>).</li>
+</ul>
+<p>
+Die Anwendungslogik ist über ein Backend-Trait gekapselt und ohne GPU bzw. Produktivdienst testbar
+(FakeRouter mit virtueller Uhr, lokale synthetische HTTP-Stubs).
+</p>
+
+<h2 id="starten">2. Starten</h2>
+<div class="panel">
+<pre><code># Build (Rust über rustup, Stable)
+cargo build --release
+
+# TUI starten (nur an einem Terminal gleichzeitig)
+./target/release/deepthought
+
+# Einmalige Telemetrie-Momentaufnahme
+./target/release/deepthought telemetry</code></pre>
+</div>
+<p>
+Die TUI nutzt eine gemeinsame prozessübergreifende Sperrdatei für eigene Modellwechsel; fremde Clients
+(wie Open WebUI) werden nicht gesperrt. Ein Modellwechsel ist immer nur als ein eigener Wechsel parallel möglich.
+</p>
+
+<h2 id="cli">3. CLI-Befehle</h2>
+<table>
+  <tr><th>Befehl</th><th>Beschreibung</th></tr>
+  <tr><td><code>deepthought status</code></td><td>Zeigt Bestand und Zustand der Modelle am Router an (inkl. API-Key-Quellen: <code>--api-key-file</code>, Konfigurationsdatei, <code>LLAMA_API_KEY</code>).</td></tr>
+  <tr><td><code>deepthought switch &lt;ziel&gt;</code></td><td>Wechselt zum Zielmodell: validiert gegen den Router-Bestand, entladen → bestätigen → laden → Endzustand bestätigen. Erfolg wird nur bei bestätigtem Endzustand gemeldet.</td></tr>
+  <tr><td><code>deepthought unload</code></td><td>Entlädt das geladene Modell und bestätigt den entladenen Zustand.</td></tr>
+  <tr><td><code>deepthought config</code></td><td>Zeigt die wirksame Tool-Konfiguration ohne Schlüsselwert an.</td></tr>
+  <tr><td><code>deepthought models &lt;show|get|set|unset&gt;</code></td><td>Zeigt/bearbeitet die <code>models.ini</code> formatwahrend; sensible Werte werden maskiert und nur per <code>--stdin</code> geschrieben.</td></tr>
+  <tr><td><code>deepthought opencode &lt;show|get|set|unset&gt;</code></td><td>Wie oben für <code>opencode.jsonc</code> (CST-basiert, Kommentare und Einrückung bleiben erhalten).</td></tr>
+  <tr><td><code>deepthought telemetry</code></td><td>Einmalige Momentaufnahme als deutscher Text mit Unicode-Balken (und ANSI-Farben an interaktiven Terminals). Exitcode <code>0</code>, sobald <code>/models</code> erfolgreich war, sonst <code>3</code>.</td></tr>
+</table>
+<div class="note">
+Die Befehle <code>models</code> und <code>opencode</code> brauchen weder API-Key noch HTTP.
+Zustandsändernde Aufrufe gegen den laufenden Server erfolgen nie blind: Nach einem Timeout wird der Status neu abgefragt,
+Laden oder Entladen wird nicht wiederholt.
+</div>
+
+<h2 id="tui">4. TUI-Hauptfenster</h2>
+<figure class="figure">
+  <img src="img/tui-hauptfenster.svg" alt="Illustration des TUI-Hauptfensters mit Modellliste, Aktionen, Info- und Parameterbereichen">
+  <figcaption>Illustratives SVG-Nachbild des TUI-Hauptfensters (keine echte Aufnahme). Links die Modellliste mit Aktionen, rechts Infos und Parameter zum ausgewählten Modell.</figcaption>
+</figure>
+
+<h3>Bereiche</h3>
+<table>
+  <tr><th>Bereich</th><th>Inhalt</th></tr>
+  <tr>
+    <td><strong>Modelle</strong></td>
+    <td>
+      Liste aller Modelle am Router mit Spalten <code>ID</code> und <code>Zustand</code>.
+      Das geladene Modell ist mit <span style="color:var(--green)">●</span> gekennzeichnet und vorausgewählt.
+      Zustände: <span class="tag loaded">loaded</span>
+      <span class="tag loading">loading</span> / <span class="tag loading">sleeping</span>
+      <span class="tag unloaded">unloaded</span> bzw. „unbekannt“ bei Statusfehlern.
+      Überlaufende Listen zeigen einen Scrollbar (Klick und Ziehen).
+    </td>
+  </tr>
+  <tr>
+    <td><strong>Aktionen</strong></td>
+    <td>
+      <code>[ Laden/Wechseln ]</code> – lädt das ausgewählte Modell; ist ein anderes Modell aktiv, wird vorher entladen
+      (mit Bestätigungsdialog). <code>[ Entladen ]</code> – entlädt das geladene Modell.
+      Erfolg wird nur bei bestätigtem Endzustand gemeldet; Fehlschläge nennen Phase und zuletzt bestätigten Zustand.
+    </td>
+  </tr>
+  <tr>
+    <td><strong>Info</strong></td>
+    <td>Zum ausgewählten Modell: Zustand, Aliase und Hinweis (z. B. „fehlgeschlagen (exit_code …)“).</td>
+  </tr>
+  <tr>
+    <td><strong>Parameter</strong></td>
+    <td>
+      Die aus <code>models.ini</code> (llama, inkl. globaler <code>[*]</code>-Sektion) und <code>opencode.jsonc</code>
+      für dieses Modell gefilterten Parameter, maskiert. Nicht sensible Werte sind direkt in der TUI bearbeitbar
+      (mit Bestätigung); vor dem Schreiben wird auf externe Änderungen geprüft. Sensible Werte sind nicht bearbeitbar.
+    </td>
+  </tr>
+  <tr>
+    <td><strong>Meldung / Status</strong></td>
+    <td>Rückmeldungen zu laufenden Vorgängen; bei Statusfehlern erscheint „Status unbekannt“ mit dem letzten bekannten Bestand.</td>
+  </tr>
+</table>
+
+<h3>Tasten</h3>
+<table>
+  <tr><th>Taste</th><th>Bedeutung</th></tr>
+  <tr><td><kbd>↑</kbd>/<kbd>↓</kbd></td><td>Auswahl in Modellliste bzw. Parameterzeilen</td></tr>
+  <tr><td><kbd>Tab</kbd> / <kbd>Umschalt+Tab</kbd></td><td>Fokus wechseln (Modelle ↔ Aktionen ↔ Parameter)</td></tr>
+  <tr><td><kbd>Enter</kbd> / Klick</td><td>Laden/Wechseln bzw. Entladen auslösen (mit Bestätigungsdialog)</td></tr>
+  <tr><td><kbd>r</kbd> / <kbd>F5</kbd></td><td>Bestand neu laden</td></tr>
+  <tr><td><kbd>t</kbd> / <kbd>T</kbd></td><td>Telemetrie-Ansicht öffnen</td></tr>
+  <tr><td><kbd>q</kbd></td><td>Beenden (während eines Wechsels gesperrt)</td></tr>
+  <tr><td>Maus</td><td>Klick auf Modell-/Parameterzeilen, Schaltflächen und Dialoge; Mausrad zum Scrollen</td></tr>
+</table>
+
+<h2 id="telemetrie">5. Telemetrie-Ansicht</h2>
+<figure class="figure">
+  <img src="img/tui-telemetrie.svg" alt="Illustration der grafischen Telemetrie-Ansicht im Stil von btop">
+  <figcaption>Illustratives SVG-Nachbild der Telemetrie-Ansicht im Stil von <code>btop</code> (keine echte Aufnahme). Links Modell/Router über GPU, rechts Host über CPU-Threads, darunter die Slots.</figcaption>
+</figure>
+<p>
+Die Telemetrie-Ansicht öffnet mit <kbd>t</kbd>/<kbd>T</kbd> und schließt mit <kbd>Esc</kbd>/<kbd>t</kbd>.
+Sie zeigt sofort eine erste Probe und aktualisiert sekündlich, ohne überlappende Abfragen und ohne Countdown.
+Die Sparklines der letzten 60 Sekunden werden nur im Speicher gehalten. Das Layout ist responsiv:
+bei schmalem Terminal werden die Panels gestapelt, bei knapper Höhe ohne Sparklines gezeichnet.
+</p>
+<p>
+Datenquellen sind ausschließlich lesend: <code>GET /models</code>, bei genau einem aktiven Modell
+<code>GET /metrics?model=&lt;ID&gt;</code> und <code>GET /slots?model=&lt;ID&gt;</code> (nur numerische Felder,
+keine Prompt-/Generierungstexte) sowie lokale Host-Werte aus <code>/proc</code> und <code>nvidia-smi</code>.
+Kein oder mehrere aktive Modelle werden ausdrücklich gemeldet; fehlende optionale Quellen
+(<code>--metrics</code>/<code>--slots</code> deaktiviert, <code>nvidia-smi</code> fehlt) werden je Bereich ausgewiesen.
+</p>
+
+<h2 id="werte">6. Werte im Detail</h2>
+
+<h3>Panel „Modell / Router“ (cyan)</h3>
+<table>
+  <tr><th>Anzeige</th><th>Bedeutung</th></tr>
+  <tr><td><code>&lt;ID&gt; [Zustand]</code></td><td>Aktives Modell und dessen Zustand am Router (grün = loaded, gelb = loading, blau = sleeping).</td></tr>
+  <tr><td><code>Laufzeit</code></td><td>Seit wann das Modell läuft, aus dem Header <code>Process-Start-Time-Unix</code>. Derzeit „unbekannt“, weil llama.cpp b12977 dort einen Mikrosekunden- statt Unix-Sekunden-Zeitstempel liefert (DeepThought verwirft ihn).</td></tr>
+  <tr><td><code>Anfragen X aktiv · Y wartend</code></td><td>Zahl der gerade verarbeiteten (<code>requests_processing</code>) bzw. wartenden (<code>requests_deferred</code>) Anfragen.</td></tr>
+  <tr><td><code>Busy/Decode</code></td><td><code>busy_slots_per_decode</code> – wie viele Slots pro Decode-Schritt beschäftigt sind.</td></tr>
+  <tr><td><code>Ø-Durchsatz Prompt … tok/s</code></td><td>Kumulierter Durchschnitt seit Serverstart: <code>prompt_tokens_total / prompt_seconds_total</code>. (Fallback: Router-Gauge.)</td></tr>
+  <tr><td><code>Ø-Durchsatz Generierung … tok/s</code></td><td>Kumulierter Durchschnitt seit Serverstart: <code>tokens_predicted_total / tokens_predicted_seconds_total</code>. (Fallback: Router-Gauge.)</td></tr>
+  <tr><td><code>Tokens Prompt · Cache · Generiert</code></td><td>Bisher verarbeitete Prompt-Token, davon aus dem Cache (<code>prompt_tokens_cached_total</code>), und generierte Token.</td></tr>
+  <tr><td><code>Decode · Max. Sequenz</code></td><td>Gesamtzahl Decode-Schritte (<code>decode_total</code>) und längste je verarbeitete Sequenz (<code>max_sequence_tokens</code>).</td></tr>
+  <tr><td><code>Prompt tok/s</code> / <code>Generierung tok/s</code> (Sparklines)</td><td>Durchsatz <em>je Messintervall</em> aus den Deltas der Token-/Zeit-Zähler – die letzte Minute, nur im Speicher.</td></tr>
+</table>
+<div class="note">
+Die alten Router-Gauges <code>llamacpp:prompt_tokens_seconds</code>/<code>llamacpp:predicted_tokens_seconds</code>
+werden nach jedem <code>/metrics</code>-Abruf zurückgesetzt und zeigen im Leerlauf deshalb 0.0.
+DeepThought berechnet den Durchsatz daher kumuliert aus den Monoton-Zählern; die Sparklines zeigen die Intervallwerte.
+</div>
+
+<h3>Panel „GPU“ (magenta)</h3>
+<table>
+  <tr><th>Anzeige</th><th>Bedeutung</th></tr>
+  <tr><td>GPU-Name</td><td>Bezeichnung aus <code>nvidia-smi</code> (z. B. NVIDIA GeForce GTX 1080 Ti).</td></tr>
+  <tr><td><code>GPU X %</code> + Balken + Sparkline</td><td>Auslastung der GPU; Balken und Sparkline der letzten 60 s.</td></tr>
+  <tr><td><code>VRAM genutzt/gesamt</code> + Balken + Sparkline</td><td>Belegter Videospeicher. Balkenfarbe: magenta &lt; 60 %, gelb ≥ 60 %, rot ≥ 85 %. Sparkline im Verhältnis 3:2 zur GPU-Sparkline.</td></tr>
+  <tr><td><code>Temp. X °C</code></td><td>GTX-Temperatur; grün &lt; 65 °C, gelb ≥ 65 °C, rot ≥ 80 °C.</td></tr>
+  <tr><td><code>Leist. X/Y W</code></td><td>Aufgenommene Leistung und Leistungsgrenze.</td></tr>
+  <tr><td><code>Takt X MHz</code></td><td>Grafik-Takt.</td></tr>
+</table>
+<p>Fehlt <code>nvidia-smi</code>, zeigt das Panel „nicht verfügbar“.</p>
+
+<h3>Panel „Host“ (blau)</h3>
+<table>
+  <tr><th>Anzeige</th><th>Bedeutung</th></tr>
+  <tr><td><code>CPU X %</code> + Balken + Sparkline</td><td>Gesamt-CPU-Auslastung aus <code>/proc/stat</code>; Sparkline fest auf 0–100 % skaliert.</td></tr>
+  <tr><td><code>RAM genutzt/gesamt</code> + Balken + Sparkline</td><td>Arbeitsspeicher aus <code>/proc/meminfo</code>.</td></tr>
+  <tr><td><code>Swap genutzt/gesamt</code></td><td>Swap-Auslastung.</td></tr>
+  <tr><td><code>Load Average a / b / c</code></td><td>Ladedurchschnitt für 1, 5 und 15 Minuten aus <code>/proc/loadavg</code>.</td></tr>
+  <tr><td>Hinweise</td><td>Optionale Anmerkungen (z. B. fehlende Quellen), grau an die Load-Zeile gereiht.</td></tr>
+</table>
+<p>Das Host-Panel wächst mit der Terminalhöhe; die CPU-/RAM-Sparklines teilen die verfügbare Höhe im Verhältnis 1:1.</p>
+
+<h3>Panel „CPU-Threads“</h3>
+<p>
+Auslastung jedes logischen Threads aus <code>/proc/stat</code>, als adaptives Raster
+(<code>T00</code>, <code>T01</code>, …) mit Balken und Prozentwerten; schmale Balken und zentrierte Restzeilen,
+sobald viel Höhe zur Verfügung steht. Fehlt die Quelle, erscheint „CPU-Threads nicht verfügbar“.
+</p>
+
+<h3>Panel „Slots“ (grün, über volle Breite)</h3>
+<table>
+  <tr><th>Anzeige</th><th>Bedeutung</th></tr>
+  <tr><td>Titel <code>Slots · X/Y aktiv</code></td><td>Anzahl aktiver Slots von insgesamt.</td></tr>
+  <tr><td><span style="color:var(--green)">●</span> <code>aktiv</code> / <span style="color:var(--muted)">○</span> <code>frei</code></td><td>Bearbeitet der Slot gerade eine Anfrage (<code>is_processing</code>).</td></tr>
+  <tr><td><code>Kontext [████░░] x/y</code></td><td>Kontextauslastung des Slots: belegte (<code>n_prompt_tokens</code>) über gesamte Kontextgröße (<code>n_ctx</code>).</td></tr>
+  <tr><td><code>Generiert N</code></td><td>Von diesem Slot generierte Token (<code>n_decoded</code>).</td></tr>
+</table>
+<p>
+Bei mehreren aktiven Modellen werden Slots nicht abgefragt („Mehrere Modelle aktiv; Slots werden nicht abgefragt.“);
+bei fehlender <code>--slots</code>-Option erscheint „Slots: nicht verfügbar: …“.
+</p>
+
+<h3>Telemetrie per CLI</h3>
+<p>
+<code>deepthought telemetry</code> gibt dieselbe Momentaufnahme einmalig als deutschen Text aus – mit Unicode-Balken,
+Thread-Auslastungen als Balkenraster mit Prozentwerten und optionalen ANSI-Farben an interaktiven Terminals.
+Keine Verlaufsdaten, kein Sampling-Loop, kein JSON.
+</p>
+
+<h2 id="konfiguration">7. Konfiguration</h2>
+<div class="panel">
+<p>
+Lokale Tool-Konfiguration: <code>--config</code>, Standard <code>$XDG_CONFIG_HOME/deepthought/config.toml</code>
+bzw. <code>~/.config/deepthought/config.toml</code>. Schlüsselfreie Vorlage: <code>config.example.toml</code>.
+</p>
+<pre><code>api_key     = "..."          # optional; Quelle für die Router-Authentifizierung
+models_ini  = "~/pfad/zu/models.ini"
+opencode_jsonc = "~/pfad/zu/opencode.jsonc"</code></pre>
+</div>
+<ul>
+  <li>Pfade werden absolut aufgelöst: relativ zur Konfigurationsdatei oder mit führendem <code>~/</code> gegen <code>HOME</code>.</li>
+  <li>Bei gesetztem <code>api_key</code> verlangt DeepThought Rechte ohne Gruppen-/Andere-Zugriff (<code>chmod 600</code>).</li>
+  <li>API-Key-Quellen in dieser Reihenfolge: <code>--api-key-file</code>, <code>api_key</code> in der Konfigurationsdatei, <code>LLAMA_API_KEY</code> aus der Umgebung.</li>
+  <li>Fehlermeldungen und Debug-Ausgaben enthalten keine Dateiinhalte oder Schlüssel.</li>
+</ul>
+
+<h2 id="sicherheit">8. Sicherheit</h2>
+<ul>
+  <li>Keine Secrets in Quellcode, Logs, Fehlermeldungen, Tests, Argumenten oder Commits; echte Konfigurationen mit <code>api_key</code> werden nicht eingecheckt.</li>
+  <li>Die Telemetrie ist ausschließlich lesend: keine Zustandsänderungen, keine Prompt-/Generierungstexte, keine Verlaufsdateien, kein Cloud-Zugriff.</li>
+  <li>Automatisierte Tests nutzen FakeRouter beziehungsweise lokale synthetische Stubs – keine echten Dienste oder Zugangsdaten.</li>
+  <li>Modellwechsel: Ziel wird vor dem Entladen validiert; bei nicht bestätigtem Entladen wird abgebrochen; nie auf ein anderes Modell ausweichen.</li>
+</ul>
+
+<footer>
+  DeepThought – Handbuch. Die beiden Abbildungen sind illustrative SVG-Nachbildungen und keine echten Screenshots.
+  Router: llama.cpp b12977 (Commit 1579b0254) unter <code>/opt/llm/bin/llama-b12977</code>.
+</footer>
+
+</div>
+</body>
+</html>

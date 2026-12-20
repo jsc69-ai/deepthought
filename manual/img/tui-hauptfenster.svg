@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" font-family="JetBrains Mono, Fira Code, Consolas, monospace" font-size="13">
+  <rect width="1200" height="675" fill="#0d1117"/>
+
+  <!-- Kopfzeile -->
+  <text x="10" y="26"><tspan fill="#56d4dd" font-weight="bold"> DeepThought </tspan><tspan fill="#8b949e">· http://192.168.178.72:8080</tspan></text>
+
+  <!-- Statusblock -->
+  <rect x="10" y="38" width="1180" height="62" fill="none" stroke="#8b949e"/>
+  <rect x="20" y="30" width="66" height="16" fill="#0d1117"/>
+  <text x="24" y="43" fill="#8b949e"> Status </text>
+  <text x="24" y="66" fill="#c9d1d9">1/1 Modelle · geladen: qwen3-14b</text>
+  <text x="24" y="88" fill="#8b949e">Router erreichbar · API-Key: Konfigurationsdatei</text>
+
+  <!-- Modelle (links, Fokus) -->
+  <rect x="10" y="112" width="470" height="398" fill="none" stroke="#56d4dd"/>
+  <rect x="20" y="104" width="212" height="16" fill="#0d1117"/>
+  <text x="24" y="117" fill="#56d4dd"> Modelle (3) · <tspan fill="#57ab5a">●</tspan> geladen </text>
+  <text x="24" y="142" fill="#8b949e">ID                     Zustand</text>
+  <rect x="14" y="150" width="462" height="20" fill="#1f6feb" fill-opacity="0.25"/>
+  <text x="24" y="165"><tspan fill="#57ab5a">●</tspan><tspan fill="#57ab5a"> qwen3-14b      loaded</tspan></text>
+  <text x="24" y="187" fill="#8b949e">  gemma3-12b     unloaded</text>
+  <text x="24" y="209" fill="#8b949e">  llama-3.1-8b   unloaded</text>
+  <rect x="470" y="122" width="4" height="380" fill="#30363d"/>
+  <rect x="470" y="122" width="4" height="120" fill="#8b949e"/>
+
+  <!-- Aktionen -->
+  <rect x="10" y="522" width="470" height="74" fill="none" stroke="#8b949e"/>
+  <rect x="20" y="514" width="72" height="16" fill="#0d1117"/>
+  <text x="24" y="527" fill="#8b949e"> Aktionen </text>
+  <rect x="24" y="544" width="200" height="34" fill="none" stroke="#56d4dd"/>
+  <text x="124" y="566" fill="#56d4dd" text-anchor="middle">[ Laden/Wechseln ]</text>
+  <rect x="240" y="544" width="150" height="34" fill="none" stroke="#8b949e"/>
+  <text x="315" y="566" fill="#8b949e" text-anchor="middle">[ Entladen ]</text>
+
+  <!-- Info -->
+  <rect x="492" y="112" width="698" height="96" fill="none" stroke="#8b949e"/>
+  <rect x="502" y="104" width="150" height="16" fill="#0d1117"/>
+  <text x="506" y="117" fill="#8b949e"> Info · qwen3-14b </text>
+  <text x="506" y="148">Zustand:  <tspan fill="#57ab5a">loaded</tspan></text>
+  <text x="506" y="170" fill="#c9d1d9">Aliase:   qwen</text>
+  <text x="506" y="192" fill="#8b949e">Hinweis:  –</text>
+
+  <!-- llama-Parameter -->
+  <rect x="492" y="220" width="698" height="180" fill="none" stroke="#8b949e"/>
+  <rect x="502" y="212" width="196" height="16" fill="#0d1117"/>
+  <text x="506" y="225" fill="#8b949e"> llama · models.ini (5) </text>
+  <text x="506" y="252" fill="#8b949e">Parameter          Wert</text>
+  <text x="506" y="276" fill="#79c0ff">n_ctx<tspan fill="#c9d1d9">            4096</tspan></text>
+  <text x="506" y="298" fill="#79c0ff">temp<tspan fill="#c9d1d9">            0.7</tspan></text>
+  <text x="506" y="320" fill="#79c0ff">top_k<tspan fill="#c9d1d9">           40</tspan></text>
+  <text x="506" y="342" fill="#79c0ff">top_p<tspan fill="#c9d1d9">           0.95</tspan></text>
+  <text x="506" y="364" fill="#79c0ff">repeat_penalty<tspan fill="#c9d1d9">  1.1</tspan></text>
+
+  <!-- OpenCode-Parameter -->
+  <rect x="492" y="412" width="698" height="184" fill="none" stroke="#8b949e"/>
+  <rect x="502" y="404" width="230" height="16" fill="#0d1117"/>
+  <text x="506" y="417" fill="#8b949e"> OpenCode · opencode.jsonc (4) </text>
+  <text x="506" y="444" fill="#8b949e">Parameter          Wert</text>
+  <text x="506" y="468" fill="#79c0ff">model<tspan fill="#c9d1d9">          qwen3-14b</tspan></text>
+  <text x="506" y="490" fill="#79c0ff">temperature<tspan fill="#c9d1d9">    0.7</tspan></text>
+  <text x="506" y="512" fill="#79c0ff">max_tokens<tspan fill="#c9d1d9">      4096</tspan></text>
+  <text x="506" y="534" fill="#79c0ff">api_key<tspan fill="#8b949e">        •••••••• (maskiert)</tspan></text>
+
+  <!-- Meldung -->
+  <rect x="10" y="608" width="1180" height="34" fill="none" stroke="#8b949e"/>
+  <rect x="20" y="600" width="72" height="16" fill="#0d1117"/>
+  <text x="24" y="613" fill="#8b949e"> Meldung </text>
+  <text x="24" y="631" fill="#8b949e">Bereit.</text>
+
+  <!-- Fußzeile -->
+  <text x="10" y="664" fill="#c9d1d9">↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   q: Beenden</text>
+</svg>
