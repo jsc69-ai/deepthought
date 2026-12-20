@@ -316,10 +316,11 @@ Erwartung:
 
 - `deepthought telemetry` gibt eine einmalige deutsche Text-Momentaufnahme mit
   Abschnitten `Modell` und `Host` sowie Unicode-Balkenanzeigen für CPU, RAM,
-  Swap, GPU und VRAM aus und beendet mit Exitcode `0`, sobald `/models`
-  erfolgreich gelesen wurde. Am Terminal sind die Balken farbig (rot/gelb/grün
-  nach Auslastung); in einer Pipe oder mit `NO_COLOR`/`TERM=dumb` erscheinen
-  keine ANSI-Codes.
+  Swap, GPU und VRAM aus, darunter ein Balkenraster mit der Auslastung jedes
+  logischen CPU-Threads (`T00` … `TNN` mit Prozentwert), und beendet mit
+  Exitcode `0`, sobald `/models` erfolgreich gelesen wurde. Am Terminal sind
+  die Balken farbig (rot/gelb/grün nach Auslastung); in einer Pipe oder mit
+  `NO_COLOR`/`TERM=dumb` erscheinen keine ANSI-Codes.
 - Bei genau einem aktiven Modell erscheinen Modell-ID, Zustand, Laufzeit aus
   `Process-Start-Time-Unix`, Router-Metriken (Anfragen, Durchsatz, Tokens) und
   Slot-Zahlen; Prompt- und Generierungstexte aus `/slots` tauchen nirgends
@@ -327,23 +328,28 @@ Erwartung:
 - Kein Modell geladen: Ausgabe nennt „Kein Modell geladen.“ und zeigt
   weiterhin die Host-Werte. Mehrere aktive Modelle: Ausgabe nennt sie
   ausdrücklich und fragt `/metrics` beziehungsweise `/slots` nicht ab.
-- Host: CPU, Load Average, RAM, Swap und GPU-Werte des ausführenden Rechners
-  erscheinen; fehlt `nvidia-smi`, werden die übrigen Werte weiterhin angezeigt
-  und die GPU als nicht verfügbar gemeldet. Ist `/metrics` oder `/slots` am
+- Host: CPU gesamt und je logischem Thread (`/proc/stat`), Load Average, RAM,
+  Swap und GPU-Werte des ausführenden Rechners erscheinen; fehlt `nvidia-smi`,
+  werden die übrigen Werte weiterhin angezeigt und die GPU als nicht verfügbar
+  gemeldet. Ist `/metrics` oder `/slots` am
   Router nicht aktiviert (`--metrics`/`--slots`), wird nur der jeweilige
   Bereich als nicht verfügbar ausgewiesen; Exitcode bleibt `0`.
 - Ist `/models` nicht erreichbar oder ungültig, erscheint `Status unbekannt:`
   auf `stderr`, Exitcode `3`, und der API-Key taucht nicht auf.
 - In der TUI öffnet `t` die eigene grafische Telemetrie-Ansicht mit farbigen
-  Bereichen, Balkenanzeigen und Sparklines (CPU, RAM, GPU, VRAM, Prompt-/
-  Generierungsdurchsatz; letzte 60 s nur im Speicher, beim Öffnen
-  zurückgesetzt). Beim Öffnen startet sofort eine erste Probe; danach
-  aktualisiert die Ansicht etwa jede Sekunde ohne überlappende Abfragen und
-  ohne Countdown-Anzeige. `r`/`F5` aktualisiert sofort, `t`/`Esc` schließt die
-  Ansicht, `q` beendet die TUI. Auf kleinen Terminals (ab 60×22) wechselt das
-  Layout in eine kompakte Anordnung. Bei einem Aktualisierungsfehler bleibt der
-  letzte Stand sichtbar, der Status zeigt `FEHLER` und der Fehler wird
-  angezeigt.
+  Bereichen, Balkenanzeigen, dem Raster aller CPU-Threads (`CPU-Threads`) und
+  Sparklines (CPU, RAM, GPU, VRAM, Prompt-/Generierungsdurchsatz; letzte 60 s
+  nur im Speicher, beim Öffnen zurückgesetzt). Im breiten Layout stehen links
+  Modell/Router über der GPU und rechts Host über den CPU-Threads (beide
+  Spalten gleich breit), darunter die Slots; die Durchsatzdiagramme bleiben
+  kompakt. Beim Öffnen startet sofort eine erste Probe; danach aktualisiert die
+  Ansicht etwa jede Sekunde ohne überlappende Abfragen und ohne
+  Countdown-Anzeige. `r`/`F5` aktualisiert sofort, `t`/`Esc` schließt die
+  Ansicht, `q` beendet die TUI. Das Hauptfenster benötigt mindestens 60×22; die
+  Telemetrie-Ansicht benötigt 60×34 und zeigt darunter einen
+  Vergrößerungshinweis, oberhalb davon wechselt das Layout in eine kompakte
+  Anordnung. Bei einem Aktualisierungsfehler bleibt der letzte Stand sichtbar,
+  der Status zeigt `FEHLER` und der Fehler wird angezeigt.
 - Während eines Modellwechsels oder Entladens bleibt die Telemetrie-Ansicht
   geschlossen; Telemetrie löst keine Zustandsänderung aus und verwendet
   dieselbe API-Key-Quelle wie die übrigen Befehle.
@@ -353,8 +359,9 @@ Erwartung:
 Der Router wurde mit `--metrics` neu gestartet (das genutzte `--slots` war
 bereits aktiv). `deepthought telemetry` las anschließend `/models`, `/metrics`
 und `/slots` sowie die Host-Werte und endete mit Exitcode `0`: Modellzustand,
-Anfragen, Durchsatz, Token-Zähler, Slot-Zahlen und Host-/GPU-Anzeigen waren
-vorhanden; die 501-Meldung für `/metrics` verschwand. Die Modell-Laufzeit
+Anfragen, Durchsatz, Token-Zähler, Slot-Zahlen sowie Host-/GPU-Anzeigen
+(inklusive CPU-Thread-Raster) vorhanden; die 501-Meldung für `/metrics`
+verschwand. Die Modell-Laufzeit
 zeigte `unbekannt`, weil der Router b12977 im Header `Process-Start-Time-Unix`
 einen Mikrosekunden-Zeitstempel (`t_start = ggml_time_us()`) und damit keine
 Unix-Sekunden liefert; DeepThought übernimmt nur Zeitpunkte, die nicht nach der

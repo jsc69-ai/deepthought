@@ -298,7 +298,8 @@ Moment erfasst.
   Modell geladen“; bei mehreren aktiven Modellen wird die Mehrdeutigkeit
   ausdrücklich genannt und auf eine geratene Abfrage verzichtet.
 - **Host:** Die Werte stammen von dem Rechner, auf dem das Werkzeug läuft:
-  CPU-Auslastung und Load Average aus `/proc`, RAM und Swap aus
+  CPU-Auslastung gesamt und je logischem Thread (`cpu0` … `cpuN`) sowie Load
+  Average aus `/proc`, RAM und Swap aus
   `/proc/meminfo` sowie GPU-Auslastung, VRAM, Temperatur, Leistung und Takt
   über `nvidia-smi`. Fehlt `nvidia-smi` oder eine andere Quelle, werden die
   übrigen Werte weiterhin angezeigt und der Ausfall wird je Bereich
@@ -309,7 +310,8 @@ Moment erfasst.
   `0` gilt, sobald `/models` erfolgreich gelesen wurde. Ist der Router-Status
   unbekannt, endet das Kommando mit Exitcode `3` und einer Meldung auf
   `stderr`.
-- **Darstellung:** Die Textausgabe nutzt Unicode-Balkenanzeigen für CPU, RAM,
+- **Darstellung:** Die Textausgabe nutzt Unicode-Balkenanzeigen für CPU (gesamt
+  und je logischem Thread im Raster mit Prozentwerten), RAM,
   Swap, GPU-Auslastung und VRAM. An einem interaktiven Terminal werden die
   Abschnitte und Balken zusätzlich farbig hervorgehoben (grün/gelb/rot je nach
   Auslastung); bei umgeleiteter Ausgabe, `NO_COLOR` oder `TERM=dumb` bleibt die
@@ -364,14 +366,15 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   laufenden Vorgangs oder Dialogs).
 - Die Telemetrie-Ansicht (`t`) zeigt dieselbe Momentaufnahme aus Router- und
   Host-Werten wie `deepthought telemetry`, jedoch als grafisches Dashboard im
-  Stil von `btop`: farbige, umrandete Bereiche für Modell/Router, Host, GPU und
-  Slots mit Balkenanzeigen für CPU, RAM, Swap, GPU-Auslastung, VRAM und
-  Slot-Kontext sowie Sparklines für CPU, RAM, GPU, VRAM und Prompt-/
-  Generierungsdurchsatz der letzten 60 Sekunden. Die Sparkline-Verläufe
-  existieren nur im Speicher der laufenden Ansicht und werden beim Öffnen
-  zurückgesetzt; es werden keine Verlaufsdaten persistiert. Auf schmalen oder
-  niedrigen Terminals wechselt das Layout in eine kompakte Anordnung mit
-  kürzeren Beschriftungen. Ein Statusfeld oben zeigt `LIVE`, `LÄDT` oder
+  Stil von `btop`: zwei gleich breite Spalten – links Modell/Router über GPU,
+  rechts Host über CPU-Threads – sowie darunter Slots, mit Balkenanzeigen für
+  CPU, CPU-Threads, RAM, Swap, GPU-Auslastung, VRAM und Slot-Kontext sowie
+  Sparklines für CPU, RAM, GPU, VRAM und Prompt-/Generierungsdurchsatz der
+  letzten 60 Sekunden. Die Durchsatzdiagramme sind bewusst kompakt. Die
+  Sparkline-Verläufe existieren nur im Speicher der laufenden Ansicht und
+  werden beim Öffnen zurückgesetzt; es werden keine Verlaufsdaten persistiert.
+  Auf schmalen oder niedrigen Terminals wechselt das Layout in eine kompakte
+  Anordnung mit kürzeren Beschriftungen. Ein Statusfeld oben zeigt `LIVE`, `LÄDT` oder
   `FEHLER`. Beim Öffnen wird sofort eine erste Probe gestartet und danach ohne
   Überlappung im Abstand von einer Sekunde aktualisiert; es gibt keine
   Countdown-Anzeige. `r`/`F5` löst eine sofortige Aktualisierung aus,
@@ -505,9 +508,11 @@ und benötigen keine Zugangsdaten:
   und Scrollbar bei überlaufenden Listen inklusive Klick- und Ziehbedienung,
   Filterung der Parameter nach ausgewähltem Modell, Maskierung, Bearbeiten mit
   Bestätigung, grafische Telemetrie-Ansicht per `t`/`Esc` mit Balken,
-  Sparkline-Verlauf (im Speicher, beim Öffnen zurückgesetzt), Mindestgröße
-  60×22, 1-s-Aktualisierung ohne Countdown sowie Hintergrund-Worker für Status,
-  Telemetrie, Wechsel und Entladen mit Fake-Backend.
+  CPU-Thread-Raster, Sparkline-Verlauf (im Speicher, beim Öffnen
+  zurückgesetzt), Mindestgröße des Hauptfensters 60×22 und der
+  Telemetrie-Ansicht 60×34, 1-s-Aktualisierung ohne Countdown sowie
+  Hintergrund-Worker für Status, Telemetrie, Wechsel und Entladen mit
+  Fake-Backend.
 - Unit-Tests in `src/lock.rs`: gegenseitiger Ausschluss, Freigabe und private
   Dateirechte.
 - Unit-Tests in `src/config.rs` und CLI-Tests: Konfigurationsdatei, Vorlage

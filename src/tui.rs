@@ -45,6 +45,7 @@ pub const NOT_INTERACTIVE_MESSAGE: &str =
 
 const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 22;
+const TELEMETRY_MIN_HEIGHT: u16 = 34;
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const TELEMETRY_HISTORY_LEN: usize = 60;
@@ -2393,6 +2394,21 @@ fn telemetry_panel(title: String, color: Color) -> Block<'static> {
 }
 
 fn draw_telemetry_view(frame: &mut Frame, area: Rect, state: &TuiState, router_url: &str) {
+    if area.width < MIN_WIDTH || area.height < TELEMETRY_MIN_HEIGHT {
+        let text = format!(
+            "Terminal zu klein für Telemetrie (benötigt mindestens {MIN_WIDTH}x{TELEMETRY_MIN_HEIGHT}, aktuell {}x{}). Bitte Fenster vergrößern; Esc/t zurück, q beendet.",
+            area.width, area.height
+        );
+        frame.render_widget(
+            Paragraph::new(text)
+                .wrap(Wrap { trim: true })
+                .alignment(Alignment::Center)
+                .style(Style::new().add_modifier(Modifier::BOLD)),
+            area,
+        );
+        return;
+    }
+
     let [header_area, body_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
@@ -2496,33 +2512,164 @@ fn draw_telemetry_view(frame: &mut Frame, area: Rect, state: &TuiState, router_u
         .clamp(3, 8)
         .min(dashboard_area.height.saturating_sub(8).max(3));
 
-    if dashboard_area.width >= 100 && dashboard_area.height >= 24 {
+    if dashboard_area.width >= 100 && dashboard_area.height >= 30 {
         let [main_area, slots_area] =
             Layout::vertical([Constraint::Min(10), Constraint::Length(slots_height)])
                 .areas(dashboard_area);
         let [left_area, right_area] =
-            Layout::horizontal([Constraint::Percentage(56), Constraint::Percentage(44)])
+            Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
                 .areas(main_area);
-        let [host_area, gpu_area] =
-            Layout::vertical([Constraint::Percentage(48), Constraint::Percentage(52)])
-                .areas(right_area);
-        draw_router_panel(frame, left_area, snapshot, state);
-        draw_host_panel(frame, host_area, snapshot, state);
+        let host_height = 10.min(main_area.height.saturating_sub(8)).max(6);
+        let threads_inner_height = main_area
+            .height
+            .saturating_sub(host_height)
+            .saturating_sub(2);
+        let grid = cpu_thread_grid_layout(
+            right_area.width.saturating_sub(2),
+            threads_inner_height,
+            snapshot.host.cpu_threads.len(),
+        );
+        let threads_height = grid.rows.max(1) as u16 + 2;
+        let gpu_height = 11.min(main_area.height.saturating_sub(9)).max(7);
+        let [router_area, gpu_area] =
+            Layout::vertical([Constraint::Min(9), Constraint::Length(gpu_height)]).areas(left_area);
+        let [host_area, threads_area] = Layout::vertical([
+            Constraint::Length(host_height),
+            Constraint::Min(threads_height),
+        ])
+        .areas(right_area);
+        draw_router_panel(frame, router_area, snapshot, state);
         draw_gpu_panel(frame, gpu_area, snapshot, state);
+        draw_host_panel(frame, host_area, snapshot, state);
+        draw_cpu_threads_panel(frame, threads_area, &snapshot.host.cpu_threads);
         draw_slots_panel(frame, slots_area, snapshot);
     } else {
-        let [router_area, host_area, gpu_area, slots_area] = Layout::vertical([
-            Constraint::Length(5),
+        let compact_slots_height = slots_height.min(5);
+        let available_threads_height = dashboard_area
+            .height
+            .saturating_sub(5 + 5 + 5 + compact_slots_height);
+        let grid = cpu_thread_grid_layout(
+            dashboard_area.width.saturating_sub(2),
+            available_threads_height.saturating_sub(2),
+            snapshot.host.cpu_threads.len(),
+        );
+        let threads_height = (grid.rows.max(1) as u16 + 2).min(available_threads_height.max(3));
+        let [router_area, gpu_area, host_area, threads_area, slots_area] = Layout::vertical([
             Constraint::Length(5),
             Constraint::Min(5),
-            Constraint::Length(slots_height.min(5)),
+            Constraint::Length(5),
+            Constraint::Length(threads_height),
+            Constraint::Length(compact_slots_height),
         ])
         .areas(dashboard_area);
         draw_router_panel(frame, router_area, snapshot, state);
-        draw_host_panel(frame, host_area, snapshot, state);
         draw_gpu_panel(frame, gpu_area, snapshot, state);
+        draw_host_panel(frame, host_area, snapshot, state);
+        draw_cpu_threads_panel(frame, threads_area, &snapshot.host.cpu_threads);
         draw_slots_panel(frame, slots_area, snapshot);
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ThreadGridLayout {
+    columns: usize,
+    rows: usize,
+    bar_width: usize,
+    gap: usize,
+}
+
+fn cpu_thread_grid_layout(inner_width: u16, inner_height: u16, count: usize) -> ThreadGridLayout {
+    let width = inner_width as usize;
+    let height = (inner_height as usize).max(1);
+    let mut fallback = ThreadGridLayout {
+        columns: 1,
+        rows: count.max(1),
+        bar_width: 1,
+        gap: 1,
+    };
+    for bar_width in (1..=8).rev() {
+        // "T00 " + Balken + " " + "100%"
+        let cell_width = 4 + bar_width + 1 + 4;
+        let gap = if cell_width >= 13 { 2 } else { 1 };
+        let columns = ((width + gap) / (cell_width + gap)).max(1);
+        let rows = count.max(1).div_ceil(columns);
+        let layout = ThreadGridLayout {
+            columns,
+            rows,
+            bar_width,
+            gap,
+        };
+        if rows <= height {
+            return layout;
+        }
+        fallback = layout;
+    }
+    fallback
+}
+
+fn draw_cpu_threads_panel(frame: &mut Frame, area: Rect, threads: &[Option<f64>]) {
+    let block = telemetry_panel(format!(" CPU-Threads · {} ", threads.len()), Color::Blue);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    if threads.is_empty() {
+        frame.render_widget(
+            Paragraph::new("CPU-Threads nicht verfügbar").style(Style::new().fg(Color::Gray)),
+            inner,
+        );
+        return;
+    }
+    let layout = cpu_thread_grid_layout(inner.width, inner.height, threads.len());
+    let bar_width = layout.bar_width;
+    let lines: Vec<Line<'static>> = threads
+        .chunks(layout.columns)
+        .enumerate()
+        .take(inner.height as usize)
+        .map(|(row, chunk)| {
+            let mut spans = Vec::new();
+            for (offset, percent) in chunk.iter().enumerate() {
+                if offset > 0 {
+                    spans.push(Span::raw(" ".repeat(layout.gap)));
+                }
+                let index = row * layout.columns + offset;
+                spans.push(Span::styled(
+                    format!("T{index:02} "),
+                    Style::new().fg(Color::Gray),
+                ));
+                let value = percent
+                    .filter(|value| value.is_finite())
+                    .map(|value| value.clamp(0.0, 100.0));
+                let filled = value
+                    .map(|value| (value / 100.0 * bar_width as f64).round() as usize)
+                    .unwrap_or(0)
+                    .min(bar_width);
+                let color = match value {
+                    None => Color::Gray,
+                    Some(value) if value >= 85.0 => Color::Red,
+                    Some(value) if value >= 60.0 => Color::Yellow,
+                    Some(_) => Color::Green,
+                };
+                spans.push(Span::styled(
+                    "█".repeat(filled),
+                    Style::new().fg(color).add_modifier(Modifier::BOLD),
+                ));
+                spans.push(Span::styled(
+                    "░".repeat(bar_width - filled),
+                    Style::new().fg(Color::DarkGray),
+                ));
+                let text = match value {
+                    Some(value) => format!("{value:>3.0}%"),
+                    None => format!("{:>4}", "–"),
+                };
+                spans.push(Span::raw(" "));
+                spans.push(Span::styled(text, Style::new().fg(color)));
+            }
+            Line::from(spans)
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 fn telemetry_slot_line_count(snapshot: &TelemetrySnapshot) -> usize {
@@ -2672,7 +2819,7 @@ fn draw_router_panel(
     frame.render_widget(Paragraph::new(lines), text_area);
 
     if graph_height >= 8 {
-        let rows = ((graph_height.saturating_sub(2)) / 2).clamp(2, 12);
+        let rows = ((graph_height.saturating_sub(2)) / 2).clamp(2, 3);
         let mut y = inner.y + text_height;
         draw_throughput_graph(
             frame,
@@ -3063,12 +3210,12 @@ fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, s
         };
         frame.render_widget(
             Paragraph::new(Line::from(vec![
-                Span::styled("Temperatur ", Style::new().fg(Color::Gray)),
+                Span::styled("Temp. ", Style::new().fg(Color::Gray)),
                 Span::styled(
                     format_opt_f64(gpu.temperature_c, 1, "°C"),
                     Style::new().fg(temp_color),
                 ),
-                Span::styled("  ·  Leistung ", Style::new().fg(Color::Gray)),
+                Span::styled("  ·  Leist. ", Style::new().fg(Color::Gray)),
                 Span::styled(
                     format_power(gpu.power_draw_w, gpu.power_limit_w),
                     Style::new().fg(Color::White),
@@ -3908,9 +4055,22 @@ mod tests {
             },
             host: HostTelemetry {
                 cpu_percent: Some(12.5),
+                cpu_threads: (0..44)
+                    .map(|index| Some((index as f64 * 7.0) % 100.0))
+                    .collect(),
                 memory: Some(MemoryTelemetry {
                     used_bytes: 8 * 1024 * 1024 * 1024,
                     total_bytes: 16 * 1024 * 1024 * 1024,
+                }),
+                gpu: Some(crate::telemetry::GpuTelemetry {
+                    name: "Test-GPU".to_owned(),
+                    utilization_percent: Some(25.0),
+                    memory_used_bytes: Some(4 * 1024 * 1024 * 1024),
+                    memory_total_bytes: Some(8 * 1024 * 1024 * 1024),
+                    temperature_c: Some(45.0),
+                    power_draw_w: Some(50.0),
+                    power_limit_w: Some(250.0),
+                    graphics_clock_mhz: Some(1500.0),
                 }),
                 ..HostTelemetry::default()
             },
@@ -4863,16 +5023,70 @@ mod tests {
             result: Ok(Box::new(telemetry_sample())),
         });
 
-        let text = render(&mut state, 60, 22);
+        let text = render(&mut state, 60, 34);
         assert!(text.contains("Modell / Router"));
         assert!(text.contains("alpha [loaded]"));
         assert!(text.contains("Host"));
         assert!(text.contains("CPU"));
+        assert!(text.contains("CPU-Threads · 44"));
+        assert!(text.contains("T00"));
+        assert!(text.contains("T43"));
+        let thread_line = text
+            .lines()
+            .find(|line| line.contains("T43"))
+            .expect("Thread-Zeile");
+        assert!(thread_line.contains('%'), "Thread-Zeile zeigt Prozentwert");
         assert!(text.contains("GPU"));
         assert!(text.contains("Slots"));
         assert!(text.contains("1-s-Aktualisierung"));
         assert!(text.contains("Esc/t"));
         assert!(text.contains("q"));
+    }
+
+    #[test]
+    fn telemetry_wide_layout_uses_equal_columns_and_requested_order() {
+        let mut state = state_with(snapshot_ab());
+        state.open_telemetry();
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(telemetry_sample())),
+        });
+
+        let text = render(&mut state, 120, 40);
+        let lines: Vec<&str> = text.lines().collect();
+        let position = |needle: &str| {
+            let row = lines
+                .iter()
+                .position(|line| line.contains(needle))
+                .unwrap_or_else(|| panic!("{needle} fehlt"));
+            let byte = lines[row].find(needle).expect("Spalte");
+            (lines[row][..byte].chars().count(), row)
+        };
+        let router = position("Modell / Router");
+        let gpu = position("GPU");
+        let host = position("Host");
+        let threads = position("CPU-Threads");
+
+        assert!(router.0 < 10);
+        assert_eq!(
+            host.0 - router.0,
+            60,
+            "rechte Spalte beginnt bei der halben Breite"
+        );
+        assert!(gpu.1 > router.1, "GPU steht unter Modell/Router");
+        assert!(threads.1 > host.1, "CPU-Threads stehen unter Host");
+    }
+
+    #[test]
+    fn telemetry_view_asks_for_larger_terminal_below_minimum_height() {
+        let mut state = state_with(snapshot_ab());
+        state.open_telemetry();
+        let text = render(&mut state, 60, 22);
+        assert!(text.contains("Terminal zu klein für Telemetrie"));
+        assert!(text.contains("60x34"));
     }
 
     #[test]
@@ -4948,13 +5162,22 @@ mod tests {
         });
         assert!(!state.telemetry_refreshing);
 
-        let text = render(&mut state, 120, 30);
+        let text = render(&mut state, 120, 34);
         assert!(text.contains("Telemetrie"));
         assert!(text.contains("Modell / Router"));
         assert!(text.contains("alpha [loaded]"));
         assert!(text.contains("Laufzeit: 1m 05s"));
         assert!(text.contains("CPU  12.5 %"));
         assert!(text.contains("Host"));
+        assert!(text.contains("CPU-Threads · 44"));
+        assert!(text.contains("T43"));
+        let thread_line = text
+            .lines()
+            .find(|line| line.contains("T43"))
+            .expect("Thread-Zeile");
+        assert!(thread_line.contains('%'));
+        assert!(text.contains("Temp."));
+        assert!(text.contains("Leist."));
         assert!(text.contains("GPU"));
         assert!(text.contains("Slots"));
         assert!(text.contains("1-s-Aktualisierung"));
@@ -5004,7 +5227,7 @@ mod tests {
             state.telemetry_error.as_deref(),
             Some("Verbindungsfehler: Router weg")
         );
-        let text = render(&mut state, 120, 30);
+        let text = render(&mut state, 120, 34);
         assert!(text.contains("Aktualisierung fehlgeschlagen"));
         assert!(text.contains("letzter Stand"));
         assert!(text.contains("alpha [loaded]"));

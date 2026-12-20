@@ -91,6 +91,8 @@ pub struct GpuTelemetry {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HostTelemetry {
     pub cpu_percent: Option<f64>,
+    /// Auslastung je logischem CPU-Thread aus `/proc/stat` (`cpu0`, `cpu1`, ...).
+    pub cpu_threads: Vec<Option<f64>>,
     pub memory: Option<MemoryTelemetry>,
     pub swap: Option<MemoryTelemetry>,
     pub load: Option<LoadTelemetry>,
@@ -112,8 +114,11 @@ impl HostProbe for SystemHostProbe {
     fn sample(&mut self) -> HostTelemetry {
         let mut host = HostTelemetry::default();
 
-        match sample_cpu_percent() {
-            Ok(value) => host.cpu_percent = Some(value),
+        match sample_cpu() {
+            Ok((cpu_percent, cpu_threads)) => {
+                host.cpu_percent = Some(cpu_percent);
+                host.cpu_threads = cpu_threads;
+            }
             Err(message) => host.notes.push(message),
         }
 
@@ -435,6 +440,7 @@ fn format_telemetry_impl(snapshot: &TelemetrySnapshot, color: bool) -> String {
         format_opt_f64(host.cpu_percent, 1, "%"),
         format_load(host.load.as_ref())
     );
+    format_cpu_threads(&mut out, &host.cpu_threads, color);
 
     let ram_percent = host.memory.as_ref().and_then(MemoryTelemetry::percent);
     let _ = writeln!(
@@ -526,13 +532,51 @@ fn format_meter(percent: Option<f64>, color: bool) -> String {
     if !color {
         return plain;
     }
-    let code = match percent {
+    let code = meter_ansi_code(percent);
+    format!("\x1b[{code}m{plain}\x1b[0m")
+}
+
+fn meter_ansi_code(percent: Option<f64>) -> &'static str {
+    match percent {
         None => "90",
         Some(value) if value >= 85.0 => "1;31",
         Some(value) if value >= 60.0 => "1;33",
         Some(_) => "1;32",
-    };
-    format!("\x1b[{code}m{plain}\x1b[0m")
+    }
+}
+
+fn format_cpu_threads(out: &mut String, threads: &[Option<f64>], color: bool) {
+    if threads.is_empty() {
+        return;
+    }
+    const COLUMNS: usize = 3;
+    const BAR_WIDTH: usize = 10;
+    for (row, chunk) in threads.chunks(COLUMNS).enumerate() {
+        out.push_str("        ");
+        for (offset, percent) in chunk.iter().enumerate() {
+            if offset > 0 {
+                out.push_str("  ");
+            }
+            let index = row * COLUMNS + offset;
+            let filled = percent
+                .map(|value| (clamp_percent(value) / 100.0 * BAR_WIDTH as f64).round() as usize)
+                .unwrap_or(0)
+                .min(BAR_WIDTH);
+            let bar = format!("[{}{}]", "█".repeat(filled), "░".repeat(BAR_WIDTH - filled));
+            let bar = if color {
+                let code = meter_ansi_code(*percent);
+                format!("\x1b[{code}m{bar}\x1b[0m")
+            } else {
+                bar
+            };
+            let percent_text = match percent {
+                Some(value) => format!("{:.1}%", clamp_percent(*value)),
+                None => "–".to_owned(),
+            };
+            let _ = write!(out, "T{index:02} {bar} {percent_text:>6}");
+        }
+        out.push('\n');
+    }
 }
 
 fn format_context_ratio(used: Option<u64>, total: Option<u64>) -> String {
@@ -595,17 +639,33 @@ pub(crate) fn bytes_to_gib(bytes: u64) -> f64 {
     bytes as f64 / (1024.0 * 1024.0 * 1024.0)
 }
 
-fn sample_cpu_percent() -> Result<f64, String> {
-    let first = read_cpu_times()?;
+fn sample_cpu() -> Result<(f64, Vec<Option<f64>>), String> {
+    let first = read_cpu_stat()?;
     thread::sleep(CPU_SAMPLE_WINDOW);
-    let second = read_cpu_times()?;
+    let second = read_cpu_stat()?;
+    let aggregate = cpu_usage_percent(first.aggregate, second.aggregate);
+    let threads = second
+        .threads
+        .iter()
+        .enumerate()
+        .map(|(index, second_thread)| {
+            first
+                .threads
+                .get(index)
+                .map(|first_thread| cpu_usage_percent(*first_thread, *second_thread))
+        })
+        .collect();
+    Ok((aggregate, threads))
+}
+
+fn cpu_usage_percent(first: CpuTimes, second: CpuTimes) -> f64 {
     let total_delta = second.total.saturating_sub(first.total);
     if total_delta == 0 {
-        return Ok(0.0);
+        return 0.0;
     }
     let idle_delta = second.idle.saturating_sub(first.idle);
     let busy_delta = total_delta.saturating_sub(idle_delta);
-    Ok((100.0 * busy_delta as f64 / total_delta as f64).clamp(0.0, 100.0))
+    (100.0 * busy_delta as f64 / total_delta as f64).clamp(0.0, 100.0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -614,26 +674,55 @@ struct CpuTimes {
     idle: u64,
 }
 
-fn read_cpu_times() -> Result<CpuTimes, String> {
-    let content = fs::read_to_string("/proc/stat")
-        .map_err(|_| "CPU-Auslastung nicht verfügbar (/proc/stat)".to_owned())?;
-    parse_cpu_times(&content)
-        .ok_or_else(|| "CPU-Auslastung nicht verfügbar (/proc/stat)".to_owned())
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CpuStat {
+    aggregate: CpuTimes,
+    threads: Vec<CpuTimes>,
 }
 
-fn parse_cpu_times(content: &str) -> Option<CpuTimes> {
-    let line = content
-        .lines()
-        .find(|line| line.starts_with("cpu ") || *line == "cpu")?;
-    let values: Vec<u64> = line
-        .split_whitespace()
-        .skip(1)
+fn read_cpu_stat() -> Result<CpuStat, String> {
+    let content = fs::read_to_string("/proc/stat")
+        .map_err(|_| "CPU-Auslastung nicht verfügbar (/proc/stat)".to_owned())?;
+    parse_cpu_stat(&content).ok_or_else(|| "CPU-Auslastung nicht verfügbar (/proc/stat)".to_owned())
+}
+
+fn parse_cpu_stat(content: &str) -> Option<CpuStat> {
+    let mut aggregate = None;
+    let mut indexed_threads: Vec<(usize, CpuTimes)> = Vec::new();
+    for line in content.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        if name == "cpu" {
+            aggregate = Some(parse_cpu_line(parts)?);
+        } else if let Some(index) = name
+            .strip_prefix("cpu")
+            .filter(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+            .and_then(|rest| rest.parse::<usize>().ok())
+        {
+            indexed_threads.push((index, parse_cpu_line(parts)?));
+        }
+    }
+    indexed_threads.sort_by_key(|(index, _)| *index);
+    Some(CpuStat {
+        aggregate: aggregate?,
+        threads: indexed_threads
+            .into_iter()
+            .map(|(_, times)| times)
+            .collect(),
+    })
+}
+
+fn parse_cpu_line<'a>(parts: impl Iterator<Item = &'a str>) -> Option<CpuTimes> {
+    let values: Vec<u64> = parts
+        .take(8)
         .filter_map(|part| part.parse::<u64>().ok())
         .collect();
     if values.len() < 4 {
         return None;
     }
-    let total = values.iter().take(8).sum();
+    let total = values.iter().sum();
     let idle = values[3] + values.get(4).copied().unwrap_or(0);
     Some(CpuTimes { total, idle })
 }
@@ -925,15 +1014,35 @@ mod tests {
     }
 
     #[test]
-    fn cpu_parser_computes_total_and_idle_from_first_cpu_line() {
-        let stat = "cpu0 1 2 3 4\ncpu  100 0 50 800 50 0 0 0 0 0\n";
+    fn cpu_parser_reads_aggregate_and_every_thread() {
+        let stat = "cpu0 1 2 3 4\ncpu1 5 0 0 5\ncpu  100 0 50 800 50 0 0 0 0 0\n";
         assert_eq!(
-            parse_cpu_times(stat),
-            Some(CpuTimes {
-                total: 1000,
-                idle: 850,
+            parse_cpu_stat(stat),
+            Some(CpuStat {
+                aggregate: CpuTimes {
+                    total: 1000,
+                    idle: 850,
+                },
+                threads: vec![
+                    CpuTimes { total: 10, idle: 4 },
+                    CpuTimes { total: 10, idle: 5 },
+                ],
             })
         );
+    }
+
+    #[test]
+    fn cpu_usage_delta_computes_percent_and_zero_window() {
+        let first = CpuTimes {
+            total: 100,
+            idle: 40,
+        };
+        let second = CpuTimes {
+            total: 200,
+            idle: 80,
+        };
+        assert_eq!(cpu_usage_percent(first, second), 60.0);
+        assert_eq!(cpu_usage_percent(second, second), 0.0);
     }
 
     #[test]
@@ -978,6 +1087,9 @@ mod tests {
             },
             host: HostTelemetry {
                 cpu_percent: Some(12.5),
+                cpu_threads: (0..44)
+                    .map(|index| Some((index as f64 * 7.5) % 100.0))
+                    .collect(),
                 memory: Some(MemoryTelemetry {
                     used_bytes: 8 * 1024 * 1024 * 1024,
                     total_bytes: 16 * 1024 * 1024 * 1024,
@@ -998,6 +1110,8 @@ mod tests {
         assert!(text.contains("Slots: 1/1 aktiv"));
         assert!(text.contains("CPU   ["));
         assert!(text.contains("12.5 % · Load: 0.10 / 0.20 / 0.30"));
+        assert!(text.contains("T00 ["));
+        assert!(text.contains("T43 ["));
         assert!(text.contains("8.00 / 16.00 GiB (50.0 %)"));
         assert!(text.contains("GPU   nicht verfügbar"));
         assert!(text.contains("Hinweis: nvidia-smi nicht verfügbar"));
