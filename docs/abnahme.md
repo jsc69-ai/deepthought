@@ -341,16 +341,21 @@ Erwartung:
   Bereichen, Balkenanzeigen, dem Raster aller CPU-Threads (`CPU-Threads`) und
   Sparklines (CPU, RAM, GPU, VRAM sowie Prompt-/Generierungsdurchsatz je
   Messintervall aus Zählerdeltas; letzte 60 s nur im Speicher, beim Öffnen
-  zurückgesetzt). Im breiten Layout stehen links
-  Modell/Router über der GPU und rechts Host über den CPU-Threads (beide
-  Spalten gleich breit), darunter die Slots; die Durchsatzdiagramme bleiben
-  kompakt. Beim Öffnen startet sofort eine erste Probe; danach aktualisiert die
-  Ansicht etwa jede Sekunde ohne überlappende Abfragen und ohne
-  Countdown-Anzeige. `r`/`F5` aktualisiert sofort, `t`/`Esc` schließt die
-  Ansicht, `q` beendet die TUI. Das Hauptfenster benötigt mindestens 60×22; die
-  Telemetrie-Ansicht benötigt 60×34 und zeigt darunter einen
-  Vergrößerungshinweis, oberhalb davon wechselt das Layout in eine kompakte
-  Anordnung. Bei einem Aktualisierungsfehler bleibt der letzte Stand sichtbar,
+  zurückgesetzt). Im breiten Layout bilden Modell/Router links und Host rechts
+  eine gemeinsame obere Zeile; darunter füllen GPU links und CPU-Threads rechts
+  die restliche Höhe, darunter stehen die Slots in voller Breite. Die
+  Durchsatz-Sparklines im Router sind einzeilig und stehen neben ihrer
+  Beschriftung, die GPU-Sparkline wächst in die verfügbare Höhe, und alle
+  Sparklines skalieren auf den sichtbaren Maximalwert. Das Thread-Raster nutzt
+  bei ausreichender Höhe breitere Balken und zentriert übrige Zeilen. Beim
+  Öffnen startet sofort eine erste Probe; danach aktualisiert die Ansicht etwa
+  jede Sekunde ohne überlappende Abfragen und ohne Countdown-Anzeige.
+  `r`/`F5` aktualisiert sofort, `t`/`Esc` schließt die Ansicht, `q` beendet die
+  TUI. Das Hauptfenster benötigt mindestens 60×22; die Telemetrie-Ansicht
+  benötigt 60×34 und zeigt darunter einen Vergrößerungshinweis. Auf schmalen
+  Terminals stapelt sich das Layout (Modell/Router, GPU, Host, CPU-Threads,
+  Slots); bei knapper Höhe entfallen die Sparklines, damit alle Threads
+  sichtbar bleiben. Bei einem Aktualisierungsfehler bleibt der letzte Stand sichtbar,
   der Status zeigt `FEHLER` und der Fehler wird angezeigt.
 - Während eines Modellwechsels oder Entladens bleibt die Telemetrie-Ansicht
   geschlossen; Telemetrie löst keine Zustandsänderung aus und verwendet

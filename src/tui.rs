@@ -2580,51 +2580,43 @@ fn draw_telemetry_view(frame: &mut Frame, area: Rect, state: &TuiState, router_u
         .min(dashboard_area.height.saturating_sub(8).max(3));
 
     if dashboard_area.width >= 100 && dashboard_area.height >= 30 {
-        let [main_area, slots_area] =
-            Layout::vertical([Constraint::Min(10), Constraint::Length(slots_height)])
-                .areas(dashboard_area);
-        let [left_area, right_area] =
-            Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
-                .areas(main_area);
-        let host_height = 10.min(main_area.height.saturating_sub(8)).max(6);
-        let threads_inner_height = main_area
-            .height
-            .saturating_sub(host_height)
-            .saturating_sub(2);
-        let grid = cpu_thread_grid_layout(
-            right_area.width.saturating_sub(2),
-            threads_inner_height,
-            snapshot.host.cpu_threads.len(),
-        );
-        let threads_height = grid.rows.max(1) as u16 + 2;
-        let gpu_height = 11.min(main_area.height.saturating_sub(9)).max(7);
-        let [router_area, gpu_area] =
-            Layout::vertical([Constraint::Min(9), Constraint::Length(gpu_height)]).areas(left_area);
-        let [host_area, threads_area] = Layout::vertical([
-            Constraint::Length(host_height),
-            Constraint::Min(threads_height),
+        let top_height = telemetry_top_row_height(snapshot);
+        let [top_area, bottom_area, slots_area] = Layout::vertical([
+            Constraint::Length(top_height),
+            Constraint::Min(8),
+            Constraint::Length(slots_height),
         ])
-        .areas(right_area);
+        .areas(dashboard_area);
+        let [router_area, host_area] =
+            Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .areas(top_area);
+        let [gpu_area, threads_area] =
+            Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .areas(bottom_area);
         draw_router_panel(frame, router_area, snapshot, state);
-        draw_gpu_panel(frame, gpu_area, snapshot, state);
         draw_host_panel(frame, host_area, snapshot, state);
+        draw_gpu_panel(frame, gpu_area, snapshot, state);
         draw_cpu_threads_panel(frame, threads_area, &snapshot.host.cpu_threads);
         draw_slots_panel(frame, slots_area, snapshot);
     } else {
         let compact_slots_height = slots_height.min(5);
-        let available_threads_height = dashboard_area
-            .height
-            .saturating_sub(5 + 5 + 5 + compact_slots_height);
-        let grid = cpu_thread_grid_layout(
+        let threads_min = min_thread_panel_height(
             dashboard_area.width.saturating_sub(2),
-            available_threads_height.saturating_sub(2),
             snapshot.host.cpu_threads.len(),
         );
-        let threads_height = (grid.rows.max(1) as u16 + 2).min(available_threads_height.max(3));
+        let available_panels = dashboard_area
+            .height
+            .saturating_sub(compact_slots_height + threads_min);
+        let (router_height, gpu_height, host_height) =
+            narrow_panel_heights(available_panels, snapshot);
+        let threads_height = dashboard_area
+            .height
+            .saturating_sub(router_height + gpu_height + host_height + compact_slots_height)
+            .max(threads_min);
         let [router_area, gpu_area, host_area, threads_area, slots_area] = Layout::vertical([
-            Constraint::Length(5),
-            Constraint::Min(5),
-            Constraint::Length(5),
+            Constraint::Length(router_height),
+            Constraint::Length(gpu_height),
+            Constraint::Length(host_height),
             Constraint::Length(threads_height),
             Constraint::Length(compact_slots_height),
         ])
@@ -2635,6 +2627,96 @@ fn draw_telemetry_view(frame: &mut Frame, area: Rect, state: &TuiState, router_u
         draw_cpu_threads_panel(frame, threads_area, &snapshot.host.cpu_threads);
         draw_slots_panel(frame, slots_area, snapshot);
     }
+}
+
+const GPU_COMPACT_HEIGHT: u16 = 7;
+const GPU_FULL_HEIGHT: u16 = 11;
+
+fn router_text_lines(snapshot: &TelemetrySnapshot) -> usize {
+    match &snapshot.model {
+        ModelTelemetry::NoModel => 1,
+        ModelTelemetry::MultipleModels(_) => 2,
+        ModelTelemetry::Model { metrics, .. } => match metrics {
+            Ok(_) => 5,
+            Err(_) => 2,
+        },
+    }
+}
+
+fn router_full_height(snapshot: &TelemetrySnapshot) -> u16 {
+    let sparklines = match &snapshot.model {
+        ModelTelemetry::Model { metrics: Ok(_), .. } => 2,
+        _ => 0,
+    };
+    (router_text_lines(snapshot) + sparklines + 2) as u16
+}
+
+fn host_content_lines(snapshot: &TelemetrySnapshot, sparklines: bool) -> usize {
+    let notes = if snapshot.host.notes.is_empty() { 0 } else { 1 };
+    let base = if sparklines { 6 } else { 4 };
+    base + notes
+}
+
+fn host_full_height(snapshot: &TelemetrySnapshot) -> u16 {
+    (host_content_lines(snapshot, true) + 2) as u16
+}
+
+fn telemetry_top_row_height(snapshot: &TelemetrySnapshot) -> u16 {
+    router_full_height(snapshot).max(host_full_height(snapshot))
+}
+
+fn min_thread_panel_height(inner_width: u16, count: usize) -> u16 {
+    let width = inner_width as usize;
+    let count = count.max(1);
+    let gap = 1;
+    // Schmalster Balken (1 Zeichen): "T00 " + Balken + " " + "100%".
+    let cell_width = 4 + 1 + 1 + 4;
+    let columns = ((width + gap) / (cell_width + gap)).max(1);
+    let rows = count.div_ceil(columns);
+    rows as u16 + 2
+}
+
+fn narrow_panel_heights(available: u16, snapshot: &TelemetrySnapshot) -> (u16, u16, u16) {
+    let full_router = router_full_height(snapshot);
+    let full_host = host_full_height(snapshot);
+    let full_total = full_router + full_host + GPU_FULL_HEIGHT;
+    let compact_router = (router_text_lines(snapshot) as u16 + 2).max(5);
+    let compact_host = ((host_content_lines(snapshot, false) + 2) as u16).max(6);
+    let compact_total = compact_router + compact_host + GPU_COMPACT_HEIGHT;
+    if available >= full_total {
+        return (full_router, GPU_FULL_HEIGHT, full_host);
+    }
+    if available >= compact_total {
+        return (compact_router, GPU_COMPACT_HEIGHT, compact_host);
+    }
+
+    let mut deficit = compact_total - available;
+    let mut router_height = compact_router;
+    let shrink = deficit.min(router_height.saturating_sub(5));
+    router_height -= shrink;
+    deficit -= shrink;
+    let mut host_height = compact_host;
+    let shrink = deficit.min(host_height.saturating_sub(6));
+    host_height -= shrink;
+    deficit -= shrink;
+    let mut gpu_height = GPU_COMPACT_HEIGHT;
+    let shrink = deficit.min(gpu_height.saturating_sub(5));
+    gpu_height -= shrink;
+    deficit -= shrink;
+    if deficit > 0 {
+        let shrink = deficit.min(router_height.saturating_sub(3));
+        router_height -= shrink;
+        deficit -= shrink;
+    }
+    if deficit > 0 {
+        let shrink = deficit.min(host_height.saturating_sub(3));
+        host_height -= shrink;
+        deficit -= shrink;
+    }
+    if deficit > 0 {
+        gpu_height = gpu_height.saturating_sub(deficit.min(gpu_height.saturating_sub(3)));
+    }
+    (router_height, gpu_height, host_height)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2654,7 +2736,7 @@ fn cpu_thread_grid_layout(inner_width: u16, inner_height: u16, count: usize) -> 
         bar_width: 1,
         gap: 1,
     };
-    for bar_width in (1..=8).rev() {
+    for bar_width in (1..=20).rev() {
         // "T00 " + Balken + " " + "100%"
         let cell_width = 4 + bar_width + 1 + 4;
         let gap = if cell_width >= 13 { 2 } else { 1 };
@@ -2736,7 +2818,16 @@ fn draw_cpu_threads_panel(frame: &mut Frame, area: Rect, threads: &[Option<f64>]
             Line::from(spans)
         })
         .collect();
-    frame.render_widget(Paragraph::new(lines), inner);
+    let lines_height = lines.len() as u16;
+    let top_padding = inner.height.saturating_sub(lines_height) / 2;
+    frame.render_widget(
+        Paragraph::new(lines),
+        Rect {
+            y: inner.y + top_padding,
+            height: inner.height.saturating_sub(top_padding),
+            ..inner
+        },
+    );
 }
 
 fn telemetry_slot_line_count(snapshot: &TelemetrySnapshot) -> usize {
@@ -2893,67 +2984,80 @@ fn draw_router_panel(
     };
     frame.render_widget(Paragraph::new(lines), text_area);
 
-    if graph_height >= 8 {
-        let rows = ((graph_height.saturating_sub(2)) / 2).clamp(2, 3);
-        let mut y = inner.y + text_height;
-        draw_throughput_graph(
+    let mut y = inner.y + text_height;
+    if graph_height >= 2 {
+        draw_inline_sparkline(
             frame,
             Rect {
                 x: inner.x,
                 y,
                 width: inner.width,
-                height: rows + 1,
+                height: 1,
             },
-            "Prompt tok/s · Verlauf der letzten 60 s",
+            "Prompt tok/s ",
             &state.telemetry_prompt_history,
             Color::Cyan,
+            10,
         );
-        y += rows + 1;
-        draw_throughput_graph(
+        y += 1;
+        draw_inline_sparkline(
             frame,
             Rect {
                 x: inner.x,
                 y,
                 width: inner.width,
-                height: rows + 1,
+                height: 1,
             },
-            "Generierung tok/s · Verlauf der letzten 60 s",
+            "Generierung tok/s ",
             &state.telemetry_gen_history,
             Color::Green,
+            10,
         );
-    } else if graph_height >= 3 {
-        draw_throughput_graph(
+    } else if graph_height == 1 {
+        draw_inline_sparkline(
             frame,
             Rect {
                 x: inner.x,
-                y: inner.y + text_height,
+                y,
                 width: inner.width,
-                height: graph_height,
+                height: 1,
             },
-            "Generierung tok/s · Verlauf der letzten 60 s",
+            "Generierung tok/s ",
             &state.telemetry_gen_history,
             Color::Green,
+            10,
         );
     }
 }
 
-fn draw_throughput_graph(
+fn draw_inline_sparkline(
     frame: &mut Frame,
     area: Rect,
     label: &str,
     history: &[Option<u64>],
     color: Color,
+    min_max: u64,
 ) {
-    if area.height < 2 || area.width == 0 || history.iter().all(Option::is_none) {
+    if area.width == 0 || area.height == 0 {
         return;
     }
+    let label_width = label.chars().count() as u16;
+    if area.width <= label_width + 1 {
+        frame.render_widget(
+            Paragraph::new(label.to_owned()).style(Style::new().fg(Color::Gray)),
+            area,
+        );
+        return;
+    }
+    let [label_area, graph_area] =
+        Layout::horizontal([Constraint::Length(label_width), Constraint::Min(1)]).areas(area);
     frame.render_widget(
         Paragraph::new(label.to_owned()).style(Style::new().fg(Color::Gray)),
-        Rect { height: 1, ..area },
+        label_area,
     );
-    let start = history.len().saturating_sub(area.width as usize);
+    let start = history.len().saturating_sub(graph_area.width as usize);
     let visible = &history[start..];
-    let max = visible.iter().flatten().copied().max().unwrap_or(0).max(10);
+    let max = sparkline_ceiling(visible, min_max);
     frame.render_widget(
         Sparkline::default()
             .data(visible.iter().copied())
@@ -2961,11 +3065,7 @@ fn draw_throughput_graph(
             .absent_value_symbol(" ")
             .absent_value_style(Style::new().fg(Color::DarkGray))
             .style(Style::new().fg(color)),
-        Rect {
-            y: area.y + 1,
-            height: area.height - 1,
-            ..area
-        },
+        graph_area,
     );
 }
 
@@ -3014,12 +3114,7 @@ fn draw_host_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, 
         return;
     }
 
-    let ram_graph_height = if inner.height >= 10 { 2 } else { 0 };
-    let cpu_graph_height = if inner.height >= 8 {
-        inner.height.saturating_sub(4 + ram_graph_height).min(8)
-    } else {
-        0
-    };
+    let show_sparklines = inner.height >= 6;
     let mut y = inner.y;
     let mut remaining = inner.height;
 
@@ -3032,31 +3127,27 @@ fn draw_host_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, 
                 width: inner.width,
                 height: 1,
             },
-            format!(
-                "CPU  {}  ·  Load {}",
-                format_opt_f64(host.cpu_percent, 1, "%"),
-                format_load_short(host.load.as_ref())
-            ),
+            format!("CPU  {}", format_opt_f64(host.cpu_percent, 1, "%")),
             host.cpu_percent,
             Color::Cyan,
         );
         y += 1;
         remaining -= 1;
     }
-    if cpu_graph_height > 0 && remaining >= cpu_graph_height {
+    if show_sparklines && remaining >= 1 {
         draw_history_sparkline(
             frame,
             Rect {
                 x: inner.x,
                 y,
                 width: inner.width,
-                height: cpu_graph_height,
+                height: 1,
             },
             &state.telemetry_cpu_history,
             Color::Cyan,
         );
-        y += cpu_graph_height;
-        remaining -= cpu_graph_height;
+        y += 1;
+        remaining -= 1;
     }
     if remaining > 0 {
         draw_percent_gauge(
@@ -3074,20 +3165,20 @@ fn draw_host_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, 
         y += 1;
         remaining -= 1;
     }
-    if ram_graph_height > 0 && remaining >= ram_graph_height {
+    if show_sparklines && remaining >= 1 {
         draw_history_sparkline(
             frame,
             Rect {
                 x: inner.x,
                 y,
                 width: inner.width,
-                height: ram_graph_height,
+                height: 1,
             },
             &state.telemetry_mem_history,
             Color::Blue,
         );
-        y += ram_graph_height;
-        remaining -= ram_graph_height;
+        y += 1;
+        remaining -= 1;
     }
     if remaining > 0 {
         draw_percent_gauge(
@@ -3132,27 +3223,32 @@ fn draw_host_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, 
     }
 }
 
+fn sparkline_ceiling(history: &[Option<u64>], min_max: u64) -> u64 {
+    history
+        .iter()
+        .flatten()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        .max(min_max)
+}
+
 fn draw_history_sparkline(frame: &mut Frame, area: Rect, history: &[Option<u64>], color: Color) {
     if area.height == 0 || area.width == 0 {
         return;
     }
     let start = history.len().saturating_sub(area.width as usize);
+    let visible = &history[start..];
+    let max = sparkline_ceiling(visible, 1);
     frame.render_widget(
         Sparkline::default()
-            .data(history[start..].iter().copied())
-            .max(100)
+            .data(visible.iter().copied())
+            .max(max)
             .absent_value_symbol(" ")
             .absent_value_style(Style::new().fg(Color::DarkGray))
             .style(Style::new().fg(color)),
         area,
     );
-}
-
-fn format_load_short(load: Option<&crate::telemetry::LoadTelemetry>) -> String {
-    match load {
-        Some(load) => format!("{:.2}", load.one),
-        None => "–".to_owned(),
-    }
 }
 
 fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, state: &TuiState) {
@@ -3165,24 +3261,27 @@ fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, s
 
     let Some(gpu) = &snapshot.host.gpu else {
         frame.render_widget(
-            Paragraph::new("nicht verfügbar")
-                .style(Style::new().fg(Color::Gray))
-                .block(Block::default()),
+            Paragraph::new("nicht verfügbar").style(Style::new().fg(Color::Gray)),
             inner,
         );
         return;
     };
 
-    let temperature_lines = if inner.width < 60 { 2 } else { 1 };
-    let vram_graph_height = if inner.height >= 10 { 2 } else { 0 };
-    let gpu_graph_height = if inner.height >= 8 {
-        inner
-            .height
-            .saturating_sub(3 + temperature_lines + vram_graph_height)
-            .min(8)
+    let show_sparklines = inner.height >= 7;
+    let extra = if show_sparklines { inner.height - 5 } else { 0 };
+    let vram_spark_height = if !show_sparklines {
+        0
+    } else if extra >= 4 {
+        2
+    } else {
+        1
+    };
+    let gpu_spark_height = if show_sparklines {
+        extra - vram_spark_height
     } else {
         0
     };
+
     let mut y = inner.y;
     let mut remaining = inner.height;
 
@@ -3218,20 +3317,20 @@ fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, s
         y += 1;
         remaining -= 1;
     }
-    if gpu_graph_height > 0 && remaining >= gpu_graph_height {
+    if gpu_spark_height > 0 && remaining >= gpu_spark_height {
         draw_history_sparkline(
             frame,
             Rect {
                 x: inner.x,
                 y,
                 width: inner.width,
-                height: gpu_graph_height,
+                height: gpu_spark_height,
             },
             &state.telemetry_gpu_history,
             Color::Magenta,
         );
-        y += gpu_graph_height;
-        remaining -= gpu_graph_height;
+        y += gpu_spark_height;
+        remaining -= gpu_spark_height;
     }
     if remaining > 0 {
         let vram_percent = match (gpu.memory_used_bytes, gpu.memory_total_bytes) {
@@ -3261,20 +3360,20 @@ fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, s
         y += 1;
         remaining -= 1;
     }
-    if vram_graph_height > 0 && remaining >= vram_graph_height {
+    if vram_spark_height > 0 && remaining >= vram_spark_height {
         draw_history_sparkline(
             frame,
             Rect {
                 x: inner.x,
                 y,
                 width: inner.width,
-                height: vram_graph_height,
+                height: vram_spark_height,
             },
             &state.telemetry_vram_history,
             Color::Magenta,
         );
-        y += vram_graph_height;
-        remaining -= vram_graph_height;
+        y += vram_spark_height;
+        remaining -= vram_spark_height;
     }
     if remaining > 0 {
         let temp_color = match gpu.temperature_c {
@@ -3283,32 +3382,57 @@ fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, s
             Some(_) => Color::Green,
             None => Color::Gray,
         };
-        frame.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled("Temp. ", Style::new().fg(Color::Gray)),
-                Span::styled(
-                    format_opt_f64(gpu.temperature_c, 1, "°C"),
-                    Style::new().fg(temp_color),
-                ),
-                Span::styled("  ·  Leist. ", Style::new().fg(Color::Gray)),
-                Span::styled(
-                    format_power(gpu.power_draw_w, gpu.power_limit_w),
-                    Style::new().fg(Color::White),
-                ),
-                Span::styled("  ·  Takt ", Style::new().fg(Color::Gray)),
-                Span::styled(
-                    format_opt_f64(gpu.graphics_clock_mhz, 0, "MHz"),
-                    Style::new().fg(Color::White),
-                ),
-            ]))
-            .wrap(Wrap { trim: false }),
-            Rect {
-                x: inner.x,
-                y,
-                width: inner.width,
-                height: remaining,
-            },
-        );
+        let mut temp_spans = vec![
+            Span::styled("Temp. ", Style::new().fg(Color::Gray)),
+            Span::styled(
+                format_opt_f64(gpu.temperature_c, 1, "°C"),
+                Style::new().fg(temp_color),
+            ),
+            Span::styled("  ·  Leist. ", Style::new().fg(Color::Gray)),
+            Span::styled(
+                format_power(gpu.power_draw_w, gpu.power_limit_w),
+                Style::new().fg(Color::White),
+            ),
+        ];
+        let clock_spans = vec![
+            Span::styled("Takt ", Style::new().fg(Color::Gray)),
+            Span::styled(
+                format_opt_f64(gpu.graphics_clock_mhz, 0, "MHz"),
+                Style::new().fg(Color::White),
+            ),
+        ];
+        if remaining >= 2 {
+            frame.render_widget(
+                Paragraph::new(Line::from(std::mem::take(&mut temp_spans))),
+                Rect {
+                    x: inner.x,
+                    y,
+                    width: inner.width,
+                    height: 1,
+                },
+            );
+            frame.render_widget(
+                Paragraph::new(Line::from(clock_spans)),
+                Rect {
+                    x: inner.x,
+                    y: y + 1,
+                    width: inner.width,
+                    height: 1,
+                },
+            );
+        } else {
+            temp_spans.push(Span::styled("  ·  ", Style::new().fg(Color::Gray)));
+            temp_spans.extend(clock_spans);
+            frame.render_widget(
+                Paragraph::new(Line::from(temp_spans)).wrap(Wrap { trim: false }),
+                Rect {
+                    x: inner.x,
+                    y,
+                    width: inner.width,
+                    height: remaining,
+                },
+            );
+        }
     }
 }
 
@@ -5155,8 +5279,82 @@ mod tests {
             60,
             "rechte Spalte beginnt bei der halben Breite"
         );
+        assert_eq!(router.1, host.1, "obere Panels beginnen in derselben Zeile");
+        assert_eq!(
+            gpu.1, threads.1,
+            "untere Panels beginnen in derselben Zeile"
+        );
         assert!(gpu.1 > router.1, "GPU steht unter Modell/Router");
         assert!(threads.1 > host.1, "CPU-Threads stehen unter Host");
+        assert!(text.contains("Prompt tok/s"), "Prompt-Sparkline benannt");
+        assert!(
+            text.contains("Generierung tok/s"),
+            "Generierungs-Sparkline benannt"
+        );
+    }
+
+    #[test]
+    fn telemetry_minimum_size_uses_compact_panels_without_sparklines() {
+        let mut state = state_with(snapshot_ab());
+        state.open_telemetry();
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(telemetry_sample())),
+        });
+
+        let text = render(&mut state, 60, 34);
+        assert!(text.contains("CPU-Threads · 44"));
+        assert!(text.contains("T43"));
+        assert!(!text.contains("Prompt tok/s"));
+        assert!(!text.contains("Generierung tok/s"));
+    }
+
+    #[test]
+    fn telemetry_narrow_layout_shows_sparklines_when_height_allows() {
+        let mut state = state_with(snapshot_ab());
+        state.open_telemetry();
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(telemetry_sample())),
+        });
+
+        let text = render(&mut state, 60, 44);
+        assert!(text.contains("CPU-Threads · 44"));
+        assert!(text.contains("T43"));
+        assert!(text.contains("Prompt tok/s"));
+        assert!(text.contains("Generierung tok/s"));
+    }
+
+    #[test]
+    fn narrow_panel_heights_prefer_full_then_compact_then_shrink_router() {
+        let sample = telemetry_sample();
+        assert_eq!(narrow_panel_heights(28, &sample), (9, 11, 8));
+        assert_eq!(narrow_panel_heights(20, &sample), (7, 7, 6));
+        assert_eq!(narrow_panel_heights(19, &sample), (6, 7, 6));
+        assert_eq!(narrow_panel_heights(18, &sample), (5, 7, 6));
+    }
+
+    #[test]
+    fn sparkline_ceiling_scales_to_visible_values_with_floor() {
+        assert_eq!(sparkline_ceiling(&[Some(2), Some(7), None], 1), 7);
+        assert_eq!(sparkline_ceiling(&[Some(0), None], 1), 1);
+        assert_eq!(sparkline_ceiling(&[], 5), 5);
+        assert_eq!(sparkline_ceiling(&[Some(3)], 10), 10);
+    }
+
+    #[test]
+    fn thread_grid_uses_wider_bars_when_height_allows() {
+        let layout = cpu_thread_grid_layout(58, 15, 44);
+        assert_eq!(layout.rows, 15);
+        assert_eq!(layout.columns, 3);
+        assert!(layout.bar_width >= 8, "Balken werden breiter: {layout:?}");
+        assert_eq!(min_thread_panel_height(58, 44), 11);
     }
 
     #[test]

@@ -374,16 +374,23 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   laufenden Vorgangs oder Dialogs).
 - Die Telemetrie-Ansicht (`t`) zeigt dieselbe Momentaufnahme aus Router- und
   Host-Werten wie `deepthought telemetry`, jedoch als grafisches Dashboard im
-  Stil von `btop`: zwei gleich breite Spalten – links Modell/Router über GPU,
-  rechts Host über CPU-Threads – sowie darunter Slots, mit Balkenanzeigen für
-  CPU, CPU-Threads, RAM, Swap, GPU-Auslastung, VRAM und Slot-Kontext sowie
-  Sparklines für CPU, RAM, GPU, VRAM und den Prompt-/Generierungsdurchsatz
-  je Messintervall (aus den Zählerdeltas zwischen zwei Proben) der letzten
-  60 Sekunden. Die Durchsatzdiagramme sind bewusst kompakt. Die
-  Sparkline-Verläufe existieren nur im Speicher der laufenden Ansicht und
-  werden beim Öffnen zurückgesetzt; es werden keine Verlaufsdaten persistiert.
-  Auf schmalen oder niedrigen Terminals wechselt das Layout in eine kompakte
-  Anordnung mit kürzeren Beschriftungen. Ein Statusfeld oben zeigt `LIVE`, `LÄDT` oder
+  Stil von `btop`: zwei gleich breite Spalten, oben Modell/Router links und
+  Host rechts in gemeinsamer, kompakter Höhe, darunter GPU links und
+  CPU-Threads rechts über die restliche Höhe, darunter die Slots in voller
+  Breite. Balkenanzeigen gibt es für CPU, CPU-Threads, RAM, Swap,
+  GPU-Auslastung, VRAM und Slot-Kontext; Sparklines für CPU, RAM, GPU, VRAM
+  und den Prompt-/Generierungsdurchsatz je Messintervall (aus den
+  Zählerdeltas zwischen zwei Proben) der letzten 60 Sekunden. Im Router stehen
+  die beiden Durchsatz-Sparklines kompakt in je einer Zeile neben ihrer
+  Beschriftung; die GPU-Sparkline nutzt die verfügbare Höhe. Alle Sparklines
+  skalieren auf den sichtbaren Maximalwert, damit auch niedrige Werte ihre
+  Fläche füllen. Das Thread-Raster verwendet bei ausreichender Höhe breitere
+  Balken und zentriert übrige Zeilen. Die Sparkline-Verläufe existieren nur im
+  Speicher der laufenden Ansicht und werden beim Öffnen zurückgesetzt; es
+  werden keine Verlaufsdaten persistiert. Auf schmalen oder niedrigen
+  Terminals wechselt das Layout in eine gestapelte Anordnung (Modell/Router,
+  GPU, Host, CPU-Threads, Slots); bei knapper Höhe entfallen die Sparklines,
+  damit alle Threads sichtbar bleiben. Ein Statusfeld oben zeigt `LIVE`, `LÄDT` oder
   `FEHLER`. Beim Öffnen wird sofort eine erste Probe gestartet und danach ohne
   Überlappung im Abstand von einer Sekunde aktualisiert; es gibt keine
   Countdown-Anzeige. `r`/`F5` löst eine sofortige Aktualisierung aus,
