@@ -150,6 +150,7 @@ where
 }
 
 mod config_view;
+mod delete;
 mod download;
 mod download_view;
 mod event_loop;
@@ -168,6 +169,7 @@ mod workers;
 mod tests;
 
 use self::config_view::*;
+use self::delete::*;
 use self::download::*;
 use self::download_view::*;
 use self::event_loop::*;

@@ -151,7 +151,11 @@ impl TuiState {
     }
 
     pub(super) fn handle_scrollbar_drag(&mut self, row: u16, area: Rect) -> UiAction {
-        if self.edit.is_some() || self.config_confirm.is_some() || self.confirm.is_some() {
+        if self.edit.is_some()
+            || self.config_confirm.is_some()
+            || self.confirm.is_some()
+            || self.delete_confirm.is_some()
+        {
             self.scrollbar_drag = None;
             return UiAction::None;
         }
@@ -210,6 +214,9 @@ impl TuiState {
             }
             return UiAction::None;
         }
+        if self.handle_delete_click(column, row, area) {
+            return UiAction::None;
+        }
         if self.config_confirm.is_some() {
             let popup = config_confirm_popup_area(area);
             let (confirm, cancel) =
@@ -242,6 +249,10 @@ impl TuiState {
 
         let layout = UiLayout::compute(area, self);
         let (load_button, unload_button) = action_button_rects(layout.actions_area);
+        if rect_contains(delete_button_rect(layout.actions_area), column, row) {
+            self.request_delete();
+            return UiAction::None;
+        }
         if rect_contains(load_button, column, row) {
             self.focus = Focus::LoadButton;
             return self.request_operation(OperationKind::Switch);
@@ -345,6 +356,7 @@ impl TuiState {
             || self.edit.is_some()
             || self.config_confirm.is_some()
             || self.confirm.is_some()
+            || self.delete_confirm.is_some()
         {
             return UiAction::None;
         }
@@ -377,6 +389,9 @@ impl TuiState {
     }
 
     pub(super) fn handle_main_key(&mut self, key: KeyEvent, ctrl_c: bool) -> UiAction {
+        if self.delete_confirm.is_some() {
+            return self.handle_delete_key(&key, ctrl_c);
+        }
         if self.edit.is_some() {
             return self.handle_edit_key(&key, ctrl_c);
         }
@@ -406,6 +421,10 @@ impl TuiState {
             KeyCode::Char('t' | 'T') => {
                 self.open_telemetry();
                 UiAction::TelemetryRefresh
+            }
+            KeyCode::Char('x' | 'X') | KeyCode::Delete => {
+                self.request_delete();
+                UiAction::None
             }
             KeyCode::Char('d' | 'D') => {
                 self.open_download();

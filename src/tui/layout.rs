@@ -66,7 +66,7 @@ impl UiLayout {
             Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)])
                 .areas(main_area);
         let [models_area, actions_area] =
-            Layout::vertical([Constraint::Min(5), Constraint::Length(4)]).areas(left_area);
+            Layout::vertical([Constraint::Min(5), Constraint::Length(5)]).areas(left_area);
         let [info_area, llama_area, opencode_area] = Layout::vertical([
             Constraint::Length(5),
             Constraint::Min(4),
@@ -94,6 +94,16 @@ pub(super) fn action_button_rects(actions_area: Rect) -> (Rect, Rect) {
     (
         Rect::new(x, y, width, 1),
         Rect::new(x, y.saturating_add(1), width, 1),
+    )
+}
+
+/// Schaltfläche „Löschen“ (dritte Zeile des Aktionsbereichs).
+pub(super) fn delete_button_rect(actions_area: Rect) -> Rect {
+    Rect::new(
+        actions_area.x.saturating_add(1),
+        actions_area.y.saturating_add(3),
+        actions_area.width.saturating_sub(2),
+        1,
     )
 }
 

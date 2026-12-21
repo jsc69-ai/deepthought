@@ -537,6 +537,36 @@ pub fn unset(
     }
 }
 
+/// Entfernt eine Sektion samt Kopfzeile, Schlüsseln und den folgenden Kommentar-
+/// und Leerzeilen bis zur nächsten Sektion. `[*]` und die Standardsektion
+/// bleiben geschützt.
+pub fn remove_section(content: &str, label: &str, section: &str) -> Result<String, FileEditError> {
+    validate_section(section, label)?;
+    if section == "*" || section == DEFAULT_SECTION {
+        return Err(FileEditError::Invalid(format!(
+            "{label}: Sektion '{section}' darf nicht entfernt werden."
+        )));
+    }
+    let document = parse_document(content, label)?;
+    let headers = header_line_indices(&document, section);
+    let [index] = headers.as_slice() else {
+        return Err(if headers.is_empty() {
+            FileEditError::NotFound(format!("{label}: Sektion '{section}' nicht gefunden."))
+        } else {
+            FileEditError::Invalid(format!("{label}: Sektion '{section}' ist mehrdeutig."))
+        });
+    };
+    let start = document.lines[*index].start;
+    let end = document.lines[*index + 1..]
+        .iter()
+        .find(|line| matches!(line.kind, LineKind::Header { .. }))
+        .map_or(content.len(), |line| line.start);
+    let mut updated = String::with_capacity(content.len());
+    updated.push_str(&content[..start]);
+    updated.push_str(&content[end..]);
+    Ok(updated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -686,5 +716,27 @@ mod tests {
             unset(duplicate, "test", "s", "k"),
             Err(FileEditError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn remove_section_keeps_neighbours_comments_and_line_endings() {
+        let content =
+            "; Kopf\r\n[*]\r\nc = 1\r\n\r\n[a]\r\nmodel = /x\r\n\r\n[b]\r\nmodel = /y\r\n";
+        let updated = remove_section(content, "t", "a").unwrap();
+        assert_eq!(
+            updated,
+            "; Kopf\r\n[*]\r\nc = 1\r\n\r\n[b]\r\nmodel = /y\r\n"
+        );
+        let last = remove_section(content, "t", "b").unwrap();
+        assert_eq!(
+            last,
+            "; Kopf\r\n[*]\r\nc = 1\r\n\r\n[a]\r\nmodel = /x\r\n\r\n"
+        );
+        assert!(matches!(
+            remove_section(content, "t", "fehlt"),
+            Err(FileEditError::NotFound(_))
+        ));
+        assert!(remove_section(content, "t", "*").is_err());
+        assert!(remove_section(content, "t", "default").is_err());
     }
 }

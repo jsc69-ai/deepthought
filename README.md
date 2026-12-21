@@ -581,6 +581,16 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik
 (`app`) und denselben Telemetrie-Collector wie das CLI.
 
+### Modell löschen (TUI)
+
+Im Hauptfenster löscht `x` oder `Entf` (oder die Schaltfläche „Löschen (x)“) das
+ausgewählte Modell nach Bestätigung: Sektion in `models.ini`, Einträge in
+`opencode.jsonc` (`/providers/*/models/<ID>` bzw. `/provider/*/models/<ID>`) und
+die Dateien im Ordner `<models_dir>/<ID>/`. Geladene oder ladende Modelle werden
+abgelehnt (zuerst entladen). Dateien außerhalb dieses Ordners (etwa lose in
+`models_dir`) bleiben erhalten, dann werden nur die Einträge entfernt. Der Router
+kennt das Modell bis zu seinem nächsten Neustart weiterhin.
+
 ## Tests
 
 Automatisierte Tests nutzen ausschließlich Fakes und lokale synthetische Stubs

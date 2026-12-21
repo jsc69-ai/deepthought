@@ -154,6 +154,8 @@ pub(super) fn draw_main_view(
             OperationKind::Switch => "Wechsel läuft – bitte warten; Terminal nicht schließen.",
             OperationKind::Unload => "Entladen läuft – bitte warten; Terminal nicht schließen.",
         }
+    } else if state.delete_confirm.is_some() {
+        "Klick auf Schaltfläche oder y/Enter: Endgültig löschen   n/Esc: Abbrechen"
     } else if state.confirm.is_some() {
         "Klick auf Schaltfläche oder y/Enter: Bestätigen   n/Esc: Abbrechen"
     } else if state.edit.is_some() {
@@ -163,7 +165,7 @@ pub(super) fn draw_main_view(
     } else {
         match state.focus {
             Focus::Models => {
-                "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
+                "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
             }
             Focus::LoadButton => {
                 "Enter/Klick: Laden/Wechseln   ↓: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
@@ -183,6 +185,8 @@ pub(super) fn draw_main_view(
 
     if let Some(active) = &state.active_operation {
         draw_operation_popup(frame, area, active);
+    } else if let Some(plan) = &state.delete_confirm {
+        draw_delete_popup(frame, area, plan);
     } else if let Some(dialog) = &state.confirm {
         draw_confirm_popup(frame, area, dialog);
     } else if let Some(edit) = &state.edit {
@@ -429,8 +433,12 @@ pub(super) fn draw_actions(frame: &mut Frame, area: Rect, state: &TuiState) {
         Span::styled(if unload_focused { "> " } else { "  " }, marker_style),
         Span::styled("[ Entladen ]", button_style(unload_focused)),
     ]);
+    let delete_line = Line::from(vec![
+        Span::raw("  "),
+        Span::styled("[ Löschen (x) ]", Style::new().fg(Color::Red)),
+    ]);
     frame.render_widget(
-        Paragraph::new(vec![load_line, unload_line]).block(block),
+        Paragraph::new(vec![load_line, unload_line, delete_line]).block(block),
         area,
     );
 }

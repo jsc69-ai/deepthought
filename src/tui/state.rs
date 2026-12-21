@@ -15,6 +15,7 @@ pub(super) struct TuiState {
     pub(super) table_state: TableState,
     pub(super) focus: Focus,
     pub(super) confirm: Option<ConfirmDialog>,
+    pub(super) delete_confirm: Option<crate::remove::RemovalPlan>,
     pub(super) active_operation: Option<ActiveOperation>,
     pub(super) notice: Option<Notice>,
     pub(super) last_updated: Option<Instant>,
@@ -53,6 +54,7 @@ impl TuiState {
             table_state: TableState::new(),
             focus: Focus::Models,
             confirm: None,
+            delete_confirm: None,
             active_operation: None,
             notice: None,
             last_updated: None,
@@ -180,6 +182,7 @@ impl TuiState {
             && !self.download_open()
             && self.active_operation.is_none()
             && self.confirm.is_none()
+            && self.delete_confirm.is_none()
             && self.edit.is_none()
             && self.config_confirm.is_none()
     }
