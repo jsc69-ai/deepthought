@@ -52,12 +52,16 @@
     margin: 1rem 0;
   }
   .figure { margin: 1.5rem 0; }
-  .figure img {
-    width: 100%;
-    height: auto;
+  .figure pre {
+    margin: 0;
+    padding: 1rem;
+    background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 8px;
-    display: block;
+    overflow-x: auto;
+    font-size: .78rem;
+    line-height: 1.4;
+    color: var(--text);
   }
   .figure figcaption { color: var(--muted); font-size: .85rem; margin-top: .5rem; }
   table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .92rem; }
@@ -152,8 +156,36 @@ Laden oder Entladen wird nicht wiederholt.
 
 <h2 id="tui">4. TUI-Hauptfenster</h2>
 <figure class="figure">
-  <img src="img/tui-hauptfenster.svg" alt="Illustration des TUI-Hauptfensters mit Modellliste, Aktionen, Info- und Parameterbereichen">
-  <figcaption>Illustratives SVG-Nachbild des TUI-Hauptfensters (keine echte Aufnahme). Links die Modellliste mit Aktionen, rechts Infos und Parameter zum ausgewählten Modell.</figcaption>
+<pre>
+ DeepThought · http://192.168.178.42:8080
+┌─ Status · Stand vor 2 s ─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Geladen: qwen3-14b                                                                                                        │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌─ Modelle (3) · ● geladen ──────────────────────┐┌─ Info · qwen3-14b ─────────────────────────────────────────────────────┐
+│   ID           Zustand                         ││Zustand: loaded                                                         │
+│&gt; ● qwen3-14b     loaded                        ││Aliase: qwen                                                            │
+│   gemma3-12b     unloaded                      ││Hinweis: –                                                              │
+│   llama-3.1-8b   unloaded                      │└────────────────────────────────────────────────────────────────────────┘
+│                                                │┌─ llama · models.ini (5) ───────────────────────────────────────────────┐
+│                                                ││Parameter          Wert                                                 │
+│                                                ││n_ctx            4096                                                   │
+│                                                ││temp             0.7                                                    │
+│                                                ││top_k            40                                                     │
+│                                                ││top_p            0.95                                                   │
+│                                                ││repeat_penalty   1.1                                                    │
+│                                                │└────────────────────────────────────────────────────────────────────────┘
+│                                                │┌─ OpenCode · opencode.jsonc (4) ────────────────────────────────────────┐
+│                                                ││Parameter          Wert                                                 │
+└────────────────────────────────────────────────┘│model            qwen3-14b                                              │
+┌─ Aktionen ─────────────────────────────────────┐│temperature      0.7                                                    │
+│&gt; [ Laden/Wechseln ]                            ││max_tokens       4096                                                   │
+│  [ Entladen ]                                  ││api_key          •••••••• (maskiert)                                    │
+└────────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────┘
+┌─ Meldung ────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Bereit.                                                                                                                   │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   q: Beenden</pre>
+  <figcaption>Textbasierte Nachbildung des TUI-Hauptfensters (illustrativ, keine echte Aufnahme). Links die Modellliste mit Aktionen, rechts Infos und Parameter zum ausgewählten Modell.</figcaption>
 </figure>
 
 <h3>Bereiche</h3>
@@ -210,14 +242,36 @@ Laden oder Entladen wird nicht wiederholt.
 
 <h2 id="telemetrie">5. Telemetrie-Ansicht</h2>
 <figure class="figure">
-  <img src="img/tui-telemetrie.svg" alt="Illustration der grafischen Telemetrie-Ansicht im Stil von btop">
-  <figcaption>Illustratives SVG-Nachbild der Telemetrie-Ansicht im Stil von <code>btop</code> (keine echte Aufnahme). Links Modell/Router über GPU, rechts Host über CPU-Threads, darunter die Slots.</figcaption>
+<pre>
+ DeepThought  Telemetrie · http://192.168.178.42:8080                                                                 ● LIVE
+┌─ Modell / Router ──────────────────────────────────────────┐┌─ CPU ──────────────────────────────────────────────────────┐
+│qwen3-14b [loaded] · Laufzeit: 2h 14m 07s                   ││AMD Ryzen 9 5950X 16-Core Processor                         │
+│Anfragen 0 aktiv · 0 wartend · Busy/Decode 0.00             ││CPU 12.3%  [██░░░░░░░░░░░░░░░░░░]                           │
+│Ø-Durchsatz Prompt 120.4 tok/s · Generierung 18.7 tok/s     ││CPU %       ▁▂▁▃▂▁▂▄▃▁▂▃▂▁▂▁                                │
+│Tokens Prompt 45210 · Cache 12030 · Generiert 8940          ││RAM 9.1/31.4 GiB  [█████░░░░░░░░░░░░░░░░░]                  │
+│Decode 8940 · Max. Sequenz 4096                             ││Swap 0.0/2.0 GiB                                            │
+│Prompt tok/s       ▁▂▁▃▂▁▂▃▂▁▂▃▂▁▂▃                         ││Load Average 0.42 / 0.38 / 0.35                             │
+│Generierung tok/s  ▁▁▂▁▂▁▂▁▂▂▁▂▁▂▁▂                         ││nvidia-smi verfügbar                                        │
+└────────────────────────────────────────────────────────────┘│                                                            │
+┌─ GPU ──────────────────────────────────────────────────────┐└────────────────────────────────────────────────────────────┘
+│NVIDIA GeForce GTX 1080 Ti                                  │┌─ CPU-Threads · 16 ─────────────────────────────────────────┐
+│GPU   47%  [████████░░░░░░░░░░░░]                           ││T00 [████░░░░░░] 45%   T01 [░░░░░░░░░░]  3%                 │
+│GPU %       ▂▃▂▄▃▅▄▆▅▇▆▅▄▃▂▁                                ││T02 [██████░░░░] 67%   T03 [██░░░░░░░░] 15%                 │
+│VRAM  6.2/11.0 GiB  [██████████░░░░░░░░░░]                  ││T04 [█░░░░░░░░░]  9%   T05 [███░░░░░░░] 31%                 │
+│Temperatur 61.0°C · Leistung 85/250 W · Takt 1850 MHz       ││T06 [░░░░░░░░░░]  4%   T07 [█████░░░░░] 55%                 │
+└────────────────────────────────────────────────────────────┘│T08 [█░░░░░░░░░] 12%   T09 [██░░░░░░░░] 22%                 │
+┌─ Slots · 1/2 aktiv ────────────────────────────────────────┐│T10 [░░░░░░░░░░]  5%   T11 [████░░░░░░] 38%                 │
+│● Slot 0 aktiv  Kontext [██████░░░░░░] 2450/4096 Gen. 512   ││T12 [█░░░░░░░░░] 11%   T13 [░░░░░░░░░░]  7%                 │
+│○ Slot 1 frei   Kontext [░░░░░░░░░░░░] 0/4096 Gen. 0        ││T14 [████░░░░░░] 38%   T15 [░░░░░░░░░░]  6%                 │
+└────────────────────────────────────────────────────────────┘└────────────────────────────────────────────────────────────┘
+ 1-s-Aktualisierung   r/F5: aktualisieren  ·  Esc/t: zurück  ·  q: beenden</pre>
+  <figcaption>Textbasierte Nachbildung der Telemetrie-Ansicht im Stil von <code>btop</code> (illustrativ, keine echte Aufnahme). Links Modell/Router über GPU und Slots, rechts CPU über CPU-Threads.</figcaption>
 </figure>
 <p>
 Die Telemetrie-Ansicht öffnet mit <kbd>t</kbd>/<kbd>T</kbd> und schließt mit <kbd>Esc</kbd>/<kbd>t</kbd>.
 Sie zeigt sofort eine erste Probe und aktualisiert sekündlich, ohne überlappende Abfragen und ohne Countdown.
-Die Sparklines der letzten 60 Sekunden werden nur im Speicher gehalten. Das Layout ist responsiv:
-bei schmalem Terminal werden die Panels gestapelt, bei knapper Höhe ohne Sparklines gezeichnet.
+Die Sparklines der letzten 60 Sekunden werden nur im Speicher gehalten. Verlaufsdiagramme gibt es für CPU, GPU und den Durchsatz; RAM und VRAM erscheinen nur als Balken. Das Layout ist responsiv:
+bei schmalem Terminal werden die Panels gestapelt (Slots dort in voller Breite), bei knapper Höhe ohne Sparklines gezeichnet.
 </p>
 <p>
 Datenquellen sind ausschließlich lesend: <code>GET /models</code>, bei genau einem aktiven Modell
@@ -253,23 +307,22 @@ DeepThought berechnet den Durchsatz daher kumuliert aus den Monoton-Zählern; di
   <tr><th>Anzeige</th><th>Bedeutung</th></tr>
   <tr><td>GPU-Name</td><td>Bezeichnung aus <code>nvidia-smi</code> (z. B. NVIDIA GeForce GTX 1080 Ti).</td></tr>
   <tr><td><code>GPU X %</code> + Balken + Sparkline</td><td>Auslastung der GPU; Balken und Sparkline der letzten 60 s.</td></tr>
-  <tr><td><code>VRAM genutzt/gesamt</code> + Balken + Sparkline</td><td>Belegter Videospeicher. Balkenfarbe: magenta &lt; 60 %, gelb ≥ 60 %, rot ≥ 85 %. Sparkline im Verhältnis 3:2 zur GPU-Sparkline.</td></tr>
-  <tr><td><code>Temp. X °C</code></td><td>GTX-Temperatur; grün &lt; 65 °C, gelb ≥ 65 °C, rot ≥ 80 °C.</td></tr>
-  <tr><td><code>Leist. X/Y W</code></td><td>Aufgenommene Leistung und Leistungsgrenze.</td></tr>
-  <tr><td><code>Takt X MHz</code></td><td>Grafik-Takt.</td></tr>
+  <tr><td><code>VRAM genutzt/gesamt</code> + Balken</td><td>Belegter Videospeicher. Balkenfarbe: magenta &lt; 60 %, gelb ≥ 60 %, rot ≥ 85 %.</td></tr>
+  <tr><td><code>Temperatur X °C · Leistung X/Y W · Takt X MHz</code></td><td>Eine Zeile: GTX-Temperatur (grün &lt; 65 °C, gelb ≥ 65 °C, rot ≥ 80 °C), aufgenommene Leistung mit Leistungsgrenze und Grafik-Takt. Reicht die Breite nicht, erscheinen <code>Temp.</code> und <code>Leist.</code> abgekürzt.</td></tr>
 </table>
 <p>Fehlt <code>nvidia-smi</code>, zeigt das Panel „nicht verfügbar“.</p>
 
-<h3>Panel „Host“ (blau)</h3>
+<h3>Panel „CPU“ (blau)</h3>
 <table>
   <tr><th>Anzeige</th><th>Bedeutung</th></tr>
+  <tr><td>CPU-Name</td><td>Prozessorname aus <code>/proc/cpuinfo</code> als erste Zeile (z. B. <code>model name</code>).</td></tr>
   <tr><td><code>CPU X %</code> + Balken + Sparkline</td><td>Gesamt-CPU-Auslastung aus <code>/proc/stat</code>; Sparkline fest auf 0–100 % skaliert.</td></tr>
-  <tr><td><code>RAM genutzt/gesamt</code> + Balken + Sparkline</td><td>Gebrauchter Arbeitsspeicher aus <code>/proc/meminfo</code>: Gesamt minus freier Speicher – das umfasst bewusst auch Puffer/Cache und gemeinsam genutzten Speicher.</td></tr>
+  <tr><td><code>RAM genutzt/gesamt</code> + Balken</td><td>Gebrauchter Arbeitsspeicher aus <code>/proc/meminfo</code>: Gesamt minus freier Speicher – das umfasst bewusst auch Puffer/Cache und gemeinsam genutzten Speicher.</td></tr>
   <tr><td><code>Swap genutzt/gesamt</code></td><td>Swap-Auslastung.</td></tr>
   <tr><td><code>Load Average a / b / c</code></td><td>Ladedurchschnitt für 1, 5 und 15 Minuten aus <code>/proc/loadavg</code>.</td></tr>
   <tr><td>Hinweise</td><td>Optionale Anmerkungen (z. B. fehlende Quellen), grau an die Load-Zeile gereiht.</td></tr>
 </table>
-<p>Das Host-Panel wächst mit der Terminalhöhe; die CPU-/RAM-Sparklines teilen die verfügbare Höhe im Verhältnis 1:1.</p>
+<p>Das CPU-Panel wächst mit der Terminalhöhe; die CPU-Sparkline füllt die verfügbare Höhe.</p>
 
 <h3>Panel „CPU-Threads“</h3>
 <p>
@@ -278,13 +331,13 @@ Auslastung jedes logischen Threads aus <code>/proc/stat</code>, als adaptives Ra
 sobald viel Höhe zur Verfügung steht. Fehlt die Quelle, erscheint „CPU-Threads nicht verfügbar“.
 </p>
 
-<h3>Panel „Slots“ (grün, über volle Breite)</h3>
+<h3>Panel „Slots“ (grün, im breiten Layout links unter der GPU)</h3>
 <table>
   <tr><th>Anzeige</th><th>Bedeutung</th></tr>
   <tr><td>Titel <code>Slots · X/Y aktiv</code></td><td>Anzahl aktiver Slots von insgesamt.</td></tr>
   <tr><td><span style="color:var(--green)">●</span> <code>aktiv</code> / <span style="color:var(--muted)">○</span> <code>frei</code></td><td>Bearbeitet der Slot gerade eine Anfrage (<code>is_processing</code>).</td></tr>
   <tr><td><code>Kontext [████░░] x/y</code></td><td>Kontextauslastung des Slots: belegte (<code>n_prompt_tokens</code>) über gesamte Kontextgröße (<code>n_ctx</code>).</td></tr>
-  <tr><td><code>Generiert N</code></td><td>Von diesem Slot generierte Token (<code>n_decoded</code>).</td></tr>
+  <tr><td><code>Gen. N</code> / <code>Generiert N</code></td><td>Von diesem Slot generierte Token (<code>n_decoded</code>); in der halben Breite abgekürzt, in vollem Umfang ausgeschrieben. Die Angaben stehen in einer Zeile ohne Trennpunkte.</td></tr>
 </table>
 <p>
 Bei mehreren aktiven Modellen werden Slots nicht abgefragt („Mehrere Modelle aktiv; Slots werden nicht abgefragt.“);
@@ -324,7 +377,7 @@ opencode_jsonc = "~/pfad/zu/opencode.jsonc"</code></pre>
 </ul>
 
 <footer>
-  DeepThought – Handbuch. Die beiden Abbildungen sind illustrative SVG-Nachbildungen und keine echten Screenshots.
+  DeepThought – Handbuch. Die beiden Abbildungen sind illustrative, textbasierte Nachbildungen und keine echten Screenshots.
   Router: llama.cpp b12977 (Commit 1579b0254) unter <code>/opt/llm/bin/llama-b12977</code>.
 </footer>
 
