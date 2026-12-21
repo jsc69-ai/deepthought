@@ -20,4 +20,5 @@
 # api_key = "HIER_API_KEY_EINTRAGEN"
 # models_dir = "/pfad/zu/models"
 # opencode_jsonc = "/pfad/zu/opencode.jsonc"
+# opencode_provider = "DeepThought"   # Provider-Schlüssel in opencode.jsonc (Standard)
 # hf_token = "HIER_HF_TOKEN_EINTRAGEN"

@@ -201,6 +201,7 @@ pub(super) fn execute(cli: Cli) -> u8 {
                 models_ini: config.models_ini_path(),
                 opencode_jsonc: config.opencode_jsonc.clone(),
                 models_dir: config.models_dir.clone(),
+                opencode_provider: config.opencode_provider_name(),
                 hf_token: config.hf_token.clone(),
             };
             match tui::run(Arc::new(router), tui_options) {

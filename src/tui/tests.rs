@@ -2101,6 +2101,7 @@ fn download_fixture() -> (TuiState, TempDir, PathBuf, PathBuf) {
     let mut state = TuiState::new();
     state.configure_files(Some(models_path.clone()), Some(opencode_path.clone()));
     state.models_dir = Some(directory.path().join("models"));
+    state.opencode_provider = "llama".to_owned();
     (state, directory, models_path, opencode_path)
 }
 

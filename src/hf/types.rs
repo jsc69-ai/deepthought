@@ -172,6 +172,8 @@ pub struct DownloadPlan {
     pub models_dir: PathBuf,
     pub models_ini: PathBuf,
     pub opencode_jsonc: PathBuf,
+    /// Provider-Schlüssel in `opencode.jsonc` (`/provider/<Name>/models/<ID>`).
+    pub opencode_provider: String,
     /// Quantisierungsdateien in Shard-Reihenfolge.
     pub files: Vec<RemoteFile>,
     pub mmproj: Option<RemoteFile>,

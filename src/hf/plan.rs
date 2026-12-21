@@ -183,7 +183,16 @@ pub fn validate_config_contents(
             plan.model_id
         ));
     }
-    let pointer = registration_pointer(&plan.model_id);
+    let provider = provider_pointer(&plan.opencode_provider);
+    if !opencode::exists(opencode_content, "opencode.jsonc", &provider)
+        .map_err(|error| error.to_string())?
+    {
+        return Err(format!(
+            "Provider '{}' ist in opencode.jsonc nicht vorhanden (opencode_provider in der Tool-Konfiguration prüfen).",
+            plan.opencode_provider
+        ));
+    }
+    let pointer = registration_pointer(&plan.opencode_provider, &plan.model_id);
     if opencode::exists(opencode_content, "opencode.jsonc", &pointer)
         .map_err(|error| error.to_string())?
     {

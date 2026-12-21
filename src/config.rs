@@ -25,6 +25,8 @@ pub struct Config {
     pub models_dir: Option<PathBuf>,
     /// Aufgelöster Pfad zur `opencode.jsonc` (relativ zur Konfigurationsdatei).
     pub opencode_jsonc: Option<PathBuf>,
+    /// Provider-Schlüssel in `opencode.jsonc` für neue Modelle (Standard: `DeepThought`).
+    pub opencode_provider: Option<String>,
     /// HuggingFace-Token für gated/private Repositories. Wird nie ausgegeben.
     pub hf_token: Option<String>,
 }
@@ -38,6 +40,7 @@ impl fmt::Debug for Config {
             .field("api_key", &api_key)
             .field("models_dir", &self.models_dir)
             .field("opencode_jsonc", &self.opencode_jsonc)
+            .field("opencode_provider", &self.opencode_provider)
             .field("hf_token", &hf_token)
             .finish()
     }
@@ -62,6 +65,13 @@ impl Config {
             );
         }
         None
+    }
+
+    /// Provider für neue `opencode.jsonc`-Einträge (konfiguriert oder Standard).
+    pub fn opencode_provider_name(&self) -> String {
+        self.opencode_provider
+            .clone()
+            .unwrap_or_else(|| crate::hf::DEFAULT_OPENCODE_PROVIDER.to_owned())
     }
 
     /// Liefert den Pfad zu `models.ini` aus dem `models_dir`.
@@ -148,6 +158,16 @@ fn parse_config(path: &Path, content: &str) -> Result<Config, String> {
                 config.opencode_jsonc =
                     Some(path_field(value, "opencode_jsonc", path, config_dir)?);
             }
+            "opencode_provider" => {
+                let value = string_field(value, "opencode_provider", path)?;
+                if value.trim().is_empty() || value.chars().any(char::is_control) {
+                    return Err(format!(
+                        "Konfigurationsdatei '{}': opencode_provider ist leer oder enthält unzulässige Zeichen.",
+                        path.display()
+                    ));
+                }
+                config.opencode_provider = Some(value);
+            }
             "hf_token" => {
                 let value = string_field(value, "hf_token", path)?;
                 if value.is_empty()
@@ -164,7 +184,7 @@ fn parse_config(path: &Path, content: &str) -> Result<Config, String> {
             }
             _ => {
                 return Err(format!(
-                    "Konfigurationsdatei '{}': unbekanntes Feld; erlaubt sind api_key, models_dir, opencode_jsonc und hf_token.",
+                    "Konfigurationsdatei '{}': unbekanntes Feld; erlaubt sind api_key, models_dir, opencode_jsonc, opencode_provider und hf_token.",
                     path.display()
                 ));
             }

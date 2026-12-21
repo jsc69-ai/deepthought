@@ -46,6 +46,15 @@ pub(super) fn print_config_summary(config: &Config, cli: &Cli) {
         Some(path) => println!("opencode.jsonc: {}", path.display()),
         None => println!("opencode.jsonc: nicht konfiguriert"),
     }
+    println!(
+        "opencode_provider: {}{}",
+        config.opencode_provider_name(),
+        if config.opencode_provider.is_some() {
+            ""
+        } else {
+            " (Standard)"
+        }
+    );
     match &config.hf_token {
         Some(_) => println!("hf_token: in Konfigurationsdatei gesetzt (Wert wird nicht angezeigt)"),
         None => println!("hf_token: nicht konfiguriert"),

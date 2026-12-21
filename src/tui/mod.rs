@@ -82,6 +82,8 @@ pub struct TuiOptions {
     /// Zielverzeichnis für heruntergeladene Modelle.
     pub models_dir: Option<PathBuf>,
     /// HuggingFace-Token; wird nie ausgegeben oder geloggt.
+    /// Provider-Schlüssel in `opencode.jsonc` für neue Modelle.
+    pub opencode_provider: String,
     pub hf_token: Option<String>,
 }
 
@@ -95,6 +97,7 @@ impl fmt::Debug for TuiOptions {
             .field("models_ini", &self.models_ini)
             .field("opencode_jsonc", &self.opencode_jsonc)
             .field("models_dir", &self.models_dir)
+            .field("opencode_provider", &self.opencode_provider)
             .field("hf_token", &self.hf_token.as_ref().map(|_| "<redacted>"))
             .finish()
     }
@@ -110,6 +113,7 @@ impl Default for TuiOptions {
             models_ini: None,
             opencode_jsonc: None,
             models_dir: None,
+            opencode_provider: crate::hf::DEFAULT_OPENCODE_PROVIDER.to_owned(),
             hf_token: None,
         }
     }

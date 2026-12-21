@@ -727,10 +727,10 @@ pub(super) fn draw_download_confirm_popup(frame: &mut Frame, area: Rect, state: 
     } else {
         content.push(Line::from("  (kein mmproj)"));
     }
-    let pointer_id = model_id.replace('~', "~0").replace('/', "~1");
+    let pointer = hf::registration_pointer(&state.opencode_provider, shown_id);
     content.push(Line::from(format!(
-        "opencode.jsonc: /provider/llama/models/{}",
-        sanitize_cell(&pointer_id)
+        "opencode.jsonc: {}",
+        sanitize_cell(&pointer)
     )));
     content.push(Line::from(format!(
         "  name = \"{}\" · limit = {{ context: {}, output: {} }}",

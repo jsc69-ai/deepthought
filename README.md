@@ -169,10 +169,11 @@ dem mit `--config` angegebenen Pfad:
 api_key = "..."                     # niemals in Git einchecken
 models_dir = "/pfad/zu/modellen"    # enthält models.ini; Zielort für TUI-Downloads
 opencode_jsonc = "/pfad/zu/opencode.jsonc"
+opencode_provider = "DeepThought"  # optional; Provider-Schlüssel in opencode.jsonc (Standard: DeepThought)
 hf_token = "..."                    # optional, nur für HuggingFace (gated/privat)
 ```
 
-Vier Felder sind optional; unbekannte Felder und falsche Typen werden
+Fünf Felder sind optional; unbekannte Felder und falsche Typen werden
 abgelehnt. `models_ini` wird automatisch als `<models_dir>/models.ini` ermittelt.
 Pfade für `models_dir` und `opencode_jsonc` können absolut, relativ zur Konfigurationsdatei
 oder mit führendem `~/` (gegen `HOME` aufgelöst) angegeben werden. `--models-dir` überschreibt
@@ -507,7 +508,7 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   5. Erst nach erfolgreicher Prüfung aller Dateien und erneuter Prüfung auf
      externe Änderungen werden `models.ini` (`[<ID>]`, `model = <absoluter
      Pfad>`, optional `mmproj = <absoluter Pfad>`) und `opencode.jsonc`
-     (`/provider/llama/models/<ID>` mit `name` und `limit.context`/
+     (`/provider/<opencode_provider>/models/<ID>` mit `name` und `limit.context`/
      `limit.output`) formatwahrend und atomar ergänzt. Der Router wird weder
      neu gestartet noch umgeladen; die Ansicht nennt einen Hinweis, dass er
      gegebenenfalls neu gestartet oder geladen werden muss. Fehler nennen

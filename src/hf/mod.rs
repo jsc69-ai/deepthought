@@ -33,6 +33,9 @@ const DOWNLOAD_CHUNK: usize = 64 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_REDIRECTS: usize = 10;
 
+/// Standard-Provider in `opencode.jsonc`, unter dem neue Modelle registriert werden.
+pub const DEFAULT_OPENCODE_PROVIDER: &str = "DeepThought";
+
 /// Standardwerte, solange GGUF- und HuggingFace-Metadaten keinen Wert liefern.
 pub const DEFAULT_CONTEXT_LENGTH: u64 = 4096;
 pub const DEFAULT_OUTPUT_LIMIT: u64 = 4096;

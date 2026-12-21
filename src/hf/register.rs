@@ -6,9 +6,14 @@ pub(super) fn escape_pointer_segment(segment: &str) -> String {
     segment.replace('~', "~0").replace('/', "~1")
 }
 
-pub fn registration_pointer(model_id: &str) -> String {
+pub fn provider_pointer(provider: &str) -> String {
+    format!("/provider/{}", escape_pointer_segment(provider))
+}
+
+pub fn registration_pointer(provider: &str, model_id: &str) -> String {
     format!(
-        "/provider/llama/models/{}",
+        "{}/models/{}",
+        provider_pointer(provider),
         escape_pointer_segment(model_id)
     )
 }
@@ -49,7 +54,7 @@ pub fn build_registration_updates(
         .map_err(|error| error.to_string())?;
     }
 
-    let pointer = registration_pointer(&plan.model_id);
+    let pointer = registration_pointer(&plan.opencode_provider, &plan.model_id);
     let mut updated_opencode =
         opencode::ensure_object(opencode_content, "opencode.jsonc", &pointer)
             .map_err(|error| error.to_string())?;

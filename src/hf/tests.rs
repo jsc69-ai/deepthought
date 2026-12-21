@@ -117,6 +117,7 @@ fn plan_with_files(
         models_dir: directory.path().join("models"),
         models_ini: directory.path().join("models.ini"),
         opencode_jsonc: directory.path().join("opencode.jsonc"),
+        opencode_provider: "llama".to_owned(),
         files,
         mmproj,
     }
@@ -654,16 +655,25 @@ fn model_id_derivation_and_validation() {
     }
 }
 
+const PROVIDER_ONLY: &str = r#"{"provider":{"llama":{}}}"#;
+
 #[test]
 fn plan_validation_rejects_duplicates_unsafe_values_and_complete_targets() {
+    let missing_provider = {
+        let directory = TempDir::new().unwrap();
+        let plan = plan_with_files(&directory, vec![remote("model.gguf", b"x")], None);
+        validate_download_plan(&plan, "", "{}").unwrap_err()
+    };
+    assert!(missing_provider.contains("Provider 'llama'"));
+
     let directory = TempDir::new().unwrap();
     let bytes = b"model bytes";
     let file = remote("model.gguf", bytes);
     let plan = plan_with_files(&directory, vec![file.clone()], None);
-    validate_download_plan(&plan, "", "{}").expect("gültiger Plan");
+    validate_download_plan(&plan, "", PROVIDER_ONLY).expect("gültiger Plan");
 
     let duplicate_ini = "[synthetic-model]\nmodel = /alt\n";
-    let error = validate_download_plan(&plan, duplicate_ini, "{}").unwrap_err();
+    let error = validate_download_plan(&plan, duplicate_ini, PROVIDER_ONLY).unwrap_err();
     assert!(error.contains("bereits"));
 
     let duplicate_json = r#"{"provider":{"llama":{"models":{"synthetic-model":{"name":"Alt"}}}}}"#;
@@ -672,59 +682,60 @@ fn plan_validation_rejects_duplicates_unsafe_values_and_complete_targets() {
 
     let mut invalid = plan.clone();
     invalid.model_id = "../ausbruch".to_owned();
-    assert!(validate_download_plan(&invalid, "", "{}").is_err());
+    assert!(validate_download_plan(&invalid, "", PROVIDER_ONLY).is_err());
 
     let mut invalid = plan.clone();
     invalid.display_name = "Name\nZeile".to_owned();
-    assert!(validate_download_plan(&invalid, "", "{}").is_err());
+    assert!(validate_download_plan(&invalid, "", PROVIDER_ONLY).is_err());
 
     let mut invalid = plan.clone();
     invalid.context_limit = 0;
-    assert!(validate_download_plan(&invalid, "", "{}").is_err());
+    assert!(validate_download_plan(&invalid, "", PROVIDER_ONLY).is_err());
 
     let mut nested_source = plan.clone();
     nested_source.files[0].path = "unterordner/model.gguf".to_owned();
-    validate_download_plan(&nested_source, "", "{}")
+    validate_download_plan(&nested_source, "", PROVIDER_ONLY)
         .expect("verschachtelter Quellpfad mit sicherem Basisnamen");
 
     let mut invalid = plan.clone();
     invalid.files[0].path = "../ausbruch/model.gguf".to_owned();
-    assert!(validate_download_plan(&invalid, "", "{}").is_err());
+    assert!(validate_download_plan(&invalid, "", PROVIDER_ONLY).is_err());
 
     let mut invalid = plan.clone();
     invalid.files[0].path = "unterordner/fremd.gguf".to_owned();
-    let error = validate_download_plan(&invalid, "", "{}").unwrap_err();
+    let error = validate_download_plan(&invalid, "", PROVIDER_ONLY).unwrap_err();
     assert!(error.contains("abweichenden Ziel-Dateinamen"));
 
     let mut invalid = plan.clone();
     invalid.files[0].sha256 = None;
-    let error = validate_download_plan(&invalid, "", "{}").unwrap_err();
+    let error = validate_download_plan(&invalid, "", PROVIDER_ONLY).unwrap_err();
     assert!(error.contains("SHA256"));
 
     let mut invalid = plan.clone();
     invalid.files[0].sha256 = Some("nicht-hex".to_owned());
-    let error = validate_download_plan(&invalid, "", "{}").unwrap_err();
+    let error = validate_download_plan(&invalid, "", PROVIDER_ONLY).unwrap_err();
     assert!(error.contains("SHA256"));
 
     let mut duplicate_files = plan.clone();
     duplicate_files.files.push(file.clone());
-    let error = validate_download_plan(&duplicate_files, "", "{}").unwrap_err();
+    let error = validate_download_plan(&duplicate_files, "", PROVIDER_ONLY).unwrap_err();
     assert!(error.contains("mehrfach"));
 
     let target = absolute_model_dir(&plan);
     fs::create_dir_all(&target).unwrap();
     fs::write(target.join("model.gguf"), bytes).unwrap();
-    let error = validate_download_plan(&plan, "", "{}").unwrap_err();
+    let error = validate_download_plan(&plan, "", PROVIDER_ONLY).unwrap_err();
     assert!(error.contains("vollständige Dateien"));
 
     fs::remove_file(target.join("model.gguf")).unwrap();
     fs::write(target.join("fremd.txt"), b"x").unwrap();
-    let error = validate_download_plan(&plan, "", "{}").unwrap_err();
+    let error = validate_download_plan(&plan, "", PROVIDER_ONLY).unwrap_err();
     assert!(error.contains("unerwartete Datei"));
 
     fs::remove_file(target.join("fremd.txt")).unwrap();
     fs::write(target.join("model.gguf.part"), b"teil").unwrap();
-    validate_download_plan(&plan, "", "{}").expect("Teil-Download darf fortgesetzt werden");
+    validate_download_plan(&plan, "", PROVIDER_ONLY)
+        .expect("Teil-Download darf fortgesetzt werden");
 }
 
 #[test]
@@ -874,7 +885,7 @@ fn download_resumes_part_reuses_verified_file_and_registers_format_preserving() 
     let opencode_content = fs::read_to_string(&opencode_path).unwrap();
     assert!(opencode_content.contains("// opencode-kommentar"));
     assert!(opencode_content.contains("http://127.0.0.1:8080/v1"));
-    let pointer = registration_pointer("synthetic-model");
+    let pointer = registration_pointer("llama", "synthetic-model");
     assert_eq!(
         opencode::get(
             &opencode_content,
@@ -1128,7 +1139,7 @@ fn registration_creation_supports_empty_ini_and_rejects_non_object_parent() {
         opencode::get(
             &opencode,
             "opencode.jsonc",
-            &format!("{}/name", registration_pointer("synthetic-model"))
+            &format!("{}/name", registration_pointer("llama", "synthetic-model"))
         )
         .unwrap(),
         "Synthetic Model"

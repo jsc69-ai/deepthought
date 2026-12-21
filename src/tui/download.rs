@@ -290,6 +290,7 @@ impl TuiState {
             models_dir: hf::absolute_path(&models_dir),
             models_ini: hf::absolute_path(&models_path),
             opencode_jsonc: hf::absolute_path(&opencode_path),
+            opencode_provider: self.opencode_provider.clone(),
             files: quant.files,
             mmproj,
         };

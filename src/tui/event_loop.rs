@@ -14,6 +14,7 @@ where
     let mut state = TuiState::new();
     state.configure_files(options.models_ini.clone(), options.opencode_jsonc.clone());
     state.models_dir = options.models_dir.clone();
+    state.opencode_provider = options.opencode_provider.clone();
     let refresh_interval = options.refresh_interval.max(Duration::from_secs(1));
     let telemetry_interval = options.telemetry_interval.max(Duration::from_millis(100));
     let mut next_auto_refresh = Instant::now() + refresh_interval;
