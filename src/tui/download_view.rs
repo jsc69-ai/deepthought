@@ -651,10 +651,19 @@ pub(super) fn draw_download_confirm_popup(frame: &mut Frame, area: Rect, state: 
         "Anzeigename",
         "Kontextlimit",
         "Ausgabelimit",
-        "mmproj (optional)",
+        "mmproj",
     ];
     for (index, label) in labels.iter().enumerate() {
-        let value = sanitize_cell(download.form.field(index));
+        let value = if index == MMPROJ_FIELD {
+            let chosen = download.form.field(index);
+            if chosen.is_empty() {
+                "‹ ohne mmproj ›".to_owned()
+            } else {
+                format!("‹ {} ›", sanitize_cell(chosen))
+            }
+        } else {
+            sanitize_cell(download.form.field(index))
+        };
         content.push(download_field_line(
             label,
             &value,
@@ -663,17 +672,11 @@ pub(super) fn draw_download_confirm_popup(frame: &mut Frame, area: Rect, state: 
     }
     if let Some(files) = &download.repo_files {
         if files.mmproj_files.is_empty() {
-            content.push(Line::from("  mmproj verfügbar: keine (Feld leer lassen)"));
+            content.push(Line::from("  mmproj: im Repository nicht vorhanden"));
         } else {
-            let available = files
-                .mmproj_files
-                .iter()
-                .map(|file| file.file_name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
             content.push(Line::from(format!(
-                "  mmproj verfügbar: {}",
-                sanitize_cell(&available)
+                "  mmproj: ←/→ oder Leertaste wählt ({} verfügbar, Rücktaste: ohne)",
+                files.mmproj_files.len()
             )));
         }
     }

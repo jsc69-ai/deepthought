@@ -188,7 +188,7 @@ pub fn validate_config_contents(
         .map_err(|error| error.to_string())?
     {
         return Err(format!(
-            "Eintrag '{pointer}' ist in opencode.jsonc bereits vorhanden."
+            "Eintrag '{pointer}' ist in opencode.jsonc bereits vorhanden (die Datei hat damit nichts zu tun): andere Model-ID wählen oder den Eintrag zuerst entfernen."
         ));
     }
     build_registration_updates(plan, models_content, opencode_content)?;

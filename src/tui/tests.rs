@@ -2516,3 +2516,30 @@ fn download_worker_events_with_stale_sequence_are_ignored() {
             .is_some_and(|error| error.contains("Keine GGUF-Treffer"))
     );
 }
+
+#[test]
+fn mmproj_is_selected_with_arrow_keys_and_space_instead_of_typing() {
+    let (mut state, _directory, _models_path, _opencode_path) = download_fixture();
+    open_download_confirming(&mut state);
+    state.download.form_field = MMPROJ_FIELD;
+    assert_eq!(state.download.form.mmproj, "mmproj-model-f16.gguf");
+    assert!(render(&mut state, 120, 40).contains("‹ mmproj-model-f16.gguf ›"));
+
+    // Tippen ändert die Auswahl nicht.
+    assert_eq!(state.handle_key(key(KeyCode::Char('x'))), UiAction::None);
+    assert_eq!(state.download.form.mmproj, "mmproj-model-f16.gguf");
+
+    // Einzige Datei: Rechts wechselt zu „ohne“, nochmal zurück zur Datei.
+    assert_eq!(state.handle_key(key(KeyCode::Right)), UiAction::None);
+    assert_eq!(state.download.form.mmproj, "");
+    assert!(render(&mut state, 120, 40).contains("‹ ohne mmproj ›"));
+    assert_eq!(state.handle_key(key(KeyCode::Char(' '))), UiAction::None);
+    assert_eq!(state.download.form.mmproj, "mmproj-model-f16.gguf");
+    assert_eq!(state.handle_key(key(KeyCode::Left)), UiAction::None);
+    assert_eq!(state.download.form.mmproj, "");
+
+    // Rücktaste setzt ebenfalls auf „ohne“.
+    state.cycle_mmproj(1);
+    assert_eq!(state.handle_key(key(KeyCode::Backspace)), UiAction::None);
+    assert_eq!(state.download.form.mmproj, "");
+}

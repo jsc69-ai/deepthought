@@ -47,6 +47,8 @@ impl DownloadForm {
 }
 
 pub(super) const DOWNLOAD_FORM_FIELDS: usize = 5;
+/// Index des mmproj-Auswahlfelds im Bestätigungsformular.
+pub(super) const MMPROJ_FIELD: usize = 4;
 
 pub(super) struct DownloadState {
     pub(super) phase: DownloadUiPhase,
@@ -119,6 +121,38 @@ impl DownloadState {
 }
 
 impl TuiState {
+    /// Wählt die nächste/vorherige mmproj-Datei (zyklisch inklusive „ohne“).
+    pub(super) fn cycle_mmproj(&mut self, delta: i32) {
+        let names: Vec<String> = self
+            .download
+            .repo_files
+            .as_ref()
+            .map(|files| {
+                files
+                    .mmproj_files
+                    .iter()
+                    .map(|file| file.file_name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if names.is_empty() {
+            return;
+        }
+        let current = names
+            .iter()
+            .position(|name| *name == self.download.form.mmproj)
+            .map(|index| index as i32 + 1)
+            .unwrap_or(0);
+        let total = names.len() as i32 + 1;
+        let next = (current + delta).rem_euclid(total);
+        self.download.form.mmproj = if next == 0 {
+            String::new()
+        } else {
+            names[(next - 1) as usize].clone()
+        };
+        self.download.form_error = None;
+    }
+
     pub(super) fn open_download(&mut self) {
         self.scrollbar_drag = None;
         let seq = self.download.seq;
@@ -500,6 +534,20 @@ impl TuiState {
                             self.download.form_error = Some(message);
                         }
                     },
+                    KeyCode::Left if self.download.form_field == MMPROJ_FIELD => {
+                        self.cycle_mmproj(-1);
+                    }
+                    KeyCode::Right if self.download.form_field == MMPROJ_FIELD => {
+                        self.cycle_mmproj(1);
+                    }
+                    KeyCode::Char(' ') if !ctrl && self.download.form_field == MMPROJ_FIELD => {
+                        self.cycle_mmproj(1);
+                    }
+                    KeyCode::Backspace if self.download.form_field == MMPROJ_FIELD => {
+                        self.download.form.mmproj.clear();
+                        self.download.form_error = None;
+                    }
+                    KeyCode::Char(_) if self.download.form_field == MMPROJ_FIELD => {}
                     KeyCode::Backspace => {
                         self.download.form.field_mut(self.download.form_field).pop();
                         self.download.form_error = None;
