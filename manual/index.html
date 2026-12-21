@@ -233,7 +233,7 @@ Kein oder mehrere aktive Modelle werden ausdrücklich gemeldet; fehlende optiona
 <table>
   <tr><th>Anzeige</th><th>Bedeutung</th></tr>
   <tr><td><code>&lt;ID&gt; [Zustand]</code></td><td>Aktives Modell und dessen Zustand am Router (grün = loaded, gelb = loading, blau = sleeping).</td></tr>
-  <tr><td><code>Laufzeit</code></td><td>Seit wann das Modell läuft, aus dem Header <code>Process-Start-Time-Unix</code>. Derzeit „unbekannt“, weil llama.cpp b12977 dort einen Mikrosekunden- statt Unix-Sekunden-Zeitstempel liefert (DeepThought verwirft ihn).</td></tr>
+  <tr><td><code>Laufzeit</code></td><td>Seit wann das Modell läuft. Der Header <code>Process-Start-Time-Unix</code> enthält in llama.cpp b12977 monotone Mikrosekunden seit dem Booten (<code>ggml_time_us()</code>/<code>CLOCK_MONOTONIC</code>), keine Unix-Sekunden; DeepThought rechnet den Wert über die lokale Host-Uptime aus <code>/proc/uptime</code> in Laufzeit-Sekunden um (vorausgesetzt, der Router läuft auf demselben Host). Ist der Wert unplausibel oder fehlt die Uptime, erscheint „unbekannt“.</td></tr>
   <tr><td><code>Anfragen X aktiv · Y wartend</code></td><td>Zahl der gerade verarbeiteten (<code>requests_processing</code>) bzw. wartenden (<code>requests_deferred</code>) Anfragen.</td></tr>
   <tr><td><code>Busy/Decode</code></td><td><code>busy_slots_per_decode</code> – wie viele Slots pro Decode-Schritt beschäftigt sind.</td></tr>
   <tr><td><code>Ø-Durchsatz Prompt … tok/s</code></td><td>Kumulierter Durchschnitt seit Serverstart: <code>prompt_tokens_total / prompt_seconds_total</code>. (Fallback: Router-Gauge.)</td></tr>

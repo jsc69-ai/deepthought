@@ -148,13 +148,15 @@ impl HttpRouter {
             .bearer_auth(&self.api_key)
             .send()
             .map_err(map_reqwest)?;
-        let process_start_unix = response
+        // Der Header heißt `Process-Start-Time-Unix`, enthält in b12977 aber
+        // `ggml_time_us()`: monotone Mikrosekunden seit dem Booten.
+        let process_start_monotonic_us = response
             .headers()
             .get("process-start-time-unix")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<u64>().ok());
         let body = self.read_success_body(response)?;
-        Ok((body, process_start_unix))
+        Ok((body, process_start_monotonic_us))
     }
 
     /// Liest die Antwort und entfernt den API-Key vorsorglich aus Fehlermeldungen.
@@ -219,8 +221,8 @@ impl RouterBackend for HttpRouter {
 
 impl TelemetryBackend for HttpRouter {
     fn fetch_router_metrics(&self, model_id: &str) -> Result<RouterMetrics, BackendError> {
-        let (body, process_start_unix) = self.get_text_for_model("/metrics", model_id)?;
-        parse_prometheus_metrics(&body, process_start_unix).map_err(BackendError::Protocol)
+        let (body, process_start_monotonic_us) = self.get_text_for_model("/metrics", model_id)?;
+        parse_prometheus_metrics(&body, process_start_monotonic_us).map_err(BackendError::Protocol)
     }
 
     fn fetch_slots(&self, model_id: &str) -> Result<Vec<SlotTelemetry>, BackendError> {

@@ -377,7 +377,7 @@ llamacpp:n_tokens_max 4096\n";
          "prompt":"darf nicht ausgewertet werden","generated":"ebenso wenig"}
     ]"#;
     let stub = StubServer::start(vec![
-        StubResponse::text(200, metrics_body).header("Process-Start-Time-Unix", "1700000000"),
+        StubResponse::text(200, metrics_body).header("Process-Start-Time-Unix", "1700000000123456"),
         StubResponse::json(200, slots_body),
     ]);
     let client = router(&stub.base_url(), Duration::from_secs(1));
@@ -392,7 +392,12 @@ llamacpp:n_tokens_max 4096\n";
     assert_eq!(metrics.cumulative_predicted_tokens_per_second(), Some(50.0));
     assert_eq!(metrics.requests_processing, Some(1));
     assert_eq!(metrics.max_sequence_tokens, Some(4096));
-    assert_eq!(metrics.process_start_unix, Some(1_700_000_000));
+    // Der Header heißt `Process-Start-Time-Unix`, enthält aber monotone
+    // Mikrosekunden (`ggml_time_us()`); DeepThought gibt den Rohwert durch.
+    assert_eq!(
+        metrics.process_start_monotonic_us,
+        Some(1_700_000_000_123_456)
+    );
 
     let slots = client.fetch_slots("qwen/test").expect("Slots lesbar");
     assert_eq!(slots.len(), 1);

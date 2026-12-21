@@ -12,7 +12,7 @@
   <rect x="10" y="38" width="585" height="288" fill="none" stroke="#56d4dd"/>
   <rect x="20" y="30" width="140" height="16" fill="#0d1117"/>
   <text x="24" y="43" fill="#56d4dd" font-weight="bold"> Modell / Router </text>
-  <text x="24" y="68"><tspan fill="#56d4dd" font-weight="bold">qwen3-14b</tspan><tspan fill="#57ab5a"> [loaded]</tspan><tspan fill="#8b949e"> · Laufzeit: </tspan><tspan fill="#e3b341">unbekannt</tspan></text>
+  <text x="24" y="68"><tspan fill="#56d4dd" font-weight="bold">qwen3-14b</tspan><tspan fill="#57ab5a"> [loaded]</tspan><tspan fill="#8b949e"> · Laufzeit: </tspan><tspan fill="#e3b341">2h 14m 07s</tspan></text>
   <text x="24" y="90" fill="#c9d1d9">Anfragen 0 aktiv · 0 wartend · Busy/Decode 0.00</text>
   <text x="24" y="112" fill="#c9d1d9">Ø-Durchsatz Prompt 120.4 tok/s · Generierung 18.7 tok/s</text>
   <text x="24" y="134" fill="#c9d1d9">Tokens Prompt 45210 · Cache 12030 · Generiert 8940</text>

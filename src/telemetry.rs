@@ -37,7 +37,11 @@ pub struct RouterMetrics {
     pub predicted_seconds_total: Option<f64>,
     pub decode_total: Option<u64>,
     pub max_sequence_tokens: Option<u64>,
-    pub process_start_unix: Option<u64>,
+    /// Monotoner Zeitstempel in Mikrosekunden seit dem Booten aus dem Header
+    /// `Process-Start-Time-Unix`. Der Header-Name ist irreführend: llama.cpp
+    /// b12977 setzt ihn aus `ggml_time_us()` (`CLOCK_MONOTONIC`), nicht aus
+    /// Unix-Sekunden. `0` bedeutet „unbekannt“.
+    pub process_start_monotonic_us: Option<u64>,
 }
 
 impl RouterMetrics {
@@ -135,6 +139,11 @@ pub struct HostTelemetry {
     pub swap: Option<MemoryTelemetry>,
     pub load: Option<LoadTelemetry>,
     pub gpu: Option<GpuTelemetry>,
+    /// Uptime des Hosts in Sekunden aus `/proc/uptime`. Dieselbe monotone
+    /// Zeitbasis wie der Router-Header `Process-Start-Time-Unix`
+    /// (`ggml_time_us()`/`CLOCK_MONOTONIC`), sofern beide auf demselben Host
+    /// laufen; wird zur Umrechnung der Modell-Laufzeit benötigt.
+    pub uptime_seconds: Option<f64>,
     /// Kurze Hinweise zu nicht verfügbaren Quellen, ohne Rohausgaben.
     pub notes: Vec<String>,
 }
@@ -172,6 +181,8 @@ impl HostProbe for SystemHostProbe {
             Ok(load) => host.load = Some(load),
             Err(message) => host.notes.push(message),
         }
+
+        host.uptime_seconds = read_uptime_seconds();
 
         match sample_gpu() {
             Ok(gpu) => host.gpu = Some(gpu),
@@ -232,6 +243,7 @@ where
     pub fn collect_at(&mut self, observed_at_unix: u64) -> Result<TelemetrySnapshot, BackendError> {
         let snapshot = self.backend.fetch_snapshot()?;
         let active = snapshot.active_models();
+        let host = self.host.sample();
 
         let model = match active.as_slice() {
             [] => ModelTelemetry::NoModel,
@@ -246,9 +258,10 @@ where
                     .fetch_slots(&only.id)
                     .map_err(|error| error.to_string());
                 let runtime_seconds = metrics.as_ref().ok().and_then(|metrics| {
-                    metrics
-                        .process_start_unix
-                        .and_then(|start| observed_at_unix.checked_sub(start))
+                    runtime_seconds_from_monotonic(
+                        metrics.process_start_monotonic_us,
+                        host.uptime_seconds,
+                    )
                 });
                 ModelTelemetry::Model {
                     id: only.id.clone(),
@@ -263,13 +276,40 @@ where
             }
         };
 
-        let host = self.host.sample();
         Ok(TelemetrySnapshot {
             observed_at_unix,
             model,
             host,
         })
     }
+}
+
+/// Rechnet den monotonen Startzeitstempel des Routers (Mikrosekunden seit dem
+/// Booten) über die lokale Host-Uptime in Laufzeit-Sekunden um.
+///
+/// Der Header `Process-Start-Time-Unix` enthält in llama.cpp b12977
+/// `ggml_time_us()` (`CLOCK_MONOTONIC`) statt Unix-Sekunden; da Router und
+/// DeepThought auf demselben Host laufen, liefert `/proc/uptime` dieselbe
+/// monotone Zeitbasis. Wert `0`, fehlende oder unplausible Uptime sowie
+/// Ergebnisse außerhalb von `0 ..= Uptime` (etwa ein Unix-Mikrosekunden-
+/// Zeitstempel) gelten als „unbekannt“.
+fn runtime_seconds_from_monotonic(
+    start_monotonic_us: Option<u64>,
+    uptime_seconds: Option<f64>,
+) -> Option<u64> {
+    let start_us = start_monotonic_us?;
+    if start_us == 0 {
+        return None;
+    }
+    let uptime = uptime_seconds?;
+    if !uptime.is_finite() || uptime < 0.0 {
+        return None;
+    }
+    let runtime = uptime - start_us as f64 / 1_000_000.0;
+    if !runtime.is_finite() || runtime < 0.0 || runtime > uptime {
+        return None;
+    }
+    Some(runtime as u64)
 }
 
 fn current_unix() -> u64 {
@@ -283,10 +323,11 @@ fn current_unix() -> u64 {
 ///
 /// Unbekannte, kommentierte und gelabelte Zeitreihen werden ignoriert; die für
 /// die Anzeige relevanten Metriken sind ungelabelt. Der optionale Startwert
-/// stammt aus dem Header `Process-Start-Time-Unix`.
+/// stammt aus dem Header `Process-Start-Time-Unix` und ist ein monotoner
+/// Mikrosekunden-Zeitstempel (`ggml_time_us()`), keine Unix-Sekunden.
 pub fn parse_prometheus_metrics(
     body: &str,
-    process_start_unix: Option<u64>,
+    process_start_monotonic_us: Option<u64>,
 ) -> Result<RouterMetrics, String> {
     let mut values: HashMap<&str, f64> = HashMap::new();
     for line in body.lines() {
@@ -336,7 +377,7 @@ pub fn parse_prometheus_metrics(
             .map(|value| value.max(0.0)),
         decode_total: counter("n_decode_total"),
         max_sequence_tokens: counter("n_tokens_max"),
-        process_start_unix,
+        process_start_monotonic_us,
     })
 }
 
@@ -830,6 +871,27 @@ fn parse_loadavg(content: &str) -> Option<LoadTelemetry> {
     Some(LoadTelemetry { one, five, fifteen })
 }
 
+/// Liest die Host-Uptime in Sekunden aus `/proc/uptime`.
+///
+/// Der erste Wert ist die seit dem Booten vergangene Zeit auf derselben
+/// monotonen Zeitbasis wie `ggml_time_us()` des Routers. Fehlt die Datei oder
+/// ist der Wert unplausibel, wird `None` geliefert; das erscheint dann als
+/// „unbekannt“ statt als Fehler.
+fn read_uptime_seconds() -> Option<f64> {
+    let content = fs::read_to_string("/proc/uptime").ok()?;
+    parse_uptime_seconds(&content)
+}
+
+fn parse_uptime_seconds(content: &str) -> Option<f64> {
+    let first = content.split_whitespace().next()?;
+    let seconds = first.parse::<f64>().ok()?;
+    if seconds.is_finite() && seconds >= 0.0 {
+        Some(seconds)
+    } else {
+        None
+    }
+}
+
 fn sample_gpu() -> Result<GpuTelemetry, String> {
     let mut child = Command::new("nvidia-smi")
         .args([
@@ -949,7 +1011,7 @@ mod tests {
 
     #[test]
     fn prometheus_parser_reads_verified_metric_names_and_ignores_labeled_series() {
-        let metrics = parse_prometheus_metrics(metrics_text(), Some(1_700_000_000))
+        let metrics = parse_prometheus_metrics(metrics_text(), Some(1_700_000_000_123_456))
             .expect("Metriken sollten lesbar sein");
         assert_eq!(metrics.prompt_tokens_per_second, Some(123.5));
         assert_eq!(metrics.predicted_tokens_per_second, Some(45.25));
@@ -965,7 +1027,10 @@ mod tests {
         assert_eq!(metrics.cumulative_predicted_tokens_per_second(), Some(50.0));
         assert_eq!(metrics.decode_total, Some(42));
         assert_eq!(metrics.max_sequence_tokens, Some(4096));
-        assert_eq!(metrics.process_start_unix, Some(1_700_000_000));
+        assert_eq!(
+            metrics.process_start_monotonic_us,
+            Some(1_700_000_000_123_456)
+        );
     }
 
     #[test]
@@ -1180,6 +1245,7 @@ mod tests {
                     fifteen: 0.3,
                 }),
                 gpu: None,
+                uptime_seconds: None,
                 notes: vec!["nvidia-smi nicht verfügbar".to_owned()],
             },
         };
@@ -1321,7 +1387,7 @@ mod tests {
             entry("beta", ModelState::Unloaded),
         ]));
         backend.metrics = Ok(RouterMetrics {
-            process_start_unix: Some(40),
+            process_start_monotonic_us: Some(40_000_000),
             ..RouterMetrics::default()
         });
         backend.slots = Err(BackendError::Http {
@@ -1331,6 +1397,7 @@ mod tests {
         let mut host = FakeHost {
             value: HostTelemetry {
                 cpu_percent: Some(1.0),
+                uptime_seconds: Some(100.0),
                 ..HostTelemetry::default()
             },
         };
@@ -1355,5 +1422,44 @@ mod tests {
             backend.calls.borrow().as_slice(),
             ["models", "metrics:alpha", "slots:alpha"]
         );
+    }
+
+    #[test]
+    fn runtime_from_monotonic_header_uses_host_uptime_and_rejects_implausible_values() {
+        // Normalfall: 40 s nach dem Booten gestartet, Uptime 100 s.
+        assert_eq!(
+            runtime_seconds_from_monotonic(Some(40_000_000), Some(100.0)),
+            Some(60)
+        );
+        // Wert 0 bedeutet „unbekannt“.
+        assert_eq!(runtime_seconds_from_monotonic(Some(0), Some(100.0)), None);
+        // Fehlender Header oder fehlende Uptime.
+        assert_eq!(runtime_seconds_from_monotonic(None, Some(100.0)), None);
+        assert_eq!(runtime_seconds_from_monotonic(Some(1), None), None);
+        // Start vor dem Booten (Header größer als Uptime) ist unplausibel.
+        assert_eq!(
+            runtime_seconds_from_monotonic(Some(200_000_000), Some(100.0)),
+            None
+        );
+        // Ein Unix-Mikrosekunden-Zeitstempel wäre riesig und wird verworfen.
+        assert_eq!(
+            runtime_seconds_from_monotonic(Some(1_700_000_000_123_456), Some(100.0)),
+            None
+        );
+        // Unendliche oder negative Uptime.
+        assert_eq!(
+            runtime_seconds_from_monotonic(Some(1), Some(f64::NAN)),
+            None
+        );
+        assert_eq!(runtime_seconds_from_monotonic(Some(1), Some(-5.0)), None);
+    }
+
+    #[test]
+    fn parse_uptime_seconds_reads_first_value_of_proc_uptime() {
+        assert_eq!(parse_uptime_seconds("12345.67 8901.23\n"), Some(12345.67));
+        assert_eq!(parse_uptime_seconds("0.00 0.00\n"), Some(0.0));
+        assert_eq!(parse_uptime_seconds(""), None);
+        assert_eq!(parse_uptime_seconds("kaputt rest"), None);
+        assert_eq!(parse_uptime_seconds("-1.0 2.0"), None);
     }
 }

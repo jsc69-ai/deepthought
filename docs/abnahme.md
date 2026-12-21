@@ -322,8 +322,9 @@ Erwartung:
   Exitcode `0`, sobald `/models` erfolgreich gelesen wurde. Am Terminal sind
   die Balken farbig (rot/gelb/grün nach Auslastung); in einer Pipe oder mit
   `NO_COLOR`/`TERM=dumb` erscheinen keine ANSI-Codes.
-- Bei genau einem aktiven Modell erscheinen Modell-ID, Zustand, Laufzeit aus
-  `Process-Start-Time-Unix`, Router-Metriken (Anfragen, kumulierter Durchsatz
+- Bei genau einem aktiven Modell erscheinen Modell-ID, Zustand, Laufzeit (aus
+  `Process-Start-Time-Unix`, umgerechnet über die Host-Uptime; siehe den
+  Nachtrag unten), Router-Metriken (Anfragen, kumulierter Durchsatz
   aus Token- und Verarbeitungszeit-Zählern, Tokens) und
   Slot-Zahlen; Prompt- und Generierungstexte aus `/slots` tauchen nirgends
   auf.
@@ -380,8 +381,23 @@ Unix-Sekunden liefert; DeepThought übernimmt nur Zeitpunkte, die nicht nach der
 Beobachtungszeit liegen, und bleibt ansonsten bei `unbekannt`.
 
 Der Nutzer hat den Stand von Meilenstein 6 am 20.12.2026 getestet und
-freigegeben. Die Modell-Laufzeit wird bewusst nicht weiterverfolgt und bleibt
-bei diesem Router-Build `unbekannt`.
+freigegeben. Die Modell-Laufzeit wurde damals bewusst nicht weiterverfolgt.
+
+### Nachtrag vom 21.12.2026: Laufzeit-Fix
+
+Die Ursache wurde am Quellstand von b12977 (`1579b0254`) bestätigt:
+`Process-Start-Time-Unix` wird aus `metrics.t_start = ggml_time_us()`
+(`server-context.cpp`, `server-common.h`) gesetzt; `ggml_time_us()` nutzt
+`clock_gettime(CLOCK_MONOTONIC)` (`ggml/src/ggml.c`) und liefert damit
+monotone Mikrosekunden seit dem Booten, keine Unix-Sekunden. Im
+Prometheus-Text gibt es keinen alternativen Startzeit-Wert.
+
+Da der Router auf demselben Host läuft (`192.168.178.72` ist die lokale
+Adresse von `enp4s0`), rechnet DeepThought den Header-Wert nun über die
+Host-Uptime aus `/proc/uptime` in Laufzeit-Sekunden um. Der Rohwert heißt
+`process_start_monotonic_us`; Wert `0`, fehlende oder unplausible Uptime
+sowie Ergebnisse außerhalb von `0 ..= Uptime` (etwa ein
+Unix-Mikrosekunden-Zeitstempel) ergeben weiterhin „unbekannt“.
 
 ## 8. Abschluss
 

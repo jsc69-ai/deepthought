@@ -18,9 +18,10 @@ automatisiert geprüft und vom Nutzer getestet und freigegeben.
 `deepthought telemetry` und die Telemetrie-Ansicht der TUI (Meilenstein 6)
 sind umgesetzt, automatisiert geprüft, am 20.12.2026 live am echten Router
 gelesen (mit `--metrics` und `--slots`) und vom Nutzer getestet und
-freigegeben. Die Modell-Laufzeit bleibt
-dabei `unbekannt`, weil der Build b12977 im Header `Process-Start-Time-Unix`
-einen Mikrosekunden-Zeitstempel statt Unix-Sekunden liefert. Einzelheiten zur
+freigegeben. Die Modell-Laufzeit wird seit dem Fix vom 21.12.2026 angezeigt:
+Der Header `Process-Start-Time-Unix` enthält in b12977 monotone
+Mikrosekunden (`ggml_time_us()`), die über die lokale Host-Uptime aus
+`/proc/uptime` in Laufzeit-Sekunden umgerechnet werden. Einzelheiten zur
 Abnahme stehen in [docs/abnahme.md](docs/abnahme.md).
 
 ## Sicherheits- und Verhaltensregeln
@@ -293,9 +294,11 @@ Moment erfasst.
 - **Router:** `GET /models` bestimmt den aktiven Bestand. Bei genau einem
   aktiven Modell werden `GET /metrics?model=<ID>` (Prometheus-Text inklusive
   `Process-Start-Time-Unix` für die Laufzeit) und `GET /slots?model=<ID>`
-  abgefragt. Die Laufzeit bleibt `unbekannt`, wenn der Headerwert keine
-  Unix-Sekunden in der Vergangenheit enthält; der Build b12977 liefert dort
-  einen Mikrosekunden-Zeitstempel. Bei keinem aktiven Modell erscheint „Kein
+  abgefragt. Der Header heißt „Unix“, enthält in b12977 aber monotone
+  Mikrosekunden (`ggml_time_us()`/`CLOCK_MONOTONIC`); DeepThought rechnet ihn
+  über die Host-Uptime aus `/proc/uptime` in Laufzeit-Sekunden um, sofern der
+  Wert plausibel ist (Router auf demselben Host). Sonst bleibt die Laufzeit
+  `unbekannt`. Bei keinem aktiven Modell erscheint „Kein
   Modell geladen“; bei mehreren aktiven Modellen wird die Mehrdeutigkeit
   ausdrücklich genannt und auf eine geratene Abfrage verzichtet. Der
   angezeigte Durchsatz ist kumuliert und wird aus den Zählern
@@ -465,7 +468,8 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
   `predicted_tokens_seconds`, `requests_processing`, `requests_deferred`,
   `n_busy_slots_per_decode`, Token-Zähler, `prompt_seconds_total`,
   `tokens_predicted_seconds_total` und `n_tokens_max`) und im Header
-  `Process-Start-Time-Unix` die Startzeit des Modellprozesses. `GET
+  `Process-Start-Time-Unix` die Startzeit des Modellprozesses als monotone
+  Mikrosekunden (`ggml_time_us()`/`CLOCK_MONOTONIC`, keine Unix-Sekunden). `GET
   /slots?model=<ID>` liefert JSON mit numerischen Slot-Feldern (`id`, `n_ctx`,
   `is_processing`, `n_prompt_tokens`, `n_prompt_tokens_processed`,
   `n_prompt_tokens_cache`, `next_token[].n_decoded`); Prompt- und
