@@ -59,8 +59,8 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
   unsicherer Ziele, Token nur an `huggingface.co` und nicht an Redirects,
   formatwahrende Registrierung in synthetischen Dateien mit Prüfung auf externe
   Änderungen, TUI-Ansicht und Fehler-/Erfolgsmeldungen). Am 21.12.2026 vom Nutzer live gegen echtes
-  HuggingFace und den Router genutzt (siehe Abschnitt 8); die formale Freigabe
-  steht noch aus.
+  HuggingFace und den Router genutzt (siehe Abschnitt 8) und am 21.12.2026
+  ausdrücklich freigegeben.
 - **Nutzerabnahme:** Der Nutzer hat die Änderungen der Meilensteine 1 bis 5 am
   19.12.2026 und von Meilenstein 6 am 20.12.2026 getestet und freigegeben.
 - Noch nicht live geprüft (nur automatisiert bzw. optionale Abnahmeschritte):
@@ -453,7 +453,7 @@ nach `/opt/llm/models/<ID>/`, SHA256-Verifikation, Registrierung in `models.ini`
 und `opencode.jsonc` (`/providers/DeepThought/...`), Löschen der nicht ladbaren
 PQ2_0-Variante mit der Löschfunktion (Einträge und Dateien), Router-Neustart,
 Laden und Anfrage mit MTP (`spec-type = draft-mtp`, Akzeptanzrate etwa 67 %).
-Die formale Freigabe durch den Nutzer steht aus. Zusätzlicher optionaler
+Der Nutzer hat Download und Löschen am 21.12.2026 ausdrücklich freigegeben. Zusätzlicher optionaler
 Ablauf für weitere Prüfungen, nur nach ausdrücklicher Freigabe:
 
 1. `models_dir` (oder `--models-dir`) auf ein beschreibbares Testverzeichnis
