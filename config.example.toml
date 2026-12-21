@@ -7,12 +7,17 @@
 #               (sonst ~/.config/deepthought/config.toml)
 # Abweichender Pfad: deepthought --config /pfad/zur/config.toml ...
 #
-# Enthält die Datei api_key, muss sie für Gruppe und Andere unzugänglich sein:
+# Enthält die Datei api_key oder hf_token, muss sie für Gruppe und Andere
+# unzugänglich sein:
 #   chmod 600 ~/.config/deepthought/config.toml
 #
-# Pfade zu models_ini und opencode_jsonc dürfen absolut, relativ zur
+# Pfade zu opencode_jsonc und models_dir dürfen absolut, relativ zur
 # Konfigurationsdatei oder mit führendem ~/ (HOME) angegeben werden.
+# models_dir zeigt auf das Verzeichnis mit models.ini; die Datei wird
+# automatisch als <models_dir>/models.ini verwendet.
+# models_dir kann für die TUI per --models-dir überschrieben werden.
 #
 # api_key = "HIER_API_KEY_EINTRAGEN"
-# models_ini = "/pfad/zu/models.ini"
+# models_dir = "/pfad/zu/models"
 # opencode_jsonc = "/pfad/zu/opencode.jsonc"
+# hf_token = "HIER_HF_TOKEN_EINTRAGEN"

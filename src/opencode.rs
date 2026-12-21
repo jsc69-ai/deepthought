@@ -290,6 +290,55 @@ fn replace_node(node: &CstNode, value: CstInputValue) -> bool {
     }
 }
 
+/// Prüft, ob am JSON-Pointer bereits ein Wert vorhanden ist.
+pub fn exists(content: &str, label: &str, pointer: &str) -> Result<bool, FileEditError> {
+    let root = parse_root(content, label)?;
+    let segments = parse_pointer(pointer, label)?;
+    Ok(lookup(&root, &segments).is_some())
+}
+
+/// Legt fehlende Objekte entlang eines JSON-Pointers als leere Objekte an.
+///
+/// Bestehende Nicht-Objekte auf dem Pfad werden nicht überschrieben, sondern
+/// als Fehler gemeldet.
+pub fn ensure_object(content: &str, label: &str, pointer: &str) -> Result<String, FileEditError> {
+    let root = parse_root(content, label)?;
+    let segments = parse_pointer(pointer, label)?;
+    if segments.iter().any(String::is_empty) {
+        return Err(FileEditError::Invalid(format!(
+            "{label}: JSON-Pointer '{pointer}' enthält ein leeres Segment."
+        )));
+    }
+    let Some(mut current) = root.value() else {
+        return Err(FileEditError::Invalid(format!(
+            "{label}: Datei enthält keinen JSON-Wert."
+        )));
+    };
+    for segment in &segments {
+        let Some(object) = current.as_object() else {
+            return Err(FileEditError::Invalid(format!(
+                "{label}: übergeordneter Pfad für '{pointer}' ist kein Objekt."
+            )));
+        };
+        let property = match object.get(segment) {
+            Some(property) => property,
+            None => object.append(segment, CstInputValue::Object(Vec::new())),
+        };
+        let Some(value) = property.value() else {
+            return Err(FileEditError::Invalid(format!(
+                "{label}: Objektfeld '{segment}' in '{pointer}' hat keinen Wert."
+            )));
+        };
+        current = value;
+    }
+    if current.as_object().is_none() {
+        return Err(FileEditError::Invalid(format!(
+            "{label}: Pfad '{pointer}' ist kein Objekt."
+        )));
+    }
+    validate_updated(&root, label)
+}
+
 /// Gibt die Datei mit maskierten sensiblen Werten zurück.
 pub fn show(content: &str, label: &str) -> Result<String, FileEditError> {
     let root = parse_root(content, label)?;

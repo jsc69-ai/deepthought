@@ -52,6 +52,15 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
   20.12.2026 live am echten Router gelesen (siehe Abschnitt 7) und vom Nutzer
   getestet und ausdrücklich freigegeben; die Live-Abnahme ist damit
   abgeschlossen.
+- **TUI-Download (HuggingFace):** umgesetzt und automatisiert geprüft
+  (Suche/Repository-Dateien mit synthetischen Antworten, Shard-/mmproj-Auswahl,
+  Bestätigungsformular und Vorschau, Range-Resume, SHA256-Prüfung und
+  Wiederverwendung, Abbruch mit erhaltenem `.part`, Ablehnung doppelter oder
+  unsicherer Ziele, Token nur an `huggingface.co` und nicht an Redirects,
+  formatwahrende Registrierung in synthetischen Dateien mit Prüfung auf externe
+  Änderungen, TUI-Ansicht und Fehler-/Erfolgsmeldungen). Es wurde kein echter
+  Download, keine echte HuggingFace-Anfrage und keine produktive Datei
+  ausgeführt; die Live-Abnahme steht noch aus und braucht eine eigene Freigabe.
 - **Nutzerabnahme:** Der Nutzer hat die Änderungen der Meilensteine 1 bis 5 am
   19.12.2026 und von Meilenstein 6 am 20.12.2026 getestet und freigegeben.
 - Noch nicht live geprüft (nur automatisiert bzw. optionale Abnahmeschritte):
@@ -66,8 +75,10 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
 - `/etc/llm/llama.env` wird nicht ungefragt gelesen oder ausgegeben; der
   API-Key wird nur zur Laufzeit über `--api-key-file`, `api_key` in der lokalen
   Tool-Konfigurationsdatei oder `LLAMA_API_KEY` bereitgestellt. Eine
-  Konfigurationsdatei mit `api_key` muss `chmod 600` haben; in Git liegt nur die
-  schlüsselfreie Vorlage `config.example.toml`.
+  Konfigurationsdatei mit `api_key` oder `hf_token` muss `chmod 600` haben; in
+  Git liegt nur die schlüsselfreie Vorlage `config.example.toml`. `hf_token`
+  wird nur aus der Tool-Konfigurationsdatei gelesen, nur an
+  `https://huggingface.co` gesendet und nie ausgegeben.
 - Keine Änderungen an Dienst, Konfiguration, `models.ini`, `opencode.jsonc`
   oder Start/Neustart des Routers ohne ausdrückliche Freigabe. Die
   `models`-/`opencode`-Befehle werden für die Abnahme zunächst nur auf
@@ -402,7 +413,60 @@ Host-Uptime aus `/proc/uptime` in Laufzeit-Sekunden um. Der Rohwert heißt
 sowie Ergebnisse außerhalb von `0 ..= Uptime` (etwa ein
 Unix-Mikrosekunden-Zeitstempel) ergeben weiterhin „unbekannt“.
 
-## 8. Abschluss
+## 8. HuggingFace-Download (TUI; automatisiert geprüft, Live-Abnahme ausstehend)
+
+Der Download ist ausschließlich über die TUI erreichbar (`d`/`D`); es gibt
+keinen CLI-Downloadbefehl. Automatisierte Tests decken die gesamte Kette mit
+synthetischen HTTP-Antworten in `src/hf.rs` und Temporärdateien ab:
+
+- Suche mit GGUF-Filter und Repository-Kurzinfos (Pipeline/Bibliothek, Tags,
+  Downloads/Likes, gated/privat); Dateiliste mit gruppierten Shards und
+  getrennten `mmproj`-Dateien; GGUF-Kontextlänge aus dem Kopf mit Fallback.
+- Bestätigungsformular mit editierbarer Model-ID, Anzeigename, Kontext-/Ausgabelimit,
+  optionaler `mmproj` und Vorschau der geplanten `models.ini`-/`opencode.jsonc`-Einträge;
+  Ablehnung doppelter IDs/Einträge, unsicherer Dateinamen/Traversal und
+  unvollständiger/mehrdeutiger Shards.
+- Download nur nach `<models_dir>/<Model-ID>/<Dateiname>` (auch aus sicheren
+  Repository-Unterordnern wie Quantisierungsordnern, flach abgelegt; versteckte
+  Ordner ignoriert, doppelte Basisnamen/Traversal abgelehnt) mit Range-Resume über
+  `.part`, Status-`200`-Neustart, SHA256-Verifikation, atomarem Umbenennen und
+  Wiederverwendung vollständiger Dateien nur bei passender Prüfsumme; Abbruch
+  erhält `.part` und meldet keinen Erfolg.
+- Token nur an `https://huggingface.co` (nicht an Redirect-Ziele), manuelle
+  Redirects, HTTPS-Pflicht; `Debug`-Ausgaben und Fehler ohne Token.
+- Registrierung erst nach Verifikation aller Dateien: `models.ini` erhält
+  `[<ID>]`, `model = <absoluter Pfad>`, optional `mmproj = <absoluter Pfad>`;
+  `opencode.jsonc` erhält `/provider/llama/models/<ID>` mit `name` und
+  `limit.context`/`limit.output`. Kommentare, Format und Rechte bleiben
+  erhalten; externe Änderungen brechen ohne Überschreiben ab, ein
+  Schreibfehler der zweiten Datei versucht den Rollback der ersten. Der Router
+  wird nicht neu gestartet oder umgeladen; die Ansicht nennt nur einen Hinweis.
+- TUI-Zustände und Meldungen: Suche, kompakte einzeilige Trefferliste mit
+  Detailzeilen für die Auswahl und Kürzung bei Platzmangel, Quantisierungsauswahl,
+  Bestätigung, Fortschritt (Datei/Bytes/Balken/Phase), Abbruchhinweis,
+  Fehlerphase und Erfolg erst nach Verifikation/Registrierung; veraltete
+  Worker-Ereignisse werden ignoriert.
+
+Eine Live-Abnahme gegen HuggingFace und den echten Router wurde bewusst nicht
+durchgeführt (keine Internet-/Schreibfreigabe, keine produktiven Dateien
+berührt). Falls gewünscht, nur nach ausdrücklicher Freigabe und mit einem
+kleinen synthetischen/öffentlichen Test-Repository:
+
+1. `models_dir` (oder `--models-dir`) auf ein beschreibbares Testverzeichnis
+   zeigen; `hf_token` nur bei gated/privatem Testrepo in einer `0600`-Datei.
+2. `deepthought --config <test-config> tui` starten, `d` drücken, suchen,
+   Repository und Quantisierung wählen, Bestätigungsdialog prüfen und mit
+   `Enter` starten; Fortschritt beobachten.
+3. Erfolg nur bei „Download erfolgreich und SHA256-verifiziert“, danach
+   `<models_dir>/<ID>/...` und die formatwahrenden Einträge in den
+   Test-Kopien von `models.ini`/`opencode.jsonc` prüfen; Router bleibt
+   unverändert, Hinweis auf ggf. nötigen Neustart/Reload erscheint.
+4. Abbruch mit `Esc`/`q` während des Downloads prüfen: `.part` bleibt für
+   Resume erhalten, kein Erfolg; erneuter Lauf setzt per Range fort.
+5. Keine produktiven `models.ini`/`opencode.jsonc` oder `models_dir`-Inhalte
+   ohne separate Freigabe beschreiben; keine Secrets in Protokollen.
+
+## 9. Abschluss
 
 - Ergebnisse, Exitcodes und Abweichungen dokumentieren.
 - Keine Secrets in Protokollen oder Commits.

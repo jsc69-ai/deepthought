@@ -5,7 +5,10 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Routers **DeepThought**
 Bedarf: ein Bibliothekskern mit dünnem CLI, kein Verwaltungsdienst, kein
 Webfrontend und kein Proxy.
 
-**Stand:** Meilensteine 1 bis 6 sind umgesetzt. Am echten Router geprüft sind
+**Stand:** Meilensteine 1 bis 6 sind umgesetzt; zusätzlich ist der
+HuggingFace-Modell-Download in der TUI (`d`/`D`) umgesetzt und automatisiert
+geprüft (die Live-Abnahme gegen HuggingFace und den echten Router steht noch
+aus). Am echten Router geprüft sind
 `deepthought status`, `deepthought switch <MODELL>`, das bestätigte Entladen
 mit `deepthought unload <MODELL>`, die interaktive SSH-TUI `deepthought tui`
 (`ratatui`, mit Modellliste, Lade-/Entlade-Schaltflächen, Maus- und
@@ -47,15 +50,24 @@ Abnahme stehen in [docs/abnahme.md](docs/abnahme.md).
   werden zusätzlich um den Schlüssel bereinigt.
 - Der API-Key kann aus `--api-key-file`, aus `api_key` in der lokalen
   Tool-Konfigurationsdatei oder aus `LLAMA_API_KEY` stammen. Enthält die
-  Konfigurationsdatei `api_key`, muss sie für Gruppe und Andere unzugänglich
-  sein (`chmod 600`), sonst wird sie abgelehnt.
+  Konfigurationsdatei `api_key` oder `hf_token`, muss sie für Gruppe und Andere
+  unzugänglich sein (`chmod 600`), sonst wird sie abgelehnt. `hf_token` wird
+  nur für HuggingFace-Anfragen verwendet und nie ausgegeben oder geloggt.
+- Der HuggingFace-Download ist ausschließlich über die TUI erreichbar (kein
+  CLI-Downloadbefehl). Der `hf_token` wird ausschließlich an
+  `https://huggingface.co` gesendet, niemals an Weiterleitungsziele; Downloads
+  prüfen vor der Nutzung die von HuggingFace gemeldete SHA256-Prüfsumme.
+  Automatisierte Tests kontaktieren weder HuggingFace noch den echten Router.
 - In Git liegt nur die schlüsselfreie Vorlage `config.example.toml`. Eine
   echte Konfigurationsdatei mit API-Key wird niemals eingecheckt; lokale
   Dateien wie `config.toml` sind zusätzlich in `.gitignore` ausgeschlossen.
   Standardmäßig liegt die Konfiguration außerhalb des Repositories unter
   `$XDG_CONFIG_HOME/deepthought/config.toml` bzw.
   `~/.config/deepthought/config.toml`.
-- Es werden keine Redirects und keine HTTP-Proxys verwendet.
+- Router-Anfragen folgen keinen Redirects und verwenden keine HTTP-Proxys.
+  HuggingFace-Weiterleitungen verfolgt DeepThought manuell und streift dabei
+  den Token ab; er wird nur an die ursprüngliche HTTPS-Anfrage an
+  `huggingface.co` gehängt.
 - `models` und `opencode` benötigen weder API-Key noch HTTP. Sensible Werte
   (z. B. `api_key`, `apiKey`, `token`, `secret`, `password`) werden bei `show`
   und `get` maskiert und bei `set` nur über `--stdin` angenommen, nie als
@@ -73,6 +85,10 @@ Abnahme stehen in [docs/abnahme.md](docs/abnahme.md).
   in der lokalen Tool-Konfigurationsdatei oder als `LLAMA_API_KEY` in der
   Umgebung. Die Datei `/etc/llm/llama.env` wird nur bei ausdrücklicher Angabe
   gelesen; da sie nur für root lesbar ist, kann dafür `sudo` nötig sein.
+- Für den TUI-Download: Schreibbares `models_dir` (in der Tool-Konfiguration
+  oder per `--models-dir`) sowie für gated/private Repositories optional
+  `hf_token` in der Tool-Konfigurationsdatei. Internetzugang zu
+  `https://huggingface.co` und dessen Download-Hosts ist erforderlich.
 
 ## Bauen und prüfen
 
@@ -104,6 +120,7 @@ deepthought [OPTIONEN] opencode <show|get|set|unset> ...
 | `--url <URL>` | `http://192.168.178.42:8080` | Basis-URL des Routers |
 | `--config <PFAD>` | `$XDG_CONFIG_HOME/deepthought/config.toml` bzw. `~/.config/deepthought/config.toml` | Tool-Konfigurationsdatei; fehlt die Standarddatei, läuft das Tool ohne sie |
 | `--api-key-file <PFAD>` | – | Datei mit `LLAMA_API_KEY=...`; hat Vorrang vor `api_key` in der Konfigurationsdatei und der Umgebungsvariable |
+| `--models-dir <PFAD>` | – | Überschreibt `models_dir` aus der Tool-Konfigurationsdatei (für den TUI-Download); Pfad absolut, relativ zum Arbeitsverzeichnis oder mit `~/` |
 | `--connect-timeout <S>` | `3` | Verbindungs-Timeout in Sekunden (1–86400) |
 | `--request-timeout <S>` | `10` | Timeout einer einzelnen HTTP-Anfrage in Sekunden (1–86400) |
 | `--wait-timeout <S>` | `300` | Maximale Wartezeit auf bestätigte Entlade-/Ladezustände in Sekunden (1–86400) |
@@ -131,11 +148,14 @@ deepthought --api-key-file /etc/llm/llama.env telemetry
 # Interaktive TUI (benötigt stdin und stdout an einem Terminal, z. B. per SSH)
 deepthought --api-key-file /etc/llm/llama.env tui
 
+# TUI mit abweichendem Download-Zielverzeichnis
+deepthought --config ~/.config/deepthought/config.toml --models-dir ~/modelle tui
+
 # Lokale Tool-Konfiguration als Vorlage anlegen und schützen
 mkdir -p ~/.config/deepthought
 cp config.example.toml ~/.config/deepthought/config.toml
 chmod 600 ~/.config/deepthought/config.toml
-# api_key, models_ini und opencode_jsonc in der Kopie eintragen; danach:
+# api_key, models_dir und opencode_jsonc in der Kopie eintragen; danach:
 deepthought config
 deepthought status
 ```
@@ -147,35 +167,42 @@ dem mit `--config` angegebenen Pfad:
 
 ```toml
 api_key = "..."                     # niemals in Git einchecken
-models_ini = "/pfad/zu/models.ini"
+models_dir = "/pfad/zu/modellen"    # enthält models.ini; Zielort für TUI-Downloads
 opencode_jsonc = "/pfad/zu/opencode.jsonc"
+hf_token = "..."                    # optional, nur für HuggingFace (gated/privat)
 ```
 
-Alle drei Felder sind optional; unbekannte Felder und falsche Typen werden
-abgelehnt. Pfade für `models_ini` und `opencode_jsonc` können absolut, relativ
-zur Konfigurationsdatei oder mit führendem `~/` (gegen `HOME` aufgelöst)
-angegeben werden. Eine fehlende Standarddatei ist kein
-Fehler; eine ausdrücklich mit `--config` angegebene fehlende oder ungültige
-Datei führt zu Exitcode `2`. Fehlermeldungen geben keine Dateiinhalte oder
-Schlüssel wieder.
+Vier Felder sind optional; unbekannte Felder und falsche Typen werden
+abgelehnt. `models_ini` wird automatisch als `<models_dir>/models.ini` ermittelt.
+Pfade für `models_dir` und `opencode_jsonc` können absolut, relativ zur Konfigurationsdatei
+oder mit führendem `~/` (gegen `HOME` aufgelöst) angegeben werden. `--models-dir` überschreibt
+`models_dir` und löst einen relativen Pfad gegen das aktuelle Arbeitsverzeichnis auf. Eine fehlende
+Standarddatei ist kein Fehler; eine ausdrücklich mit `--config` angegebene
+fehlende oder ungültige Datei führt zu Exitcode `2`. Fehlermeldungen geben
+keine Dateiinhalte oder Schlüssel wieder.
 
 API-Key-Reihenfolge: `--api-key-file` hat Vorrang vor `api_key` in der
 Konfigurationsdatei, danach gilt die Umgebungsvariable `LLAMA_API_KEY`. Die
-Konfigurationsdatei enthält den Schlüssel im Klartext und muss deshalb bei
-gesetztem `api_key` für Gruppe und Andere unzugänglich sein (`chmod 600`).
+Konfigurationsdatei enthält Schlüssel im Klartext und muss deshalb bei
+gesetztem `api_key` oder `hf_token` für Gruppe und Andere unzugänglich sein
+(`chmod 600`). `hf_token` ist die einzige Token-Quelle für HuggingFace; der Wert
+wird weder in `deepthought config` noch in Debug-Ausgaben, Fehlern oder Logs
+angezeigt.
 
 ### `config`
 
 Gibt die geladene Konfigurationsdatei, die Quelle des API-Keys (ohne dessen
-Wert), den aufgelösten Pfad zu `models_ini` und den zu `opencode_jsonc` aus.
-Das Kommando benötigt keinen API-Key und sendet keine HTTP-Anfrage; ohne
-Konfigurationsdatei meldet es die Felder als nicht konfiguriert.
+Wert), die aufgelösten Pfade zu `models_dir` und `models.ini` (automatisch aus
+`models_dir`), und `opencode_jsonc` (bei `--models-dir` mit Überschreibhinweis)
+sowie den gesetzten Zustand von `hf_token` ohne Wert aus. Das Kommando benötigt
+keinen API-Key und sendet keine HTTP-Anfrage; ohne Konfigurationsdatei meldet
+es die Felder als nicht konfiguriert.
 
 ### `models` und `opencode`
 
-Bearbeiten die in der Tool-Konfiguration gesetzten Pfade `models_ini` bzw.
-`opencode_jsonc`; ohne konfigurierten Pfad oder bei ungültiger Datei endet das
-Kommando mit Exitcode `2`. Es wird kein API-Key benötigt und keine HTTP-Anfrage
+Bearbeiten die in der Tool-Konfiguration gesetzten Pfade `models_dir/models.ini`
+bzw. `opencode_jsonc`; ohne konfigurierten Pfad oder bei ungültiger Datei endet
+das Kommando mit Exitcode `2`. Es wird kein API-Key benötigt und keine HTTP-Anfrage
 gesendet. Fehlermeldungen enthalten keine Dateiinhalte oder Schlüsselwerte.
 
 ```bash
@@ -439,6 +466,54 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   atomar und erhält Kommentare, Format und Dateirechte. Sensible Werte werden
   in der TUI nicht bearbeitet; dafür das CLI mit `--stdin` verwenden.
 
+- **HuggingFace-Download (`d`/`D`):** Öffnet eine eigene Ansicht nur in der
+  TUI; es gibt bewusst keinen CLI-Downloadbefehl. `Esc`/`Strg+C` schließt die
+  Sucheingabe, während eines laufenden Downloads fordert `Esc`/`q`/`Strg+C`
+  einen Abbruch an (bereits geladene `.part`-Dateien bleiben für Range-Resume
+  erhalten). Ablauf:
+  1. Suchbegriff eingeben und `Enter` drücken; die Suche fragt die
+     HuggingFace-Models-API mit GGUF-Filter ab. Die Trefferliste zeigt je
+     Repository eine einzeilige Zeile mit ID, Pipeline/Bibliothek, kompakten
+     Downloads/Likes und Hinweisen auf gated/privat; die vollständigen
+     Kurzinfos (Bibliothek/Pipeline, Tags, exakte Downloads/Likes, gated/privat)
+     stehen darunter für die ausgewählte Zeile und werden bei Platzmangel
+     gekürzt statt umgebrochen. `↑`/`↓` beziehungsweise Mausrad wählt, `Enter`
+     lädt die Dateiliste des Repositories.
+  2. Die Dateiliste gruppiert GGUF-Shards (`...-00001-of-0000N.gguf`) als eine
+     Quantisierung mit Name, Gesamtgröße und Shard-Anzahl; `mmproj`-Dateien
+     sind getrennt und werden nicht als Quantisierung angeboten. `m` wechselt
+     die optionale `mmproj`-Auswahl, `Enter` geht zur Bestätigung.
+  3. Vor dem Download liest DeepThought die Kontextlänge per HTTP-Range aus
+     dem GGUF-Kopf (Fallback auf HuggingFace-Metadaten, sonst `4096`). Der
+     Bestätigungsdialog erlaubt das Bearbeiten von Model-ID (Standard aus dem
+     Dateinamen ohne `.gguf`-/Shard-Suffix), Anzeigename, Kontextlimit,
+     Ausgabelimit (Standard `4096`) und optionaler `mmproj`; er zeigt die
+     geplanten Einträge für `models.ini` und `opencode.jsonc` als Vorschau.
+     Model-ID, Dateinamen und Zielordner werden auf Sicherheit geprüft;
+     bestehende Sektionen/Einträge sowie vollständige Zielordner werden
+     abgelehnt.
+  4. Nach Bestätigung lädt der Hintergrund-Worker alle Shards und optional
+     `mmproj` nach `<models_dir>/<Model-ID>/<Dateiname>` (flach im
+     Modellordner). Repository-Dateien dürfen in sicheren Unterordnern liegen
+     (z. B. je Quantisierung ein Ordner); gespeichert wird nur der einfache
+     Basisname, versteckte Ordner werden ignoriert, doppelte Basisnamen und
+     Traversal-Pfade abgelehnt. Vorhandene `.part`-Dateien werden
+     per HTTP-Range fortgesetzt (ein `200` vom Server setzt neu an), jede Datei
+     wird gegen die von HuggingFace gemeldete SHA256-Prüfsumme geprüft und erst
+     dann atomar zum endgültigen Namen umbenannt. Vorhandene endgültige Dateien
+     werden nur nach erfolgreicher Prüfsummenprüfung wiederverwendet, sonst
+     abgelehnt. Der Token wird nur an `https://huggingface.co` gesendet, nie an
+     Weiterleitungsziele oder andere Hosts.
+  5. Erst nach erfolgreicher Prüfung aller Dateien und erneuter Prüfung auf
+     externe Änderungen werden `models.ini` (`[<ID>]`, `model = <absoluter
+     Pfad>`, optional `mmproj = <absoluter Pfad>`) und `opencode.jsonc`
+     (`/provider/llama/models/<ID>` mit `name` und `limit.context`/
+     `limit.output`) formatwahrend und atomar ergänzt. Der Router wird weder
+     neu gestartet noch umgeladen; die Ansicht nennt einen Hinweis, dass er
+     gegebenenfalls neu gestartet oder geladen werden muss. Fehler nennen
+     Phase und Ursache ohne Token oder Dateiinhalte; Fortschritt zeigt Datei,
+     Bytes, Balken und Phase. Abbrechen oder Fehler melden nie Erfolg.
+
 ### Exitcodes
 
 | Code | Bedeutung |
@@ -490,14 +565,15 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | --- | --- |
 | `src/app.rs` | Domänentypen, `RouterBackend`-Trait, `Clock`-Trait, Status-, Wechsel- und Entladeorchestrierung inklusive optionaler Phasenmeldung; kein HTTP, keine UI |
 | `src/router.rs` | `HttpRouter` mit `reqwest::blocking` und `serde`; kapselt Endpunkte, JSON-Vertrag und Fehlerabbildung |
-| `src/config.rs` | Tool-Konfiguration (TOML), Standardpfad, Pfadauflösung (absolut, relativ, `~/`), Rechteprüfung und schlüsselgeschützte Fehlerausgaben |
+| `src/config.rs` | Tool-Konfiguration (TOML), Standardpfad, Pfadauflösung (absolut, relativ, `~/`), `--models-dir`-Auflösung, `models_dir`/`hf_token`, Rechteprüfung und schlüsselgeschützte Fehlerausgaben |
 | `src/edit.rs` | Gemeinsame Helfer für Dateibearbeitung: sensibler Schlüsselabgleich, Lesen/Schreiben mit erhaltenen Dateirechten und atomarem Ersetzen, `stdin`-Wert |
 | `src/models_ini.rs` | Formatwahrendes INI-Lesen/-Bearbeiten gemäß llama.cpp `b12977` inklusive Sektionen, Kommentaren und Maskierung |
 | `src/opencode.rs` | JSONC-Lesen/-Bearbeiten über den CST (`jsonc-parser`), JSON-Pointer, Typinterpretation und Maskierung sensibler Felder |
-| `src/cli.rs` | Argumente, API-Key-Quelle, gemeinsame Statusformatierung und Exitcodes |
+| `src/cli/` | `args` (clap-Argumente), `runner` (Einstieg, Befehlsverteilung), `files` (`models`/`opencode`), `report` (Ausgaben, Statusformatierung), `apikey` (API-Key-Quellen) und Exitcodes |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
-| `src/tui.rs` | `ratatui`-Oberfläche mit Modellliste, Aktionsschaltflächen, Parameterbereichen und Telemetrie-Ansicht, Zustandsmaschine, Hintergrund-Worker für Status/Telemetrie/Wechsel/Entladen und Terminal-Ereignisschleife |
-| `src/telemetry.rs` | Lesende Telemetrie: Abfrage von Router-Metriken und Slots, lokale Host-Werte (`/proc`, `nvidia-smi`), Parser sowie Textformatierung mit Balkenanzeigen und optionaler ANSI-Farbe für das CLI; die TUI rendert dieselbe Momentaufnahme als grafisches Dashboard |
+| `src/tui/` | `ratatui`-Oberfläche: `state` (Hauptzustand), `types`, `screen` (Trait `Screen` für Hauptfenster, Telemetrie und Download: Tastatur, Maus, Darstellung), `input`, `events`, `workers`, `event_loop`, `layout`, `render` (Hauptfenster/Dialoge), `config_view` (Parameterbereiche), `telemetry_state`/`telemetry_view`, `download`/`download_view` |
+| `src/hf/` | `http` (Token-Hostschutz, Redirects), `types`, `client` (Suche, Dateilisten, GGUF-Metadaten), `repo` (Parsing, Shard-Gruppierung), `gguf` (Kopfparser), `plan` (Validierung), `download` (Range-Resume, SHA256), `register` (formatwahrende Registrierung) |
+| `src/telemetry/` | Lesende Telemetrie: `model` (Datentypen), `collector` (Momentaufnahme), `parse` (Prometheus/Slots), `host` (`/proc`, `nvidia-smi`), `format` (Text mit Balken/ANSI für das CLI); die TUI rendert dieselbe Momentaufnahme als Dashboard |
 | `src/main.rs` | Dünner Einstieg |
 | `config.example.toml` | Eingecheckte, schlüsselfreie Vorlage für die lokale Tool-Konfiguration |
 
@@ -547,8 +623,20 @@ und benötigen keine Zugangsdaten:
 - Unit-Tests in `src/lock.rs`: gegenseitiger Ausschluss, Freigabe und private
   Dateirechte.
 - Unit-Tests in `src/config.rs` und CLI-Tests: Konfigurationsdatei, Vorlage
-  ohne aktiven Schlüssel, absolute/relative/`~/`-Pfade, API-Key-Reihenfolge,
-  Rechteprüfung und Fehlerausgaben ohne Schlüsselinhalt.
+  ohne aktiven Schlüssel, absolute/relative/`~/`-Pfade, `models_dir`,
+  `--models-dir`-Überschreibung, `hf_token` (Rechteprüfung, Maskierung),
+  API-Key-Reihenfolge und Fehlerausgaben ohne Schlüsselinhalt.
+- Unit-Tests in `src/hf.rs`: synthetische HTTP-Antworten für Suche, Dateiliste,
+  Shard-Gruppierung, `mmproj`-Trennung und GGUF-Kopf-Parsing; Token wird nur an
+  `https://huggingface.co` gesendet und bei Redirects entfernt; Range-Resume,
+  Status-`200`-Neustart, SHA256-Prüfung/Wiederverwendung/Abweichung,
+  Abbruch mit erhaltenem `.part`, Ablehnung doppelter/unsicherer Ziele,
+  externe Konfigurationsänderung und formatwahrende Registrierung in
+  synthetischen `models.ini`-/`opencode.jsonc`-Dateien.
+- TUI-Tests in `src/tui.rs` für die Download-Ansicht (Suche, Repository-Auswahl,
+  Quantisierungs-/`mmproj`-Auswahl, Bestätigungsformular mit Vorschau,
+  Validierungsfehler, Fortschritt/Abbruch/Fehler/Erfolg, veraltete
+  Worker-Ereignisse) ohne echte Netzwerkzugriffe.
 
 ## Abnahme
 

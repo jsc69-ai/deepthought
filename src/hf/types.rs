@@ -1,0 +1,188 @@
+//! Datentypen für Suche, Dateilisten, Fortschritt und Downloadplan.
+
+use super::*;
+
+/// Kurze Repository-Metadaten aus der HuggingFace-Suche.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoSummary {
+    pub id: String,
+    pub pipeline_tag: Option<String>,
+    pub library_name: Option<String>,
+    pub tags: Vec<String>,
+    pub downloads: Option<u64>,
+    pub likes: Option<u64>,
+    pub gated: bool,
+    pub private: bool,
+}
+
+impl RepoSummary {
+    /// Kompakte Kurzinfo für die Trefferliste.
+    pub fn short_info(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(library) = &self.library_name {
+            parts.push(library.clone());
+        }
+        if let Some(pipeline) = &self.pipeline_tag {
+            parts.push(pipeline.clone());
+        }
+        if self.gated {
+            parts.push("gated".to_owned());
+        }
+        if self.private {
+            parts.push("privat".to_owned());
+        }
+        if let Some(downloads) = self.downloads {
+            parts.push(format!("{downloads} Downloads"));
+        }
+        if let Some(likes) = self.likes {
+            parts.push(format!("{likes} Likes"));
+        }
+        if !self.tags.is_empty() {
+            let tags = self
+                .tags
+                .iter()
+                .take(4)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            parts.push(format!("Tags: {tags}"));
+        }
+        parts.join(" · ")
+    }
+}
+
+/// Eine Datei im Repository samt Größe und optionaler SHA256-Prüfsumme.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteFile {
+    /// Pfad im Repository (nur einfache Dateinamen im Wurzelverzeichnis).
+    pub path: String,
+    /// Dateiname ohne Verzeichnisanteile.
+    pub file_name: String,
+    pub size: u64,
+    pub sha256: Option<String>,
+}
+
+/// Zusammengefasste GGUF-Quantisierung (bei Shards als eine Auswahl).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Quantization {
+    /// Anzeigename ohne `.gguf` und ohne Shard-Suffix.
+    pub name: String,
+    /// Dateien in Shard-Reihenfolge (bei Einzeldatei genau eine).
+    pub files: Vec<RemoteFile>,
+    pub total_size: u64,
+    pub shards: u32,
+}
+
+impl Quantization {
+    pub fn first_file(&self) -> Option<&RemoteFile> {
+        self.files.first()
+    }
+}
+
+/// Dateiliste eines Repositories, gruppiert nach Quantisierungen und mmproj.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoFiles {
+    pub repo: String,
+    pub quantizations: Vec<Quantization>,
+    /// Optionale mmproj-Dateien, getrennt von den Quantisierungen.
+    pub mmproj_files: Vec<RemoteFile>,
+    pub hf_context_length: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Preflight,
+    Downloading,
+    Verifying,
+    Registering,
+}
+
+impl Phase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Preflight => "Vorprüfung",
+            Self::Downloading => "Download",
+            Self::Verifying => "Prüfung",
+            Self::Registering => "Registrierung",
+        }
+    }
+}
+
+/// Fortschritt eines laufenden Downloads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadProgress {
+    pub phase: Phase,
+    /// Nullbasierter Index der aktuellen Datei.
+    pub file_index: usize,
+    pub file_count: usize,
+    pub file_name: String,
+    pub file_done: u64,
+    pub file_total: u64,
+    pub overall_done: u64,
+    pub overall_total: u64,
+}
+
+/// Fehler eines Downloads mit Phase und Ursache (ohne Token/Dateiinhalte).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadError {
+    pub phase: Phase,
+    pub message: String,
+}
+
+impl DownloadError {
+    pub(super) fn new(phase: Phase, message: impl Into<String>) -> Self {
+        Self {
+            phase,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for DownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Fehler in Phase {}: {}",
+            self.phase.label(),
+            self.message
+        )
+    }
+}
+
+/// Erfolgreich geprüfte und registrierte Dateien.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadOutcome {
+    pub model_id: String,
+    pub display_name: String,
+    pub model_path: PathBuf,
+    pub mmproj_path: Option<PathBuf>,
+    pub verified_files: Vec<PathBuf>,
+    /// Hinweis zur Router-Nutzung; DeepThought startet den Router nicht neu.
+    pub router_hint: String,
+}
+
+/// Konkreter Download- und Registrierungsplan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadPlan {
+    pub repo: String,
+    pub model_id: String,
+    pub display_name: String,
+    pub context_limit: u64,
+    pub output_limit: u64,
+    pub models_dir: PathBuf,
+    pub models_ini: PathBuf,
+    pub opencode_jsonc: PathBuf,
+    /// Quantisierungsdateien in Shard-Reihenfolge.
+    pub files: Vec<RemoteFile>,
+    pub mmproj: Option<RemoteFile>,
+}
+
+impl DownloadPlan {
+    pub fn all_files(&self) -> Vec<&RemoteFile> {
+        self.files.iter().chain(self.mmproj.iter()).collect()
+    }
+
+    pub fn target_dir(&self) -> PathBuf {
+        self.models_dir.join(&self.model_id)
+    }
+}

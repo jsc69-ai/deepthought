@@ -1,0 +1,63 @@
+//! Suche, Auswahl, Download und Verifikation von GGUF-Modellen bei HuggingFace.
+//!
+//! Dieser Baustein wird ausschließlich von der TUI verwendet. Netzwerkzugriffe
+//! laufen über die injizierbare [`HfHttp`]-Schnittstelle, damit Tests lokale
+//! synthetische Antworten verwenden können. Tokens werden nur an
+//! `https://huggingface.co` gesendet (niemals an Weiterleitungsziele) und nie
+//! in Fehlermeldungen oder Debug-Ausgaben aufgenommen.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use jsonc_parser::cst::CstInputValue;
+use reqwest::Url;
+use reqwest::blocking::Client;
+use reqwest::redirect::Policy;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use crate::edit::{read_text, write_text_preserving_format};
+use crate::{models_ini, opencode};
+
+pub const HF_HOST: &str = "huggingface.co";
+const HF_BASE: &str = "https://huggingface.co";
+const SEARCH_LIMIT: usize = 25;
+const JSON_RESPONSE_LIMIT: u64 = 16 * 1024 * 1024;
+const METADATA_CHUNK: u64 = 64 * 1024;
+const METADATA_LIMIT: u64 = 4 * 1024 * 1024;
+const DOWNLOAD_CHUNK: usize = 64 * 1024;
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+const MAX_REDIRECTS: usize = 10;
+
+/// Standardwerte, solange GGUF- und HuggingFace-Metadaten keinen Wert liefern.
+pub const DEFAULT_CONTEXT_LENGTH: u64 = 4096;
+pub const DEFAULT_OUTPUT_LIMIT: u64 = 4096;
+
+/// Meldung eines vom Benutzer abgebrochenen Downloads; `.part`-Dateien bleiben.
+pub const DOWNLOAD_CANCELLED_MESSAGE: &str =
+    "Download abgebrochen; .part-Dateien bleiben für Resume erhalten.";
+
+mod client;
+mod download;
+mod gguf;
+mod http;
+mod plan;
+mod register;
+mod repo;
+mod types;
+
+pub use self::client::*;
+use self::download::*;
+use self::gguf::*;
+pub use self::http::*;
+pub use self::plan::*;
+pub use self::register::*;
+use self::repo::*;
+pub use self::types::*;
+
+#[cfg(test)]
+mod tests;

@@ -314,6 +314,19 @@ pub fn list_entries(content: &str, label: &str) -> Result<Vec<Entry>, FileEditEr
     Ok(entries)
 }
 
+/// Prüft, ob eine Sektion mit diesem Namen bereits existiert.
+pub fn section_exists(content: &str, label: &str, section: &str) -> Result<bool, FileEditError> {
+    validate_section(section, label)?;
+    let document = parse_document(content, label)?;
+    let headers = header_line_indices(&document, section);
+    if headers.len() > 1 {
+        return Err(FileEditError::Invalid(format!(
+            "{label}: Sektion '{section}' ist mehrdeutig."
+        )));
+    }
+    Ok(!headers.is_empty())
+}
+
 /// Gibt den Inhalt mit maskierten Werten sensibler Schlüssel zurück.
 pub fn show(content: &str, label: &str) -> Result<String, FileEditError> {
     let document = parse_document(content, label)?;

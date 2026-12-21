@@ -21,20 +21,24 @@ pub struct Config {
     pub path: Option<PathBuf>,
     /// API-Key aus der Konfigurationsdatei. Wird nie ausgegeben.
     pub api_key: Option<String>,
-    /// Aufgelöster Pfad zur `models.ini` (relativ zur Konfigurationsdatei).
-    pub models_ini: Option<PathBuf>,
+    /// Aufgelöster Pfad zum Modellverzeichnis. Enthält `models.ini`.
+    pub models_dir: Option<PathBuf>,
     /// Aufgelöster Pfad zur `opencode.jsonc` (relativ zur Konfigurationsdatei).
     pub opencode_jsonc: Option<PathBuf>,
+    /// HuggingFace-Token für gated/private Repositories. Wird nie ausgegeben.
+    pub hf_token: Option<String>,
 }
 
 impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let api_key = self.api_key.as_ref().map(|_| "<redacted>");
+        let hf_token = self.hf_token.as_ref().map(|_| "<redacted>");
         f.debug_struct("Config")
             .field("path", &self.path)
             .field("api_key", &api_key)
-            .field("models_ini", &self.models_ini)
+            .field("models_dir", &self.models_dir)
             .field("opencode_jsonc", &self.opencode_jsonc)
+            .field("hf_token", &hf_token)
             .finish()
     }
 }
@@ -58,6 +62,12 @@ impl Config {
             );
         }
         None
+    }
+
+    /// Liefert den Pfad zu `models.ini` aus dem `models_dir`.
+    /// Gibt `None` zurück, wenn `models_dir` nicht gesetzt ist.
+    pub fn models_ini_path(&self) -> Option<PathBuf> {
+        self.models_dir.as_ref().map(|dir| dir.join("models.ini"))
     }
 
     /// Lädt die angegebene Konfigurationsdatei oder, ohne explizite Angabe,
@@ -126,23 +136,42 @@ fn parse_config(path: &Path, content: &str) -> Result<Config, String> {
                 }
                 config.api_key = Some(value);
             }
-            "models_ini" => {
-                config.models_ini = Some(path_field(value, "models_ini", path, config_dir)?);
+            "models_dir" => {
+                let mut dir = path_field(value, "models_dir", path, config_dir)?;
+                if dir.to_string_lossy().ends_with('/') {
+                    let path_str = dir.to_string_lossy().to_string();
+                    dir = PathBuf::from(path_str.trim_end_matches('/'));
+                }
+                config.models_dir = Some(dir);
             }
             "opencode_jsonc" => {
                 config.opencode_jsonc =
                     Some(path_field(value, "opencode_jsonc", path, config_dir)?);
             }
+            "hf_token" => {
+                let value = string_field(value, "hf_token", path)?;
+                if value.is_empty()
+                    || value
+                        .chars()
+                        .any(|character| character.is_control() || character.is_whitespace())
+                {
+                    return Err(format!(
+                        "Konfigurationsdatei '{}': hf_token ist leer oder enthält unzulässige Zeichen.",
+                        path.display()
+                    ));
+                }
+                config.hf_token = Some(value);
+            }
             _ => {
                 return Err(format!(
-                    "Konfigurationsdatei '{}': unbekanntes Feld; erlaubt sind api_key, models_ini und opencode_jsonc.",
+                    "Konfigurationsdatei '{}': unbekanntes Feld; erlaubt sind api_key, models_dir, opencode_jsonc und hf_token.",
                     path.display()
                 ));
             }
         }
     }
 
-    if config.api_key.is_some() {
+    if config.api_key.is_some() || config.hf_token.is_some() {
         check_secret_permissions(path)?;
     }
     Ok(config)
@@ -182,6 +211,36 @@ fn path_field(
     })
 }
 
+/// Löst einen `--models-dir`-Pfad relativ zum aktuellen Verzeichnis auf.
+pub fn resolve_cli_path(raw: &Path) -> Result<PathBuf, String> {
+    let text = raw
+        .to_str()
+        .ok_or_else(|| "Pfad enthält ungültige Zeichen.".to_owned())?;
+    if text.is_empty() || text.trim().is_empty() || text.chars().any(char::is_control) {
+        return Err("Pfad ist leer oder enthält unzulässige Zeichen.".to_owned());
+    }
+    let home = env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let candidate = if let Some(rest) = text.strip_prefix("~/") {
+        let home = home.ok_or_else(|| {
+            "HOME ist nicht gesetzt; '~/' kann nicht aufgelöst werden.".to_owned()
+        })?;
+        home.join(rest)
+    } else if text == "~" {
+        home.ok_or_else(|| "HOME ist nicht gesetzt; '~' kann nicht aufgelöst werden.".to_owned())?
+    } else {
+        raw.to_path_buf()
+    };
+    if candidate.is_absolute() {
+        Ok(candidate)
+    } else {
+        let current = env::current_dir()
+            .map_err(|error| format!("Arbeitsverzeichnis kann nicht bestimmt werden: {error}"))?;
+        Ok(current.join(candidate))
+    }
+}
+
 fn resolve_path(raw: &str, config_dir: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
     let candidate = if let Some(rest) = raw.strip_prefix("~/") {
         let home = home.ok_or_else(|| {
@@ -215,7 +274,7 @@ fn check_secret_permissions(path: &Path) -> Result<(), String> {
     })?;
     if metadata.permissions().mode() & 0o077 != 0 {
         return Err(format!(
-            "Konfigurationsdatei '{}' enthält api_key, ist aber für Gruppe oder Andere zugänglich; bitte Rechte auf 0600 setzen (chmod 600).",
+            "Konfigurationsdatei '{}' enthält api_key oder hf_token, ist aber für Gruppe oder Andere zugänglich; bitte Rechte auf 0600 setzen (chmod 600).",
             path.display()
         ));
     }
@@ -260,7 +319,7 @@ mod tests {
             &path,
             r#"
 api_key = "synthetic-secret-key"
-models_ini = "router/models.ini"
+models_dir = "router"
 opencode_jsonc = "/etc/opencode/opencode.jsonc"
 "#,
         );
@@ -270,13 +329,52 @@ opencode_jsonc = "/etc/opencode/opencode.jsonc"
         assert_eq!(config.path.as_deref(), Some(path.as_path()));
         assert_eq!(config.api_key.as_deref(), Some("synthetic-secret-key"));
         assert_eq!(
-            config.models_ini.as_deref(),
-            Some(directory.path().join("router/models.ini").as_path())
+            config.models_dir.as_deref(),
+            Some(directory.path().join("router").as_path())
         );
         assert_eq!(
             config.opencode_jsonc.as_deref(),
             Some(Path::new("/etc/opencode/opencode.jsonc"))
         );
+    }
+
+    #[test]
+    fn loads_models_dir_and_redacts_hf_token_in_debug_output() {
+        let directory = TempDir::new().expect("Tempdir");
+        let path = directory.path().join("config.toml");
+        write_private(
+            &path,
+            r#"
+models_dir = "modelle"
+hf_token = "hf_synthetischer-token"
+"#,
+        );
+
+        let config = Config::load(Some(&path)).expect("Konfiguration");
+        assert_eq!(
+            config.models_dir.as_deref(),
+            Some(directory.path().join("modelle").as_path())
+        );
+        assert_eq!(config.hf_token.as_deref(), Some("hf_synthetischer-token"));
+        let rendered = format!("{config:?}");
+        assert!(rendered.contains("<redacted>"));
+        assert!(!rendered.contains("hf_synthetischer-token"));
+    }
+
+    #[test]
+    fn resolve_cli_path_uses_absolute_and_current_directory_paths() {
+        assert_eq!(
+            resolve_cli_path(Path::new("/opt/modelle")).expect("absoluter Pfad"),
+            PathBuf::from("/opt/modelle")
+        );
+        let expected = env::current_dir()
+            .expect("Arbeitsverzeichnis")
+            .join("modelle");
+        assert_eq!(
+            resolve_cli_path(Path::new("modelle")).expect("relativer Pfad"),
+            expected
+        );
+        assert!(resolve_cli_path(Path::new("  ")).is_err());
     }
 
     #[test]
@@ -315,24 +413,27 @@ opencode_jsonc = "/etc/opencode/opencode.jsonc"
         write_private(&template, include_str!("../config.example.toml"));
         let config = Config::load(Some(&template)).expect("Vorlage muss gültig sein");
         assert!(config.api_key.is_none());
-        assert!(config.models_ini.is_none());
+        assert!(config.models_dir.is_none());
         assert!(config.opencode_jsonc.is_none());
+        assert!(config.hf_token.is_none());
     }
 
     #[test]
     fn template_contains_no_active_api_key_or_secret_assignment() {
         let content = include_str!("../config.example.toml");
         let table: toml::Table = content.parse().expect("Vorlage ist gültiges TOML");
-        assert!(
-            !table.contains_key("api_key"),
-            "Vorlage darf keinen aktiven api_key enthalten"
-        );
-        for line in content.lines() {
-            let trimmed = line.trim_start();
+        for key in ["api_key", "hf_token"] {
             assert!(
-                !trimmed.starts_with("api_key"),
-                "api_key muss in der Vorlage auskommentiert bleiben"
+                !table.contains_key(key),
+                "Vorlage darf keinen aktiven {key} enthalten"
             );
+            for line in content.lines() {
+                let trimmed = line.trim_start();
+                assert!(
+                    !trimmed.starts_with(key),
+                    "{key} muss in der Vorlage auskommentiert bleiben"
+                );
+            }
         }
     }
 
@@ -353,10 +454,13 @@ opencode_jsonc = "/etc/opencode/opencode.jsonc"
 
         let cases = [
             ("unbekannt = \"x\"\n", "unbekanntes Feld"),
-            ("models_ini = 42\n", "muss ein String sein"),
+            ("models_dir = 42\n", "muss ein String sein"),
             ("opencode_jsonc = \"  \"\n", "ist leer"),
             ("api_key = \"\"\n", "api_key ist leer"),
             ("api_key = \"mit leerzeichen\"\n", "unzulässige Zeichen"),
+            ("hf_token = \"\"\n", "hf_token ist leer"),
+            ("hf_token = \"mit leerzeichen\"\n", "unzulässige Zeichen"),
+            ("models_dir = \"  \"\n", "ist leer"),
         ];
         for (index, (content, expected)) in cases.iter().enumerate() {
             let path = directory.path().join(format!("case-{index}.toml"));
@@ -381,22 +485,37 @@ opencode_jsonc = "/etc/opencode/opencode.jsonc"
         assert!(error.contains("chmod 600"));
         assert!(!error.contains("synthetic-secret-key"));
 
-        fs::write(&path, "models_ini = \"/tmp/models.ini\"\n").unwrap();
+        fs::write(&path, "hf_token = \"hf_synthetischer-token\"\n").unwrap();
+        let error = Config::load(Some(&path)).expect_err("zu offene Rechte für hf_token");
+        assert!(error.contains("chmod 600"));
+        assert!(!error.contains("hf_synthetischer-token"));
+
+        fs::write(
+            &path,
+            "models_dir = \"/tmp/modelle\"\nopencode_jsonc = \"/tmp/opencode.jsonc\"\n",
+        )
+        .unwrap();
         let config = Config::load(Some(&path)).expect("Pfade ohne Key sind unkritisch");
         assert_eq!(
-            config.models_ini.as_deref(),
-            Some(Path::new("/tmp/models.ini"))
+            config.models_dir.as_deref(),
+            Some(Path::new("/tmp/modelle"))
+        );
+        assert_eq!(
+            config.opencode_jsonc.as_deref(),
+            Some(Path::new("/tmp/opencode.jsonc"))
         );
     }
 
     #[test]
-    fn debug_output_redacts_api_key() {
+    fn debug_output_redacts_api_key_and_hf_token() {
         let config = Config {
             api_key: Some("synthetic-secret-key".to_owned()),
+            hf_token: Some("hf_synthetischer-token".to_owned()),
             ..Config::default()
         };
         let rendered = format!("{config:?}");
         assert!(rendered.contains("<redacted>"));
         assert!(!rendered.contains("synthetic-secret-key"));
+        assert!(!rendered.contains("hf_synthetischer-token"));
     }
 }

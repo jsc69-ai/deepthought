@@ -649,7 +649,7 @@ fn config_command_shows_sources_and_paths_without_api_key() {
     write_private_config(
         &config_path,
         &format!(
-            "api_key = \"{TEST_KEY}\"\nmodels_ini = \"relative/models.ini\"\nopencode_jsonc = \"~/.config/opencode/opencode.jsonc\"\n"
+            "api_key = \"{TEST_KEY}\"\nmodels_dir = \"modelle\"\nopencode_jsonc = \"~/.config/opencode/opencode.jsonc\"\n"
         ),
     );
 
@@ -667,14 +667,91 @@ fn config_command_shows_sources_and_paths_without_api_key() {
     assert!(out.contains(&format!("Konfigurationsdatei: {}", config_path.display())));
     assert!(out.contains("API-Key: api_key in Konfigurationsdatei (Wert wird nicht angezeigt)"));
     assert!(out.contains(&format!(
+        "models_dir: {}",
+        directory.path().join("modelle").display()
+    )));
+    assert!(out.contains(&format!(
         "models.ini: {}",
-        directory.path().join("relative/models.ini").display()
+        directory.path().join("modelle/models.ini").display()
     )));
     assert!(out.contains(&format!(
         "opencode.jsonc: {}",
         directory.path().join(".config/opencode/opencode.jsonc").display()
     )));
     assert!(!out.contains(TEST_KEY));
+}
+
+#[test]
+fn config_command_shows_models_dir_and_hf_token_without_token_value() {
+    let directory = TempDir::new().expect("Tempdir");
+    let config_path = directory.path().join("deepthought.toml");
+    write_private_config(
+        &config_path,
+        "models_dir = \"modelle\"\nopencode_jsonc = \"opencode.jsonc\"\nhf_token = \"hf_synthetischer-token\"\n",
+    );
+
+    let output = output_of({
+        let mut cmd = binary();
+        cmd.env_remove("LLAMA_API_KEY")
+            .arg("--config")
+            .arg(&config_path)
+            .arg("config");
+        cmd
+    });
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let out = stdout(&output);
+    assert!(out.contains(&format!(
+        "models_dir: {}",
+        directory.path().join("modelle").display()
+    )));
+    assert!(out.contains(&format!(
+        "models.ini: {}",
+        directory.path().join("modelle/models.ini").display()
+    )));
+    assert!(out.contains("hf_token: in Konfigurationsdatei gesetzt (Wert wird nicht angezeigt)"));
+    assert!(!out.contains("hf_synthetischer-token"));
+
+    let override_dir = directory.path().join("anderes-ziel");
+    let output = output_of({
+        let mut cmd = binary();
+        cmd.env_remove("LLAMA_API_KEY")
+            .arg("--config")
+            .arg(&config_path)
+            .arg("--models-dir")
+            .arg(&override_dir)
+            .arg("config");
+        cmd
+    });
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let out = stdout(&output);
+    assert!(out.contains(&format!(
+        "models_dir: {} (überschrieben durch --models-dir)",
+        override_dir.display()
+    )));
+    assert!(!out.contains("hf_synthetischer-token"));
+}
+
+#[test]
+fn config_with_hf_token_rejects_open_permissions_without_echoing_token() {
+    let directory = TempDir::new().expect("Tempdir");
+    let config_path = directory.path().join("config.toml");
+    fs::write(&config_path, "hf_token = \"hf_synthetischer-token\"\n").unwrap();
+    fs::set_permissions(&config_path, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let output = output_of({
+        let mut cmd = binary();
+        cmd.env_remove("LLAMA_API_KEY")
+            .arg("--config")
+            .arg(&config_path)
+            .args(["--url", "http://127.0.0.1:1", "config"]);
+        cmd
+    });
+    assert_eq!(output.status.code(), Some(2));
+    let err = stderr(&output);
+    assert!(err.contains("chmod 600"));
+    assert!(err.contains("hf_token"));
+    assert!(!err.contains("hf_synthetischer-token"));
+    assert!(!stdout(&output).contains("hf_synthetischer-token"));
 }
 
 #[test]
@@ -689,7 +766,9 @@ fn config_command_without_file_reports_unconfigured_values() {
     assert!(out.contains("Konfigurationsdatei: keine vorhanden"));
     assert!(out.contains("API-Key: nicht konfiguriert"));
     assert!(out.contains("models.ini: nicht konfiguriert"));
+    assert!(out.contains("models_dir: nicht konfiguriert"));
     assert!(out.contains("opencode.jsonc: nicht konfiguriert"));
+    assert!(out.contains("hf_token: nicht konfiguriert"));
 }
 
 #[test]
@@ -719,7 +798,7 @@ fn api_key_precedence_is_file_then_config_then_environment() {
     let config_path = directory.path().join("config.toml");
     write_private_config(
         &config_path,
-        "api_key = \"synthetic-config-key\"\nmodels_ini = \"/tmp/models.ini\"\n",
+        "api_key = \"synthetic-config-key\"\nmodels_dir = \"/tmp/models\"\n",
     );
     let key_file = directory.path().join("llama.env");
     write_private_config(&key_file, "LLAMA_API_KEY=\"synthetic-file-key\"\n");
@@ -836,11 +915,13 @@ fn file_tool_command(config_path: &Path, args: &[&str]) -> Command {
 #[test]
 fn models_commands_preserve_format_redact_secrets_and_edit_safely() {
     let directory = TempDir::new().expect("Tempdir");
-    let models_path = directory.path().join("models.ini");
+    let models_dir = directory.path().join("models");
+    fs::create_dir(&models_dir).unwrap();
+    let models_path = models_dir.join("models.ini");
     let config_path = directory.path().join("config.toml");
     write_private_config(
         &config_path,
-        &format!("models_ini = \"{}\"\n", models_path.display()),
+        &format!("models_dir = \"{}\"\n", models_dir.display()),
     );
     let original = "; Kopfkommentar\r\nversion = 1\r\n\r\n[*]\r\nc = 4096\r\napi-key = synthetisches-ini-geheimnis ; inline\r\n\r\n[qwen3-8b]\r\nmodel = /models/qwen.gguf\r\nalias = qwen\r\n";
     fs::write(&models_path, original).unwrap();
@@ -1091,7 +1172,7 @@ fn file_commands_report_missing_configuration_and_invalid_jsonc_without_leaks() 
 
     let output = output_of(file_tool_command(&config_path, &["models", "show"]));
     assert_eq!(output.status.code(), Some(2));
-    assert!(stderr(&output).contains("models_ini"));
+    assert!(stderr(&output).contains("models_dir"));
     assert_eq!(stdout(&output), "");
 
     let output = output_of(file_tool_command(&config_path, &["opencode", "show"]));
@@ -1117,11 +1198,13 @@ fn file_commands_report_missing_configuration_and_invalid_jsonc_without_leaks() 
     assert!(!err.contains("synthetischer-inhalt-geheim"));
     assert!(!stdout(&output).contains("synthetischer-inhalt-geheim"));
 
-    let models_path = directory.path().join("models.ini");
+    let models_dir = directory.path().join("models");
+    fs::create_dir(&models_dir).unwrap();
+    let models_path = models_dir.join("models.ini");
     fs::write(&models_path, "keine gueltige zeile synthetischer-inhalt\n").unwrap();
     write_private_config(
         &config_path,
-        &format!("models_ini = \"{}\"\n", models_path.display()),
+        &format!("models_dir = \"{}\"\n", models_dir.display()),
     );
     let output = output_of(file_tool_command(&config_path, &["models", "show"]));
     assert_eq!(output.status.code(), Some(2));
