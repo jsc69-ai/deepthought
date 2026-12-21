@@ -101,7 +101,7 @@ deepthought [OPTIONEN] opencode <show|get|set|unset> ...
 
 | Option | Standard | Bedeutung |
 | --- | --- | --- |
-| `--url <URL>` | `http://192.168.178.72:8080` | Basis-URL des Routers |
+| `--url <URL>` | `http://192.168.178.42:8080` | Basis-URL des Routers |
 | `--config <PFAD>` | `$XDG_CONFIG_HOME/deepthought/config.toml` bzw. `~/.config/deepthought/config.toml` | Tool-Konfigurationsdatei; fehlt die Standarddatei, läuft das Tool ohne sie |
 | `--api-key-file <PFAD>` | – | Datei mit `LLAMA_API_KEY=...`; hat Vorrang vor `api_key` in der Konfigurationsdatei und der Umgebungsvariable |
 | `--connect-timeout <S>` | `3` | Verbindungs-Timeout in Sekunden (1–86400) |

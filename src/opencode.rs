@@ -477,7 +477,7 @@ mod tests {
     "llama": {
       "npm": "@ai-sdk/openai-compatible",
       "options": {
-        "baseURL": "http://192.168.178.72:8080/v1",
+        "baseURL": "http://192.168.178.42:8080/v1",
         "apiKey": "synthetic-jsonc-secret",
         "timeout": 30000,
       },
@@ -512,7 +512,7 @@ mod tests {
         assert_eq!(base_url.kind, ScalarKind::String);
         assert_eq!(
             base_url.value.as_deref(),
-            Some("http://192.168.178.72:8080/v1")
+            Some("http://192.168.178.42:8080/v1")
         );
         assert!(!base_url.sensitive);
 
@@ -574,7 +574,7 @@ mod tests {
     fn get_reads_typed_values_and_redacts_sensitive_or_container_values() {
         assert_eq!(
             get(SAMPLE, "test", "/provider/llama/options/baseURL").unwrap(),
-            "http://192.168.178.72:8080/v1"
+            "http://192.168.178.42:8080/v1"
         );
         assert_eq!(
             get(

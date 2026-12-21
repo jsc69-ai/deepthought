@@ -2,7 +2,7 @@
   <rect width="1200" height="675" fill="#0d1117"/>
 
   <!-- Kopfzeile -->
-  <text x="10" y="26"><tspan fill="#56d4dd" font-weight="bold"> DeepThought </tspan><tspan fill="#8b949e">· http://192.168.178.72:8080</tspan></text>
+  <text x="10" y="26"><tspan fill="#56d4dd" font-weight="bold"> DeepThought </tspan><tspan fill="#8b949e">· http://192.168.178.42:8080</tspan></text>
 
   <!-- Statusblock -->
   <rect x="10" y="38" width="1180" height="62" fill="none" stroke="#8b949e"/>

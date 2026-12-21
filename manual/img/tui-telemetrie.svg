@@ -5,7 +5,7 @@
   <rect x="10" y="12" width="112" height="18" fill="#56d4dd"/>
   <text x="14" y="26" fill="#0d1117" font-weight="bold"> DeepThought </text>
   <text x="130" y="26" fill="#56d4dd" font-weight="bold"> Telemetrie </text>
-  <text x="238" y="26" fill="#8b949e">· http://192.168.178.72:8080</text>
+  <text x="238" y="26" fill="#8b949e">· http://192.168.178.42:8080</text>
   <text x="1190" y="26" fill="#57ab5a" font-weight="bold" text-anchor="end">● LIVE</text>
 
   <!-- Modell / Router (cyan) -->

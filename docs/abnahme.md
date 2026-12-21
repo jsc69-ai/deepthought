@@ -392,7 +392,7 @@ Die Ursache wurde am Quellstand von b12977 (`1579b0254`) bestätigt:
 monotone Mikrosekunden seit dem Booten, keine Unix-Sekunden. Im
 Prometheus-Text gibt es keinen alternativen Startzeit-Wert.
 
-Da der Router auf demselben Host läuft (`192.168.178.72` ist die lokale
+Da der Router auf demselben Host läuft (`192.168.178.42` ist die lokale
 Adresse von `enp4s0`), rechnet DeepThought den Header-Wert nun über die
 Host-Uptime aus `/proc/uptime` in Laufzeit-Sekunden um. Der Rohwert heißt
 `process_start_monotonic_us`; Wert `0`, fehlende oder unplausible Uptime

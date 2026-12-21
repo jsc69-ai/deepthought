@@ -949,7 +949,7 @@ fn opencode_commands_preserve_jsonc_comments_and_edit_safely() {
   "provider": {
     "llama": {
       "options": {
-        "baseURL": "http://192.168.178.72:8080/v1",
+        "baseURL": "http://192.168.178.42:8080/v1",
         "apiKey": "synthetisches-jsonc-geheimnis",
         "timeout": 30000,
       },
@@ -979,7 +979,7 @@ fn opencode_commands_preserve_jsonc_comments_and_edit_safely() {
         &["opencode", "get", "/provider/llama/options/baseURL"],
     ));
     assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
-    assert_eq!(stdout(&output), "http://192.168.178.72:8080/v1\n");
+    assert_eq!(stdout(&output), "http://192.168.178.42:8080/v1\n");
 
     let output = output_of(file_tool_command(
         &config_path,

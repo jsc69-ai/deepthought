@@ -36,7 +36,7 @@ pub const EXIT_SWITCH_UNCONFIRMED: u8 = 5;
 pub const EXIT_SWITCH_IN_PROGRESS: u8 = 6;
 pub const EXIT_ENTRY_NOT_FOUND: u8 = 7;
 
-const DEFAULT_URL: &str = "http://192.168.178.72:8080";
+const DEFAULT_URL: &str = "http://192.168.178.42:8080";
 
 #[derive(Debug, Parser)]
 #[command(
