@@ -885,7 +885,7 @@ fn download_resumes_part_reuses_verified_file_and_registers_format_preserving() 
     let opencode_content = fs::read_to_string(&opencode_path).unwrap();
     assert!(opencode_content.contains("// opencode-kommentar"));
     assert!(opencode_content.contains("http://127.0.0.1:8080/v1"));
-    let pointer = registration_pointer("llama", "synthetic-model");
+    let pointer = registration_pointer("/provider/llama", "synthetic-model");
     assert_eq!(
         opencode::get(
             &opencode_content,
@@ -1129,8 +1129,13 @@ fn registration_creation_supports_empty_ini_and_rejects_non_object_parent() {
         vec![remote("synthetic-model.gguf", bytes)],
         None,
     );
-    let (models, opencode) =
-        build_registration_updates(&plan, "", "{}").expect("Registrierung aus leerer INI");
+    assert!(
+        build_registration_updates(&plan, "", "{}")
+            .unwrap_err()
+            .contains("Provider 'llama'")
+    );
+    let (models, opencode) = build_registration_updates(&plan, "", r#"{"provider":{"llama":{}}}"#)
+        .expect("Registrierung aus leerer INI");
     assert_eq!(
         models_ini::get(&models, "models.ini", "synthetic-model", "model").unwrap(),
         model_entry_path(&plan).to_string_lossy()
@@ -1139,7 +1144,10 @@ fn registration_creation_supports_empty_ini_and_rejects_non_object_parent() {
         opencode::get(
             &opencode,
             "opencode.jsonc",
-            &format!("{}/name", registration_pointer("llama", "synthetic-model"))
+            &format!(
+                "{}/name",
+                registration_pointer("/provider/llama", "synthetic-model")
+            )
         )
         .unwrap(),
         "Synthetic Model"
@@ -1148,4 +1156,23 @@ fn registration_creation_supports_empty_ini_and_rejects_non_object_parent() {
     let error = build_registration_updates(&plan, "", r#"{"provider":{"llama":{"models":[]}}}"#)
         .expect_err("nicht-objektfähiger Pfad");
     assert!(error.contains("Objekt"), "unerwarteter Fehler: {error}");
+}
+
+#[test]
+fn provider_resolves_under_providers_or_provider_and_never_creates_one() {
+    let plural = r#"{"providers":{"DeepThought":{"models":{}}},"provider":{"llama":{}}}"#;
+    assert_eq!(
+        resolve_provider_pointer(plural, "DeepThought").unwrap(),
+        "/providers/DeepThought"
+    );
+    assert_eq!(
+        resolve_provider_pointer(plural, "llama").unwrap(),
+        "/provider/llama"
+    );
+    let error = resolve_provider_pointer(plural, "fehlt").unwrap_err();
+    assert!(error.contains("'fehlt'"));
+    assert_eq!(
+        registration_pointer("/providers/DeepThought", "a/b"),
+        "/providers/DeepThought/models/a~1b"
+    );
 }

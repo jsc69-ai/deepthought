@@ -508,7 +508,7 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   5. Erst nach erfolgreicher Prüfung aller Dateien und erneuter Prüfung auf
      externe Änderungen werden `models.ini` (`[<ID>]`, `model = <absoluter
      Pfad>`, optional `mmproj = <absoluter Pfad>`) und `opencode.jsonc`
-     (`/provider/<opencode_provider>/models/<ID>` mit `name` und `limit.context`/
+     (`/providers/<opencode_provider>/models/<ID>` (oder `/provider/…`, je nach Datei) mit `name` und `limit.context`/
      `limit.output`) formatwahrend und atomar ergänzt. Der Router wird weder
      neu gestartet noch umgeladen; die Ansicht nennt einen Hinweis, dass er
      gegebenenfalls neu gestartet oder geladen werden muss. Fehler nennen

@@ -436,7 +436,7 @@ synthetischen HTTP-Antworten in `src/hf.rs` und Temporärdateien ab:
   Redirects, HTTPS-Pflicht; `Debug`-Ausgaben und Fehler ohne Token.
 - Registrierung erst nach Verifikation aller Dateien: `models.ini` erhält
   `[<ID>]`, `model = <absoluter Pfad>`, optional `mmproj = <absoluter Pfad>`;
-  `opencode.jsonc` erhält `/provider/<opencode_provider>/models/<ID>` (Standard `DeepThought`) mit `name` und
+  `opencode.jsonc` erhält `/providers/<opencode_provider>/models/<ID>` (oder `/provider/…`, je nach Datei) (Standard `DeepThought`) mit `name` und
   `limit.context`/`limit.output`. Kommentare, Format und Rechte bleiben
   erhalten; externe Änderungen brechen ohne Überschreiben ab, ein
   Schreibfehler der zweiten Datei versucht den Rollback der ersten. Der Router

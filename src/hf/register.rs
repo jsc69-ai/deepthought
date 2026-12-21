@@ -6,14 +6,31 @@ pub(super) fn escape_pointer_segment(segment: &str) -> String {
     segment.replace('~', "~0").replace('/', "~1")
 }
 
-pub fn provider_pointer(provider: &str) -> String {
-    format!("/provider/{}", escape_pointer_segment(provider))
+/// Mögliche Container-Schlüssel für Provider in `opencode.jsonc`
+/// (`providers` wie in dieser Installation, `provider` laut OpenCode-Schema).
+const PROVIDER_CONTAINERS: [&str; 2] = ["providers", "provider"];
+
+/// Findet den Pointer des konfigurierten Providers (`/providers/<Name>` oder
+/// `/provider/<Name>`). Legt nie einen neuen Provider an.
+pub fn resolve_provider_pointer(content: &str, provider: &str) -> Result<String, String> {
+    let name = escape_pointer_segment(provider);
+    for container in PROVIDER_CONTAINERS {
+        let pointer = format!("/{container}/{name}");
+        if opencode::exists(content, "opencode.jsonc", &pointer)
+            .map_err(|error| error.to_string())?
+        {
+            return Ok(pointer);
+        }
+    }
+    Err(format!(
+        "Provider '{provider}' ist in opencode.jsonc nicht vorhanden (unter /providers oder /provider; opencode_provider in der Tool-Konfiguration prüfen)."
+    ))
 }
 
-pub fn registration_pointer(provider: &str, model_id: &str) -> String {
+/// Pointer des Modelleintrags unterhalb eines aufgelösten Provider-Pointers.
+pub fn registration_pointer(provider_pointer: &str, model_id: &str) -> String {
     format!(
-        "{}/models/{}",
-        provider_pointer(provider),
+        "{provider_pointer}/models/{}",
         escape_pointer_segment(model_id)
     )
 }
@@ -54,7 +71,8 @@ pub fn build_registration_updates(
         .map_err(|error| error.to_string())?;
     }
 
-    let pointer = registration_pointer(&plan.opencode_provider, &plan.model_id);
+    let provider = resolve_provider_pointer(opencode_content, &plan.opencode_provider)?;
+    let pointer = registration_pointer(&provider, &plan.model_id);
     let mut updated_opencode =
         opencode::ensure_object(opencode_content, "opencode.jsonc", &pointer)
             .map_err(|error| error.to_string())?;

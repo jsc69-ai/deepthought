@@ -727,7 +727,14 @@ pub(super) fn draw_download_confirm_popup(frame: &mut Frame, area: Rect, state: 
     } else {
         content.push(Line::from("  (kein mmproj)"));
     }
-    let pointer = hf::registration_pointer(&state.opencode_provider, shown_id);
+    let provider_pointer = state
+        .config
+        .opencode
+        .content
+        .as_deref()
+        .and_then(|text| hf::resolve_provider_pointer(text, &state.opencode_provider).ok())
+        .unwrap_or_else(|| format!("/providers/{}", state.opencode_provider));
+    let pointer = hf::registration_pointer(&provider_pointer, shown_id);
     content.push(Line::from(format!(
         "opencode.jsonc: {}",
         sanitize_cell(&pointer)
