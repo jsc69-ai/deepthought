@@ -527,8 +527,6 @@ struct TuiState {
     telemetry_seq: u64,
     telemetry_cpu_history: Vec<Option<u64>>,
     telemetry_gpu_history: Vec<Option<u64>>,
-    telemetry_vram_history: Vec<Option<u64>>,
-    telemetry_mem_history: Vec<Option<u64>>,
     telemetry_prompt_history: Vec<Option<u64>>,
     telemetry_gen_history: Vec<Option<u64>>,
     telemetry_prev_throughput: Option<ThroughputCounters>,
@@ -564,8 +562,6 @@ impl TuiState {
             telemetry_seq: 0,
             telemetry_cpu_history: Vec::new(),
             telemetry_gpu_history: Vec::new(),
-            telemetry_vram_history: Vec::new(),
-            telemetry_mem_history: Vec::new(),
             telemetry_prompt_history: Vec::new(),
             telemetry_gen_history: Vec::new(),
             telemetry_prev_throughput: None,
@@ -886,8 +882,6 @@ impl TuiState {
         self.telemetry_error = None;
         self.telemetry_cpu_history.clear();
         self.telemetry_gpu_history.clear();
-        self.telemetry_vram_history.clear();
-        self.telemetry_mem_history.clear();
         self.telemetry_prompt_history.clear();
         self.telemetry_gen_history.clear();
         self.telemetry_prev_throughput = None;
@@ -945,19 +939,6 @@ impl TuiState {
                 .as_ref()
                 .and_then(|gpu| gpu.utilization_percent),
         );
-        let memory = normalized_percent(
-            snapshot
-                .host
-                .memory
-                .as_ref()
-                .and_then(|memory| memory.percent()),
-        );
-        let vram = normalized_percent(snapshot.host.gpu.as_ref().and_then(|gpu| {
-            match (gpu.memory_used_bytes, gpu.memory_total_bytes) {
-                (Some(used), Some(total)) if total > 0 => Some(100.0 * used as f64 / total as f64),
-                _ => None,
-            }
-        }));
         let (prompt, generation) = match &snapshot.model {
             ModelTelemetry::Model {
                 metrics: Ok(metrics),
@@ -997,8 +978,6 @@ impl TuiState {
         };
         push_telemetry_history(&mut self.telemetry_cpu_history, cpu);
         push_telemetry_history(&mut self.telemetry_gpu_history, gpu);
-        push_telemetry_history(&mut self.telemetry_vram_history, vram);
-        push_telemetry_history(&mut self.telemetry_mem_history, memory);
         push_telemetry_history(&mut self.telemetry_prompt_history, prompt);
         push_telemetry_history(&mut self.telemetry_gen_history, generation);
     }
@@ -2580,21 +2559,21 @@ fn draw_telemetry_view(frame: &mut Frame, area: Rect, state: &TuiState, router_u
         .min(dashboard_area.height.saturating_sub(8).max(3));
 
     if dashboard_area.width >= 100 && dashboard_area.height >= 30 {
-        let [main_area, slots_area] =
-            Layout::vertical([Constraint::Min(10), Constraint::Length(slots_height)])
-                .areas(dashboard_area);
         let [left_area, right_area] =
             Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
-                .areas(main_area);
+                .areas(dashboard_area);
         let router_height = router_full_height(snapshot);
-        let [router_area, gpu_area] =
-            Layout::vertical([Constraint::Length(router_height), Constraint::Min(5)])
-                .areas(left_area);
+        let [router_area, gpu_area, slots_area] = Layout::vertical([
+            Constraint::Length(router_height),
+            Constraint::Min(5),
+            Constraint::Length(slots_height),
+        ])
+        .areas(left_area);
         let host_min_height = host_full_height(snapshot);
         let threads_height = wide_threads_panel_height(
             right_area.width.saturating_sub(2),
             snapshot.host.cpu_threads.len(),
-            main_area.height,
+            dashboard_area.height,
             host_min_height,
         );
         let [host_area, threads_area] = Layout::vertical([
@@ -2603,10 +2582,10 @@ fn draw_telemetry_view(frame: &mut Frame, area: Rect, state: &TuiState, router_u
         ])
         .areas(right_area);
         draw_router_panel(frame, router_area, snapshot, state);
-        draw_host_panel(frame, host_area, snapshot, state);
         draw_gpu_panel(frame, gpu_area, snapshot, state);
-        draw_cpu_threads_panel(frame, threads_area, &snapshot.host.cpu_threads);
         draw_slots_panel(frame, slots_area, snapshot);
+        draw_host_panel(frame, host_area, snapshot, state);
+        draw_cpu_threads_panel(frame, threads_area, &snapshot.host.cpu_threads);
     } else {
         let compact_slots_height = slots_height.min(5);
         let threads_min = min_thread_panel_height(
@@ -2638,7 +2617,7 @@ fn draw_telemetry_view(frame: &mut Frame, area: Rect, state: &TuiState, router_u
     }
 }
 
-const GPU_COMPACT_HEIGHT: u16 = 7;
+const GPU_COMPACT_HEIGHT: u16 = 6;
 const GPU_FULL_HEIGHT: u16 = 14;
 
 fn router_text_lines(snapshot: &TelemetrySnapshot) -> usize {
@@ -2662,7 +2641,8 @@ fn router_full_height(snapshot: &TelemetrySnapshot) -> u16 {
 
 fn host_content_lines(snapshot: &TelemetrySnapshot, sparklines: bool) -> usize {
     let notes = if snapshot.host.notes.is_empty() { 0 } else { 1 };
-    let base = if sparklines { 6 } else { 4 };
+    // Name, CPU-Balken, RAM, Swap, Load Average (+ Sparkline, Hinweis).
+    let base = if sparklines { 6 } else { 5 };
     base + notes
 }
 
@@ -3134,18 +3114,33 @@ fn draw_percent_gauge(
 
 fn draw_host_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, state: &TuiState) {
     let host = &snapshot.host;
-    let block = telemetry_panel(" Host ".to_owned(), Color::Blue);
+    let block = telemetry_panel(" CPU ".to_owned(), Color::Blue);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {
         return;
     }
 
-    let (cpu_spark_height, ram_spark_height) =
-        host_sparkline_heights(inner.height, !host.notes.is_empty());
+    let cpu_spark_height = host_sparkline_height(inner.height, !host.notes.is_empty());
     let mut y = inner.y;
     let mut remaining = inner.height;
 
+    if remaining > 0 {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                host.cpu_name.as_deref().unwrap_or("–").to_owned(),
+                Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
+            ))),
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: 1,
+            },
+        );
+        y += 1;
+        remaining -= 1;
+    }
     if remaining > 0 {
         draw_percent_gauge(
             frame,
@@ -3192,21 +3187,6 @@ fn draw_host_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, 
         );
         y += 1;
         remaining -= 1;
-    }
-    if ram_spark_height > 0 && remaining >= ram_spark_height {
-        draw_history_sparkline(
-            frame,
-            Rect {
-                x: inner.x,
-                y,
-                width: inner.width,
-                height: ram_spark_height,
-            },
-            &state.telemetry_mem_history,
-            Color::Blue,
-        );
-        y += ram_spark_height;
-        remaining -= ram_spark_height;
     }
     if remaining > 0 {
         draw_percent_gauge(
@@ -3281,28 +3261,16 @@ fn draw_history_sparkline(frame: &mut Frame, area: Rect, history: &[Option<u64>]
     );
 }
 
-fn split_sparkline_heights(total: u16, first_weight: u16, second_weight: u16) -> (u16, u16) {
-    if total < 2 || first_weight == 0 || second_weight == 0 {
-        return (0, 0);
-    }
-    let weight_sum = u32::from(first_weight) + u32::from(second_weight);
-    let first = (u32::from(total) * u32::from(first_weight) + weight_sum / 2) / weight_sum;
-    let first = (first as u16).clamp(1, total - 1);
-    (first, total - first)
+fn gpu_sparkline_height(inner_height: u16) -> u16 {
+    // Feste Textzeilen: Name, GPU-Balken, VRAM-Balken, Temp./Leistung/Takt.
+    const FIXED_LINES: u16 = 4;
+    inner_height.saturating_sub(FIXED_LINES)
 }
 
-fn gpu_sparkline_heights(inner_height: u16) -> (u16, u16) {
-    // Feste Textzeilen: Name, GPU-Balken, VRAM-Balken, Temp./Leistung, Takt.
-    const FIXED_LINES: u16 = 5;
-    let available = inner_height.saturating_sub(FIXED_LINES);
-    split_sparkline_heights(available, 3, 2)
-}
-
-fn host_sparkline_heights(inner_height: u16, has_notes: bool) -> (u16, u16) {
-    // Feste Textzeilen: CPU-Balken, RAM-Balken, Swap, Load Average (+ Hinweis).
-    let fixed_lines = 4 + u16::from(has_notes);
-    let available = inner_height.saturating_sub(fixed_lines);
-    split_sparkline_heights(available, 1, 1)
+fn host_sparkline_height(inner_height: u16, has_notes: bool) -> u16 {
+    // Feste Textzeilen: Name, CPU-Balken, RAM-Balken, Swap, Load Average (+ Hinweis).
+    let fixed_lines = 5 + u16::from(has_notes);
+    inner_height.saturating_sub(fixed_lines)
 }
 
 fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, state: &TuiState) {
@@ -3321,7 +3289,7 @@ fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, s
         return;
     };
 
-    let (gpu_spark_height, vram_spark_height) = gpu_sparkline_heights(inner.height);
+    let gpu_spark_height = gpu_sparkline_height(inner.height);
 
     let mut y = inner.y;
     let mut remaining = inner.height;
@@ -3401,21 +3369,6 @@ fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, s
         y += 1;
         remaining -= 1;
     }
-    if vram_spark_height > 0 && remaining >= vram_spark_height {
-        draw_history_sparkline(
-            frame,
-            Rect {
-                x: inner.x,
-                y,
-                width: inner.width,
-                height: vram_spark_height,
-            },
-            &state.telemetry_vram_history,
-            Color::Magenta,
-        );
-        y += vram_spark_height;
-        remaining -= vram_spark_height;
-    }
     if remaining > 0 {
         let temp_color = match gpu.temperature_c {
             Some(value) if value >= 80.0 => Color::Red,
@@ -3423,57 +3376,39 @@ fn draw_gpu_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot, s
             Some(_) => Color::Green,
             None => Color::Gray,
         };
-        let mut temp_spans = vec![
-            Span::styled("Temp. ", Style::new().fg(Color::Gray)),
-            Span::styled(
-                format_opt_f64(gpu.temperature_c, 1, "°C"),
-                Style::new().fg(temp_color),
-            ),
-            Span::styled("  ·  Leist. ", Style::new().fg(Color::Gray)),
-            Span::styled(
-                format_power(gpu.power_draw_w, gpu.power_limit_w),
-                Style::new().fg(Color::White),
-            ),
-        ];
-        let clock_spans = vec![
-            Span::styled("Takt ", Style::new().fg(Color::Gray)),
-            Span::styled(
-                format_opt_f64(gpu.graphics_clock_mhz, 0, "MHz"),
-                Style::new().fg(Color::White),
-            ),
-        ];
-        if remaining >= 2 {
-            frame.render_widget(
-                Paragraph::new(Line::from(std::mem::take(&mut temp_spans))),
-                Rect {
-                    x: inner.x,
-                    y,
-                    width: inner.width,
-                    height: 1,
-                },
-            );
-            frame.render_widget(
-                Paragraph::new(Line::from(clock_spans)),
-                Rect {
-                    x: inner.x,
-                    y: y + 1,
-                    width: inner.width,
-                    height: 1,
-                },
-            );
+        let temp_text = format_opt_f64(gpu.temperature_c, 1, "°C");
+        let power_text = format_power(gpu.power_draw_w, gpu.power_limit_w);
+        let clock_text = format_opt_f64(gpu.graphics_clock_mhz, 0, "MHz");
+        let full_width = "Temperatur ".len()
+            + temp_text.chars().count()
+            + " · Leistung ".len()
+            + power_text.chars().count()
+            + " · Takt ".len()
+            + clock_text.chars().count();
+        let (temp_label, power_label) = if full_width <= inner.width as usize {
+            ("Temperatur", "Leistung")
         } else {
-            temp_spans.push(Span::styled("  ·  ", Style::new().fg(Color::Gray)));
-            temp_spans.extend(clock_spans);
-            frame.render_widget(
-                Paragraph::new(Line::from(temp_spans)).wrap(Wrap { trim: false }),
-                Rect {
-                    x: inner.x,
-                    y,
-                    width: inner.width,
-                    height: remaining,
-                },
-            );
-        }
+            ("Temp.", "Leist.")
+        };
+        let line = Line::from(vec![
+            Span::styled(format!("{temp_label} "), Style::new().fg(Color::Gray)),
+            Span::styled(temp_text, Style::new().fg(temp_color)),
+            Span::styled(" · ", Style::new().fg(Color::Gray)),
+            Span::styled(format!("{power_label} "), Style::new().fg(Color::Gray)),
+            Span::styled(power_text, Style::new().fg(Color::White)),
+            Span::styled(" · ", Style::new().fg(Color::Gray)),
+            Span::styled("Takt ", Style::new().fg(Color::Gray)),
+            Span::styled(clock_text, Style::new().fg(Color::White)),
+        ]);
+        frame.render_widget(
+            Paragraph::new(line),
+            Rect {
+                x: inner.x,
+                y,
+                width: inner.width,
+                height: 1,
+            },
+        );
     }
 }
 
@@ -3517,7 +3452,8 @@ fn draw_slots_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot)
                     )));
                 }
                 let compact = inner.width < 72;
-                let bar_width: usize = if compact { 6 } else { 12 };
+                let decoded_label = if compact { "Gen." } else { "Generiert" };
+                let max_bar_width: usize = if compact { 6 } else { 12 };
                 for slot in slots {
                     let status_color = if slot.is_processing {
                         Color::Green
@@ -3526,49 +3462,50 @@ fn draw_slots_panel(frame: &mut Frame, area: Rect, snapshot: &TelemetrySnapshot)
                     };
                     let status_text = if slot.is_processing { "aktiv" } else { "frei" };
                     let dot = if slot.is_processing { "●" } else { "○" };
-                    let (bar, context) = match (slot.n_prompt_tokens, slot.n_ctx) {
-                        (Some(used), Some(total)) => {
-                            let ratio = if total == 0 {
-                                0.0
-                            } else {
-                                used.min(total) as f64 / total as f64
-                            };
-                            let filled = (ratio * bar_width as f64).round() as usize;
-                            (
-                                format!(
-                                    "[{}{}]",
-                                    "█".repeat(filled),
-                                    "░".repeat(bar_width - filled)
-                                ),
-                                format!("{used}/{total}"),
-                            )
-                        }
-                        _ => (
-                            format!("[{}]", "░".repeat(bar_width)),
-                            format!(
-                                "{}/{}",
-                                format_opt_u64(slot.n_prompt_tokens),
-                                format_opt_u64(slot.n_ctx)
-                            ),
+                    let context = match (slot.n_prompt_tokens, slot.n_ctx) {
+                        (Some(used), Some(total)) => format!("{used}/{total}"),
+                        _ => format!(
+                            "{}/{}",
+                            format_opt_u64(slot.n_prompt_tokens),
+                            format_opt_u64(slot.n_ctx)
                         ),
                     };
-                    let decoded_label = if compact { "Gen." } else { "Generiert" };
+                    let decoded = format_opt_u64(slot.n_decoded);
+                    let slot_label = format!("Slot {} ", slot.id);
+                    let fixed_width = 2
+                        + slot_label.chars().count()
+                        + 5
+                        + " Kontext ".chars().count()
+                        + 2
+                        + 1
+                        + context.chars().count()
+                        + 1
+                        + decoded_label.chars().count()
+                        + 1
+                        + decoded.chars().count();
+                    let available_bar_width =
+                        (inner.width as usize).saturating_sub(fixed_width) / 2;
+                    let bar_width = max_bar_width.min(available_bar_width);
+                    let filled = match (slot.n_prompt_tokens, slot.n_ctx) {
+                        (Some(used), Some(total)) if total > 0 => {
+                            let ratio = used.min(total) as f64 / total as f64;
+                            (ratio * bar_width as f64).round() as usize
+                        }
+                        _ => 0,
+                    }
+                    .min(bar_width);
+                    let bar = format!("[{}{}]", "█".repeat(filled), "░".repeat(bar_width - filled));
                     lines.push(Line::from(vec![
                         Span::styled(dot, Style::new().fg(status_color)),
                         Span::raw(" "),
                         Span::styled(
-                            format!("Slot {:<2}", slot.id),
+                            slot_label,
                             Style::new().fg(Color::White).add_modifier(Modifier::BOLD),
                         ),
-                        Span::raw(" "),
                         Span::styled(format!("{status_text:<5}"), Style::new().fg(status_color)),
-                        Span::raw("  Kontext "),
+                        Span::raw(" Kontext "),
                         Span::styled(bar, Style::new().fg(status_color)),
-                        Span::raw(format!(" {context}")),
-                        Span::styled(
-                            format!("  ·  {decoded_label} {}", format_opt_u64(slot.n_decoded)),
-                            Style::new().fg(Color::Gray),
-                        ),
+                        Span::raw(format!(" {context} {decoded_label} {decoded}")),
                     ]));
                 }
             }
@@ -4298,6 +4235,7 @@ mod tests {
                 }]),
             },
             host: HostTelemetry {
+                cpu_name: Some("Test-CPU".to_owned()),
                 cpu_percent: Some(12.5),
                 cpu_threads: (0..44)
                     .map(|index| Some((index as f64 * 7.0) % 100.0))
@@ -5270,7 +5208,8 @@ mod tests {
         let text = render(&mut state, 60, 34);
         assert!(text.contains("Modell / Router"));
         assert!(text.contains("alpha [loaded]"));
-        assert!(text.contains("Host"));
+        assert!(text.contains("Test-CPU"));
+        assert!(!text.contains("Host"));
         assert!(text.contains("CPU"));
         assert!(text.contains("CPU-Threads · 44"));
         assert!(text.contains("T00"));
@@ -5311,23 +5250,90 @@ mod tests {
         };
         let router = position("Modell / Router");
         let gpu = position("GPU");
-        let host = position("Host");
+        let slots = position("Slots");
+        let cpu = position("CPU ");
+        let cpu_name = position("Test-CPU");
         let threads = position("CPU-Threads");
 
         assert!(router.0 < 10);
         assert_eq!(
-            host.0 - router.0,
+            cpu.0 - router.0,
             60,
             "rechte Spalte beginnt bei der halben Breite"
         );
-        assert_eq!(router.1, host.1, "obere Panels beginnen in derselben Zeile");
+        assert_eq!(router.1, cpu.1, "obere Panels beginnen in derselben Zeile");
+        assert_eq!(cpu_name.1, cpu.1 + 1, "CPU-Name ist die erste Zeile");
+        assert!(cpu_name.0 >= 60, "CPU-Name steht im rechten Panel");
         assert!(gpu.1 > router.1, "GPU steht unter Modell/Router");
-        assert!(threads.1 > host.1, "CPU-Threads stehen unter Host");
+        assert!(
+            slots.0 < 10 && slots.1 > gpu.1,
+            "Slots stehen links unter GPU"
+        );
+        assert!(threads.1 > cpu.1, "CPU-Threads stehen unter CPU");
         assert!(text.contains("Prompt tok/s"), "Prompt-Sparkline benannt");
         assert!(
             text.contains("Generierung tok/s"),
             "Generierungs-Sparkline benannt"
         );
+    }
+
+    #[test]
+    fn gpu_metrics_fit_one_line_with_full_labels_when_space_allows() {
+        let mut state = state_with(snapshot_ab());
+        state.open_telemetry();
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(telemetry_sample())),
+        });
+
+        let wide = render(&mut state, 140, 40);
+        let wide_line = wide
+            .lines()
+            .find(|line| line.contains("Temperatur"))
+            .expect("ausgeschriebene Temperatur");
+        assert!(wide_line.contains("Temperatur"));
+        assert!(wide_line.contains("Leistung"));
+        assert!(wide_line.contains("Takt"));
+        assert!(wide_line.contains("45.0 °C"));
+        assert!(wide_line.contains("50.0 / 250.0 W"));
+        assert!(wide_line.contains("1500 MHz"));
+
+        let narrow = render(&mut state, 100, 40);
+        assert!(!narrow.contains("Temperatur"));
+        let narrow_line = narrow
+            .lines()
+            .find(|line| line.contains("Temp."))
+            .expect("abgekürzte Temperatur");
+        assert!(narrow_line.contains("Leist."));
+        assert!(narrow_line.contains("Takt"));
+        assert!(narrow_line.contains("45.0 °C"));
+    }
+
+    #[test]
+    fn slot_line_fits_half_width_column_without_separator_dot() {
+        let mut state = state_with(snapshot_ab());
+        state.open_telemetry();
+        let seq = state
+            .begin_telemetry_refresh()
+            .expect("Telemetrie startbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(telemetry_sample())),
+        });
+
+        let text = render(&mut state, 100, 40);
+        let line = text
+            .lines()
+            .find(|line| line.contains("Slot 0"))
+            .expect("Slot-Zeile");
+        let left: String = line.chars().take(50).collect();
+        assert!(left.contains("Slot 0"));
+        assert!(left.contains("1200/32768"));
+        assert!(left.contains("Gen. 55"));
+        assert!(!left.contains('·'), "kein Trennpunkt vor Gen.: {left:?}");
     }
 
     #[test]
@@ -5351,7 +5357,7 @@ mod tests {
         let large = threads_row(&mut state, 56);
         assert!(
             large > small + 4,
-            "Host-Panel wächst mit der Terminalhöhe: {small} -> {large}"
+            "CPU-Panel wächst mit der Terminalhöhe: {small} -> {large}"
         );
     }
 
@@ -5394,33 +5400,38 @@ mod tests {
     }
 
     #[test]
-    fn gpu_vram_sparklines_fill_space_in_three_to_two_ratio() {
-        assert_eq!(gpu_sparkline_heights(24), (11, 8));
-        assert_eq!(gpu_sparkline_heights(20), (9, 6));
-        assert_eq!(gpu_sparkline_heights(18), (8, 5));
-        assert_eq!(gpu_sparkline_heights(12), (4, 3));
-        assert_eq!(gpu_sparkline_heights(11), (4, 2));
-        assert_eq!(gpu_sparkline_heights(7), (1, 1));
-        assert_eq!(gpu_sparkline_heights(6), (0, 0));
+    fn gpu_sparkline_fills_available_height() {
+        assert_eq!(gpu_sparkline_height(24), 20);
+        assert_eq!(gpu_sparkline_height(20), 16);
+        assert_eq!(gpu_sparkline_height(12), 8);
+        assert_eq!(gpu_sparkline_height(6), 2);
+        assert_eq!(gpu_sparkline_height(5), 1);
+        assert_eq!(gpu_sparkline_height(4), 0);
     }
 
     #[test]
-    fn cpu_ram_sparklines_fill_space_in_equal_ratio() {
-        assert_eq!(host_sparkline_heights(24, false), (10, 10));
-        assert_eq!(host_sparkline_heights(7, false), (2, 1));
-        assert_eq!(host_sparkline_heights(6, false), (1, 1));
-        assert_eq!(host_sparkline_heights(7, true), (1, 1));
-        assert_eq!(host_sparkline_heights(5, false), (0, 0));
+    fn cpu_sparkline_fills_available_height() {
+        assert_eq!(host_sparkline_height(24, false), 19);
+        assert_eq!(host_sparkline_height(24, true), 18);
+        assert_eq!(host_sparkline_height(8, false), 3);
+        assert_eq!(host_sparkline_height(8, true), 2);
+        assert_eq!(host_sparkline_height(6, false), 1);
+        assert_eq!(host_sparkline_height(5, false), 0);
+        assert_eq!(host_sparkline_height(6, true), 0);
     }
 
     #[test]
     fn narrow_panel_heights_prefer_full_then_compact_then_shrink_router() {
         let sample = telemetry_sample();
+        assert_eq!(host_full_height(&sample), 8);
         assert_eq!(narrow_panel_heights(31, &sample), (9, 14, 8));
-        assert_eq!(narrow_panel_heights(28, &sample), (7, 7, 6));
-        assert_eq!(narrow_panel_heights(20, &sample), (7, 7, 6));
-        assert_eq!(narrow_panel_heights(19, &sample), (6, 7, 6));
-        assert_eq!(narrow_panel_heights(18, &sample), (5, 7, 6));
+        assert_eq!(narrow_panel_heights(30, &sample), (7, 6, 7));
+        assert_eq!(narrow_panel_heights(29, &sample), (7, 6, 7));
+        assert_eq!(narrow_panel_heights(28, &sample), (7, 6, 7));
+        assert_eq!(narrow_panel_heights(20, &sample), (7, 6, 7));
+        assert_eq!(narrow_panel_heights(19, &sample), (6, 6, 7));
+        assert_eq!(narrow_panel_heights(18, &sample), (5, 6, 7));
+        assert_eq!(narrow_panel_heights(17, &sample), (5, 6, 6));
     }
 
     #[test]
@@ -5446,7 +5457,7 @@ mod tests {
     }
 
     #[test]
-    fn wide_threads_panel_leaves_remaining_height_for_host_sparklines() {
+    fn wide_threads_panel_leaves_remaining_height_for_cpu_sparklines() {
         assert_eq!(wide_threads_panel_height(58, 44, 35, 8), 17);
         assert_eq!(wide_threads_panel_height(58, 44, 55, 8), 17);
         assert_eq!(wide_threads_panel_height(98, 44, 35, 8), 11);
@@ -5486,10 +5497,8 @@ mod tests {
         });
         assert_eq!(state.telemetry_cpu_history, vec![Some(13)]);
         assert_eq!(state.telemetry_gpu_history, vec![Some(76)]);
-        assert_eq!(state.telemetry_mem_history, vec![Some(50)]);
         assert_eq!(state.telemetry_prompt_history, vec![None]);
         assert_eq!(state.telemetry_gen_history, vec![None]);
-        assert_eq!(state.telemetry_vram_history, vec![Some(82)]);
 
         let mut advanced = sample.clone();
         if let ModelTelemetry::Model {
@@ -5528,10 +5537,8 @@ mod tests {
         state.open_telemetry();
         assert!(state.telemetry_cpu_history.is_empty());
         assert!(state.telemetry_gpu_history.is_empty());
-        assert!(state.telemetry_mem_history.is_empty());
         assert!(state.telemetry_prompt_history.is_empty());
         assert!(state.telemetry_gen_history.is_empty());
-        assert!(state.telemetry_vram_history.is_empty());
     }
 
     #[test]
@@ -5582,7 +5589,8 @@ mod tests {
         assert!(text.contains("alpha [loaded]"));
         assert!(text.contains("Laufzeit: 1m 05s"));
         assert!(text.contains("CPU  12.5 %"));
-        assert!(text.contains("Host"));
+        assert!(text.contains("Test-CPU"));
+        assert!(!text.contains("Host"));
         assert!(text.contains("CPU-Threads · 44"));
         assert!(text.contains("T43"));
         let thread_line = text

@@ -380,26 +380,30 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   laufenden Vorgangs oder Dialogs).
 - Die Telemetrie-Ansicht (`t`) zeigt dieselbe Momentaufnahme aus Router- und
   Host-Werten wie `deepthought telemetry`, jedoch als grafisches Dashboard im
-  Stil von `btop`: zwei gleich breite Spalten; links stehen Modell/Router oben
-  und GPU darunter über die restliche Höhe, rechts Host oben über die
-  verfügbare Höhe und CPU-Threads darunter in kompakter, für breite Balken
-  ausreichender Höhe; darunter die Slots in voller Breite. Balkenanzeigen gibt
-  es für CPU, CPU-Threads, RAM, Swap, GPU-Auslastung, VRAM und Slot-Kontext;
-  Sparklines für CPU, RAM, GPU, VRAM und den Prompt-/Generierungsdurchsatz je
-  Messintervall (aus den Zählerdeltas zwischen zwei Proben) der letzten 60
-  Sekunden. Im Router stehen die beiden Durchsatz-Sparklines kompakt in je
-  einer Zeile neben ihrer Beschriftung. GPU- und VRAM-Sparkline füllen die
-  verfügbare Höhe im Verhältnis 3:2, CPU- und RAM-Sparkline im Host im
-  Verhältnis 1:1; der Host-Bereich wächst dabei mit der Terminalhöhe.
-  Prozent-Sparklines (CPU, RAM, GPU, VRAM) sind fest auf 0–100 % skaliert,
-  damit der Füllstand absolut ablesbar bleibt; nur die Durchsatz-Sparklines
-  skalieren auf den sichtbaren Maximalwert. Das Thread-Raster verwendet bei ausreichender Höhe breitere
-  Balken und zentriert übrige Zeilen. Die Sparkline-Verläufe existieren nur im
-  Speicher der laufenden Ansicht und werden beim Öffnen zurückgesetzt; es
-  werden keine Verlaufsdaten persistiert. Auf schmalen oder niedrigen
-  Terminals wechselt das Layout in eine gestapelte Anordnung (Modell/Router,
-  GPU, Host, CPU-Threads, Slots); bei knapper Höhe entfallen die Sparklines,
-  damit alle Threads sichtbar bleiben. Ein Statusfeld oben zeigt `LIVE`, `LÄDT` oder
+  Stil von `btop`: zwei gleich breite Spalten; links stehen Modell/Router oben,
+  GPU darunter über die restliche Höhe und Slots unten links unter der GPU;
+  rechts CPU oben über die verfügbare Höhe und CPU-Threads darunter in
+  kompakter, für breite Balken ausreichender Höhe. Das CPU-Panel zeigt wie das
+  GPU-Panel den Prozessornamen aus `/proc/cpuinfo` als erste Zeile. Im
+  GPU-Panel stehen Temperatur, Leistung und Takt in einer Zeile (ausgeschrieben,
+  wenn die Breite reicht, sonst `Temp.`/`Leist.`); Slot-Zeilen passen Status,
+  Kontext und Token in eine Zeile ohne Trennpunkte. Balkenanzeigen gibt es für
+  CPU, CPU-Threads, RAM, Swap, GPU-Auslastung, VRAM und Slot-Kontext;
+  Sparklines für CPU, GPU und den Prompt-/Generierungsdurchsatz je Messintervall
+  (aus den Zählerdeltas zwischen zwei Proben) der letzten 60 Sekunden. Im
+  Router stehen die beiden Durchsatz-Sparklines kompakt in je einer Zeile neben
+  ihrer Beschriftung. GPU- und CPU-Sparkline füllen die verfügbare Höhe im
+  jeweiligen Panel; der CPU-Bereich wächst dabei mit der Terminalhöhe.
+  Prozent-Sparklines (CPU, GPU) sind fest auf 0–100 % skaliert, damit der
+  Füllstand absolut ablesbar bleibt; nur die Durchsatz-Sparklines skalieren auf
+  den sichtbaren Maximalwert. Das Thread-Raster verwendet bei ausreichender Höhe
+  breitere Balken und zentriert übrige Zeilen. Die Sparkline-Verläufe
+  existieren nur im Speicher der laufenden Ansicht und werden beim Öffnen
+  zurückgesetzt; es werden keine Verlaufsdaten persistiert. Auf schmalen oder
+  niedrigen Terminals wechselt das Layout in eine gestapelte Anordnung
+  (Modell/Router, GPU, CPU, CPU-Threads, Slots in voller Breite); bei knapper
+  Höhe entfallen die Sparklines, damit alle Threads sichtbar bleiben. Ein
+  Statusfeld oben zeigt `LIVE`, `LÄDT` oder
   `FEHLER`. Beim Öffnen wird sofort eine erste Probe gestartet und danach ohne
   Überlappung im Abstand von einer Sekunde aktualisiert; es gibt keine
   Countdown-Anzeige. `r`/`F5` löst eine sofortige Aktualisierung aus,

@@ -132,6 +132,8 @@ pub struct GpuTelemetry {
 /// Lokale Host-Werte einer Momentaufnahme.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HostTelemetry {
+    /// Prozessorname aus `/proc/cpuinfo` (z. B. `model name`).
+    pub cpu_name: Option<String>,
     pub cpu_percent: Option<f64>,
     /// Auslastung je logischem CPU-Thread aus `/proc/stat` (`cpu0`, `cpu1`, ...).
     pub cpu_threads: Vec<Option<f64>>,
@@ -159,7 +161,10 @@ pub struct SystemHostProbe;
 
 impl HostProbe for SystemHostProbe {
     fn sample(&mut self) -> HostTelemetry {
-        let mut host = HostTelemetry::default();
+        let mut host = HostTelemetry {
+            cpu_name: read_cpu_name(),
+            ..HostTelemetry::default()
+        };
 
         match sample_cpu() {
             Ok((cpu_percent, cpu_threads)) => {
@@ -725,6 +730,30 @@ pub(crate) fn bytes_to_gib(bytes: u64) -> f64 {
     bytes as f64 / (1024.0 * 1024.0 * 1024.0)
 }
 
+fn read_cpu_name() -> Option<String> {
+    let content = fs::read_to_string("/proc/cpuinfo").ok()?;
+    parse_cpu_name(&content)
+}
+
+fn parse_cpu_name(content: &str) -> Option<String> {
+    let mut fallback = None;
+    for line in content.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        match key.trim() {
+            "model name" => return Some(value.to_owned()),
+            "Hardware" | "Processor" if fallback.is_none() => fallback = Some(value.to_owned()),
+            _ => {}
+        }
+    }
+    fallback
+}
+
 fn sample_cpu() -> Result<(f64, Vec<Option<f64>>), String> {
     let first = read_cpu_stat()?;
     thread::sleep(CPU_SAMPLE_WINDOW);
@@ -1209,6 +1238,15 @@ mod tests {
     }
 
     #[test]
+    fn cpu_name_is_read_from_model_name_or_platform_fallback() {
+        let x86 = "processor\t: 0\nmodel name\t: Test-CPU 16-Core\nHardware\t: Board\n";
+        assert_eq!(parse_cpu_name(x86).as_deref(), Some("Test-CPU 16-Core"));
+        let arm = "processor\t: 0\nProcessor\t: ARMv8 Processor\nHardware\t: Testboard\n";
+        assert_eq!(parse_cpu_name(arm).as_deref(), Some("ARMv8 Processor"));
+        assert_eq!(parse_cpu_name("processor\t: 0\n"), None);
+    }
+
+    #[test]
     fn format_includes_router_and_host_values_without_inventing_missing_data() {
         let snapshot = TelemetrySnapshot {
             observed_at_unix: 10,
@@ -1230,6 +1268,7 @@ mod tests {
                 }]),
             },
             host: HostTelemetry {
+                cpu_name: Some("Test-CPU".to_owned()),
                 cpu_percent: Some(12.5),
                 cpu_threads: (0..44)
                     .map(|index| Some((index as f64 * 7.5) % 100.0))

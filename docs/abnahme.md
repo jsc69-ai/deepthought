@@ -341,17 +341,20 @@ Erwartung:
   auf `stderr`, Exitcode `3`, und der API-Key taucht nicht auf.
 - In der TUI öffnet `t` die eigene grafische Telemetrie-Ansicht mit farbigen
   Bereichen, Balkenanzeigen, dem Raster aller CPU-Threads (`CPU-Threads`) und
-  Sparklines (CPU, RAM, GPU, VRAM sowie Prompt-/Generierungsdurchsatz je
+  Sparklines (CPU, GPU sowie Prompt-/Generierungsdurchsatz je
   Messintervall aus Zählerdeltas; letzte 60 s nur im Speicher, beim Öffnen
-  zurückgesetzt). Im breiten Layout stehen links Modell/Router oben und GPU
-  darunter über die restliche Höhe, rechts Host oben über die verfügbare Höhe
-  und CPU-Threads darunter in kompakter Höhe; darunter stehen die Slots in
-  voller Breite. Die Durchsatz-Sparklines im Router sind einzeilig und stehen
-  neben ihrer Beschriftung. GPU- und VRAM-Sparkline füllen die verfügbare Höhe
-  im Verhältnis 3:2, CPU- und RAM-Sparkline im Host im Verhältnis 1:1; der
-  Host-Bereich wächst mit der Terminalhöhe.
-  Prozent-Sparklines (CPU, RAM, GPU, VRAM) sind fest auf 0–100 % skaliert;
-  nur die Durchsatz-Sparklines skalieren auf den sichtbaren Maximalwert. Das
+  zurückgesetzt). Im breiten Layout stehen links Modell/Router oben, GPU
+  darunter über die restliche Höhe und Slots unten links unter der GPU (halbe
+  Breite), rechts CPU oben über die verfügbare Höhe und CPU-Threads darunter
+  in kompakter Höhe. Das CPU-Panel zeigt den Prozessornamen aus `/proc/cpuinfo`
+  als erste Zeile. Im GPU-Panel stehen Temperatur, Leistung und Takt in einer
+  Zeile (ausgeschrieben, wenn die Breite reicht, sonst `Temp.`/`Leist.`);
+  Slot-Zeilen passen Status, Kontext und Token in eine Zeile ohne Trennpunkte.
+  Die Durchsatz-Sparklines im Router sind einzeilig und
+  stehen neben ihrer Beschriftung. GPU- und CPU-Sparkline füllen die verfügbare
+  Höhe im jeweiligen Panel; der CPU-Bereich wächst mit der Terminalhöhe.
+  Prozent-Sparklines (CPU, GPU) sind fest auf 0–100 % skaliert; nur die
+  Durchsatz-Sparklines skalieren auf den sichtbaren Maximalwert. Das
   Thread-Raster nutzt
   bei ausreichender Höhe breitere Balken und zentriert übrige Zeilen. Beim
   Öffnen startet sofort eine erste Probe; danach aktualisiert die Ansicht etwa
@@ -359,8 +362,8 @@ Erwartung:
   `r`/`F5` aktualisiert sofort, `t`/`Esc` schließt die Ansicht, `q` beendet die
   TUI. Das Hauptfenster benötigt mindestens 60×22; die Telemetrie-Ansicht
   benötigt 60×34 und zeigt darunter einen Vergrößerungshinweis. Auf schmalen
-  Terminals stapelt sich das Layout (Modell/Router, GPU, Host, CPU-Threads,
-  Slots); bei knapper Höhe entfallen die Sparklines, damit alle Threads
+  Terminals stapelt sich das Layout (Modell/Router, GPU, CPU, CPU-Threads,
+  Slots in voller Breite); bei knapper Höhe entfallen die Sparklines, damit alle Threads
   sichtbar bleiben. Bei einem Aktualisierungsfehler bleibt der letzte Stand sichtbar,
   der Status zeigt `FEHLER` und der Fehler wird angezeigt.
 - Während eines Modellwechsels oder Entladens bleibt die Telemetrie-Ansicht
