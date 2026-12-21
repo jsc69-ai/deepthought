@@ -58,9 +58,9 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
   Wiederverwendung, Abbruch mit erhaltenem `.part`, Ablehnung doppelter oder
   unsicherer Ziele, Token nur an `huggingface.co` und nicht an Redirects,
   formatwahrende Registrierung in synthetischen Dateien mit Prüfung auf externe
-  Änderungen, TUI-Ansicht und Fehler-/Erfolgsmeldungen). Es wurde kein echter
-  Download, keine echte HuggingFace-Anfrage und keine produktive Datei
-  ausgeführt; die Live-Abnahme steht noch aus und braucht eine eigene Freigabe.
+  Änderungen, TUI-Ansicht und Fehler-/Erfolgsmeldungen). Am 21.12.2026 vom Nutzer live gegen echtes
+  HuggingFace und den Router genutzt (siehe Abschnitt 8); die formale Freigabe
+  steht noch aus.
 - **Nutzerabnahme:** Der Nutzer hat die Änderungen der Meilensteine 1 bis 5 am
   19.12.2026 und von Meilenstein 6 am 20.12.2026 getestet und freigegeben.
 - Noch nicht live geprüft (nur automatisiert bzw. optionale Abnahmeschritte):
@@ -413,7 +413,7 @@ Host-Uptime aus `/proc/uptime` in Laufzeit-Sekunden um. Der Rohwert heißt
 sowie Ergebnisse außerhalb von `0 ..= Uptime` (etwa ein
 Unix-Mikrosekunden-Zeitstempel) ergeben weiterhin „unbekannt“.
 
-## 8. HuggingFace-Download (TUI; automatisiert geprüft, Live-Abnahme ausstehend)
+## 8. HuggingFace-Download und Löschen (TUI; automatisiert geprüft, live genutzt am 21.12.2026)
 
 Der Download ist ausschließlich über die TUI erreichbar (`d`/`D`); es gibt
 keinen CLI-Downloadbefehl. Automatisierte Tests decken die gesamte Kette mit
@@ -447,10 +447,14 @@ synthetischen HTTP-Antworten in `src/hf.rs` und Temporärdateien ab:
   Fehlerphase und Erfolg erst nach Verifikation/Registrierung; veraltete
   Worker-Ereignisse werden ignoriert.
 
-Eine Live-Abnahme gegen HuggingFace und den echten Router wurde bewusst nicht
-durchgeführt (keine Internet-/Schreibfreigabe, keine produktiven Dateien
-berührt). Falls gewünscht, nur nach ausdrücklicher Freigabe und mit einem
-kleinen synthetischen/öffentlichen Test-Repository:
+Live-Nutzung am 21.12.2026 durch den Nutzer am echten Router: Download zweier
+Q2-/PQ2-Varianten von `Ternary-Bonsai-2.5-27B` samt `mmproj` aus HuggingFace
+nach `/opt/llm/models/<ID>/`, SHA256-Verifikation, Registrierung in `models.ini`
+und `opencode.jsonc` (`/providers/DeepThought/...`), Löschen der nicht ladbaren
+PQ2_0-Variante mit der Löschfunktion (Einträge und Dateien), Router-Neustart,
+Laden und Anfrage mit MTP (`spec-type = draft-mtp`, Akzeptanzrate etwa 67 %).
+Die formale Freigabe durch den Nutzer steht aus. Zusätzlicher optionaler
+Ablauf für weitere Prüfungen, nur nach ausdrücklicher Freigabe:
 
 1. `models_dir` (oder `--models-dir`) auf ein beschreibbares Testverzeichnis
    zeigen; `hf_token` nur bei gated/privatem Testrepo in einer `0600`-Datei.
@@ -465,6 +469,17 @@ kleinen synthetischen/öffentlichen Test-Repository:
    Resume erhalten, kein Erfolg; erneuter Lauf setzt per Range fort.
 5. Keine produktiven `models.ini`/`opencode.jsonc` oder `models_dir`-Inhalte
    ohne separate Freigabe beschreiben; keine Secrets in Protokollen.
+
+### Modell löschen (TUI)
+
+`x`/`Entf` oder die Schaltfläche „Löschen (x)“ öffnet einen Bestätigungsdialog
+mit Auflistung (`models.ini`-Sektion, `opencode.jsonc`-Einträge, Ordner und
+Dateien mit Größe). Automatisiert geprüft (`src/remove.rs`, `src/tui/tests.rs`):
+Ablehnung geladener Modelle, Einträge vor Dateien mit Rollback, Prüfung auf
+externe Änderungen, keine Löschung bei Links, Unterordnern, fremden Ordnern,
+losen Dateien oder von anderen Sektionen genutzten Dateien (dann nur Einträge).
+Live genutzt am 21.12.2026 (siehe oben). Der Router kennt das Modell bis zu
+seinem nächsten Neustart weiterhin.
 
 ## 9. Abschluss
 
