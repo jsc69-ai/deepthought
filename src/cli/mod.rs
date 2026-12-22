@@ -12,10 +12,11 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 
 use crate::app::{
-    FailureKind, Manager, ModelState, Snapshot, SwitchFailure, SwitchOptions, SwitchOutcome,
-    SystemClock, UnloadOutcome,
+    FailureKind, Manager, ModelState, RouterBackend, Snapshot, SwitchFailure, SwitchOptions,
+    SwitchOutcome, SystemClock, UnloadOutcome,
 };
 use crate::config::Config;
+use crate::dummy::{DUMMY_URL, DummyRouter};
 use crate::edit::{
     FileEditError, is_sensitive_key, read_stdin_value, read_text, write_text_preserving_format,
 };
@@ -24,7 +25,8 @@ use crate::models_ini;
 use crate::opencode;
 use crate::router::HttpRouter;
 use crate::telemetry::{
-    SystemHostProbe, TelemetryCollector, format_telemetry, format_telemetry_colored,
+    SystemHostProbe, TelemetryBackend, TelemetryCollector, format_telemetry,
+    format_telemetry_colored,
 };
 use crate::tui::{self, TuiOptions};
 

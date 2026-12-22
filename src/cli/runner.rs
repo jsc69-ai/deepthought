@@ -27,6 +27,19 @@ pub(super) fn execute(cli: Cli) -> u8 {
         return EXIT_CONFIG;
     }
 
+    if cli.dummy {
+        if matches!(
+            &cli.command,
+            Command::Config | Command::Models { .. } | Command::Opencode { .. }
+        ) {
+            eprintln!(
+                "--dummy ist für diesen Befehl nicht verfügbar: Der Dummy-Modus verwendet keine Konfigurationsdateien."
+            );
+            return EXIT_CONFIG;
+        }
+        return run_router_command(&cli, Arc::new(DummyRouter::new()), &Config::default(), true);
+    }
+
     let mut config = match Config::load(cli.config.as_deref()) {
         Ok(config) => config,
         Err(message) => {
@@ -77,15 +90,27 @@ pub(super) fn execute(cli: Cli) -> u8 {
         }
     };
 
+    run_router_command(&cli, Arc::new(router), &config, false)
+}
+
+/// Führt Status, Wechsel, Entladen, Telemetrie und TUI gegen ein Backend aus.
+///
+/// Im Dummy-Modus entfällt die prozessübergreifende Wechselsperre, weil nichts
+/// Echtes geschaltet wird.
+fn run_router_command<B>(cli: &Cli, backend: Arc<B>, config: &Config, dummy: bool) -> u8
+where
+    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
+{
+    let router: &B = &backend;
     let clock = SystemClock::new();
     let options = SwitchOptions {
         wait_timeout: Duration::from_secs(cli.wait_timeout),
         poll_interval: Duration::from_millis(cli.poll_interval_ms),
     };
 
-    match cli.command {
+    match &cli.command {
         Command::Status => {
-            let manager = Manager::new(&router, &clock, options);
+            let manager = Manager::new(router, &clock, options);
             match manager.status() {
                 Ok(snapshot) if snapshot.has_unknown_states() => {
                     eprintln!(
@@ -105,20 +130,13 @@ pub(super) fn execute(cli: Cli) -> u8 {
             }
         }
         Command::Switch { model } => {
-            let _lock = match SwitchLock::acquire() {
+            let _lock = match acquire_switch_lock(dummy) {
                 Ok(lock) => lock,
-                Err(LockError::Busy) => {
-                    eprintln!("Ein eigener Modellwechsel läuft bereits; nichts geändert.");
-                    return EXIT_SWITCH_IN_PROGRESS;
-                }
-                Err(LockError::Io(message)) => {
-                    eprintln!("Konfigurationsfehler: {message}");
-                    return EXIT_CONFIG;
-                }
+                Err(code) => return code,
             };
 
-            let manager = Manager::new(&router, &clock, options);
-            match manager.switch(&model) {
+            let manager = Manager::new(router, &clock, options);
+            match manager.switch(model) {
                 Ok(SwitchOutcome::Switched {
                     previous, target, ..
                 }) => {
@@ -140,20 +158,13 @@ pub(super) fn execute(cli: Cli) -> u8 {
             }
         }
         Command::Unload { model } => {
-            let _lock = match SwitchLock::acquire() {
+            let _lock = match acquire_switch_lock(dummy) {
                 Ok(lock) => lock,
-                Err(LockError::Busy) => {
-                    eprintln!("Ein eigener Modellwechsel läuft bereits; nichts geändert.");
-                    return EXIT_SWITCH_IN_PROGRESS;
-                }
-                Err(LockError::Io(message)) => {
-                    eprintln!("Konfigurationsfehler: {message}");
-                    return EXIT_CONFIG;
-                }
+                Err(code) => return code,
             };
 
-            let manager = Manager::new(&router, &clock, options);
-            match manager.unload(&model) {
+            let manager = Manager::new(router, &clock, options);
+            match manager.unload(model) {
                 Ok(UnloadOutcome::Unloaded { target, .. }) => {
                     println!("Entladen bestätigt: {target} ist entladen.");
                     EXIT_OK
@@ -170,7 +181,7 @@ pub(super) fn execute(cli: Cli) -> u8 {
         }
         Command::Telemetry => {
             let mut host = SystemHostProbe;
-            let mut collector = TelemetryCollector::new(&router, &mut host);
+            let mut collector = TelemetryCollector::new(router, &mut host);
             match collector.collect() {
                 Ok(snapshot) => {
                     let color = std::io::stdout().is_terminal()
@@ -192,7 +203,11 @@ pub(super) fn execute(cli: Cli) -> u8 {
             }
         }
         Command::Tui => {
-            let router_url = cli.url.clone();
+            let router_url = if dummy {
+                DUMMY_URL.to_owned()
+            } else {
+                cli.url.clone()
+            };
             let tui_options = TuiOptions {
                 router_url,
                 switch: options,
@@ -203,8 +218,9 @@ pub(super) fn execute(cli: Cli) -> u8 {
                 models_dir: config.models_dir.clone(),
                 opencode_provider: config.opencode_provider_name(),
                 hf_token: config.hf_token.clone(),
+                dummy,
             };
-            match tui::run(Arc::new(router), tui_options) {
+            match tui::run(Arc::clone(&backend), tui_options) {
                 Ok(()) => EXIT_OK,
                 Err(message) => {
                     eprintln!("TUI-Fehler: {message}");
@@ -212,9 +228,26 @@ pub(super) fn execute(cli: Cli) -> u8 {
                 }
             }
         }
-        Command::Config => unreachable!("config wird vor der API-Key-Auflösung behandelt"),
-        Command::Models { .. } | Command::Opencode { .. } => {
-            unreachable!("Dateibearbeitung wird vor der API-Key-Auflösung behandelt")
+        Command::Config | Command::Models { .. } | Command::Opencode { .. } => {
+            unreachable!("Konfigurationsbefehle werden vor dem Router-Zugriff behandelt")
+        }
+    }
+}
+
+/// Holt die Wechselsperre; im Dummy-Modus gibt es keine Sperre (`Ok(None)`).
+fn acquire_switch_lock(dummy: bool) -> Result<Option<SwitchLock>, u8> {
+    if dummy {
+        return Ok(None);
+    }
+    match SwitchLock::acquire() {
+        Ok(lock) => Ok(Some(lock)),
+        Err(LockError::Busy) => {
+            eprintln!("Ein eigener Modellwechsel läuft bereits; nichts geändert.");
+            Err(EXIT_SWITCH_IN_PROGRESS)
+        }
+        Err(LockError::Io(message)) => {
+            eprintln!("Konfigurationsfehler: {message}");
+            Err(EXIT_CONFIG)
         }
     }
 }

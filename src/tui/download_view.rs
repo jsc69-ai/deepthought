@@ -229,6 +229,13 @@ pub(super) fn download_content_lines(
 ) -> Vec<Line<'static>> {
     let download = &state.download;
     let mut lines: Vec<Line<'static>> = Vec::new();
+    if state.dummy {
+        lines.push(Line::from(Span::styled(
+            "Dummy-Modus: HuggingFace-Suche und Repository-Abfragen sind echt; der Download ist eine SIMULATION (keine Datei, keine Registrierung).",
+            Style::new().fg(Color::Yellow),
+        )));
+        lines.push(Line::from(""));
+    }
     match download.phase {
         DownloadUiPhase::SearchInput => {
             lines.push(Line::from(Span::styled(
@@ -546,8 +553,13 @@ pub(super) fn download_content_lines(
         }
         DownloadUiPhase::Finished => match &download.outcome {
             Some(Ok(outcome)) => {
+                let success_text = if state.dummy {
+                    "SIMULATION: Download erfolgreich simuliert (keine Datei, keine SHA256-Prüfung)."
+                } else {
+                    "Download erfolgreich und SHA256-verifiziert."
+                };
                 lines.push(Line::from(Span::styled(
-                    "Download erfolgreich und SHA256-verifiziert.",
+                    success_text,
                     Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
                 )));
                 lines.push(Line::from(format!(
@@ -566,9 +578,15 @@ pub(super) fn download_content_lines(
                     ))),
                     None => lines.push(Line::from("mmproj: keines")),
                 }
-                lines.push(Line::from(
-                    "Registrierung: models.ini und opencode.jsonc wurden formatwahrend aktualisiert.",
-                ));
+                if state.dummy {
+                    lines.push(Line::from(
+                        "SIMULATION: Registrierung nur angezeigt; models.ini und opencode.jsonc wurden nicht geändert.",
+                    ));
+                } else {
+                    lines.push(Line::from(
+                        "Registrierung: models.ini und opencode.jsonc wurden formatwahrend aktualisiert.",
+                    ));
+                }
                 lines.push(Line::from(Span::styled(
                     sanitize_cell(&outcome.router_hint),
                     Style::new().fg(Color::Yellow),
@@ -755,7 +773,11 @@ pub(super) fn draw_download_confirm_popup(frame: &mut Frame, area: Rect, state: 
     draw_dialog_popup(
         frame,
         popup,
-        "Download bestätigen",
+        if state.dummy {
+            "Download bestätigen (SIMULATION)"
+        } else {
+            "Download bestätigen"
+        },
         content,
         DOWNLOAD_CONFIRM_LABEL,
         DOWNLOAD_CANCEL_LABEL,
@@ -783,6 +805,7 @@ pub(super) fn draw_download_view(
             ("… LÄDT", Color::Yellow)
         }
         DownloadUiPhase::Confirming => ("● BESTÄTIGUNG", Color::Yellow),
+        DownloadUiPhase::Downloading if state.dummy => ("↓ SIMULATION", Color::Cyan),
         DownloadUiPhase::Downloading => ("↓ DOWNLOAD", Color::Cyan),
         DownloadUiPhase::Finished => match &download.outcome {
             Some(Ok(_)) => ("● FERTIG", Color::Green),
@@ -840,6 +863,7 @@ pub(super) fn draw_download_view(
         DownloadUiPhase::Finished => "Esc/Enter: Download-Ansicht schließen",
     };
     let phase_tag = match download.phase {
+        DownloadUiPhase::Downloading if state.dummy => " Simulation läuft ",
         DownloadUiPhase::Downloading => " Download läuft ",
         DownloadUiPhase::Finished => " Ergebnis ",
         DownloadUiPhase::Confirming => " Bestätigung ",
@@ -867,7 +891,11 @@ pub(super) fn draw_download_view(
     };
     let block = Block::bordered()
         .title(Span::styled(
-            " HuggingFace Modell-Download ",
+            if state.dummy {
+                " HuggingFace Modell-Download (SIMULATION) "
+            } else {
+                " HuggingFace Modell-Download "
+            },
             Style::new().fg(border_color).add_modifier(Modifier::BOLD),
         ))
         .border_style(Style::new().fg(border_color));

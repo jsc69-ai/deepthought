@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) struct TuiState {
     pub(super) models_dir: Option<PathBuf>,
+    pub(super) dummy: bool,
     pub(super) opencode_provider: String,
     pub(super) view: ActiveView,
     pub(super) download: DownloadState,
@@ -43,6 +44,7 @@ impl TuiState {
     pub(super) fn new() -> Self {
         Self {
             models_dir: None,
+            dummy: false,
             opencode_provider: hf::DEFAULT_OPENCODE_PROVIDER.to_owned(),
             view: ActiveView::Main,
             download: DownloadState::new(),

@@ -18,6 +18,10 @@ pub struct Cli {
     #[arg(long, global = true, default_value = DEFAULT_URL, value_name = "URL")]
     pub url: String,
 
+    /// Simulierter Router ohne Konfiguration, API-Key und Netzwerk (zum Ausprobieren)
+    #[arg(long, global = true)]
+    pub dummy: bool,
+
     /// Konfigurationsdatei (Standard: $XDG_CONFIG_HOME/deepthought/config.toml bzw. ~/.config/deepthought/config.toml)
     #[arg(long, global = true, value_name = "PFAD")]
     pub config: Option<PathBuf>,

@@ -14,6 +14,7 @@ where
     let mut state = TuiState::new();
     state.configure_files(options.models_ini.clone(), options.opencode_jsonc.clone());
     state.models_dir = options.models_dir.clone();
+    state.dummy = options.dummy;
     state.opencode_provider = options.opencode_provider.clone();
     let refresh_interval = options.refresh_interval.max(Duration::from_secs(1));
     let telemetry_interval = options.telemetry_interval.max(Duration::from_millis(100));
@@ -162,13 +163,18 @@ where
             UiAction::StartDownload(plan) => {
                 let seq = state.download.bump_seq();
                 let cancel = Arc::new(AtomicBool::new(false));
-                match spawn_hf_download(
-                    sender.clone(),
-                    seq,
-                    plan.clone(),
-                    cancel.clone(),
-                    options.hf_token.clone(),
-                ) {
+                let spawned = if options.dummy {
+                    spawn_simulated_download(sender.clone(), seq, plan.clone(), cancel.clone())
+                } else {
+                    spawn_hf_download(
+                        sender.clone(),
+                        seq,
+                        plan.clone(),
+                        cancel.clone(),
+                        options.hf_token.clone(),
+                    )
+                };
+                match spawned {
                     Ok(()) => {
                         state.download.plan = Some(plan);
                         state.download.phase = DownloadUiPhase::Downloading;

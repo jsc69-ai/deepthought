@@ -1392,3 +1392,67 @@ fn telemetry_with_multiple_active_models_reports_ambiguity_without_guessing() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].path, "/models");
 }
+
+// --- Dummy-Modus: kein Router, keine Konfiguration, kein API-Key ----------
+
+fn dummy_binary() -> Command {
+    // Bewusst ohne API-Key-Quelle und mit nicht vorhandener Konfiguration:
+    // der Dummy-Modus darf davon nichts lesen und nichts benötigen.
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_deepthought"));
+    cmd.env("XDG_CONFIG_HOME", empty_config_home())
+        .env_remove("LLAMA_API_KEY")
+        .stdin(Stdio::null());
+    cmd
+}
+
+#[test]
+fn dummy_status_lists_simulated_models_without_config_or_key() {
+    let output = dummy_binary()
+        .args(["--dummy", "status"])
+        .output()
+        .expect("deepthought starten");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(stdout.contains("dummy-qwen3-8b"), "{stdout}");
+    assert!(stdout.contains("dummy-llama-70b"), "{stdout}");
+}
+
+#[test]
+fn dummy_switch_to_alias_confirms_loaded_state() {
+    let output = dummy_binary()
+        .args(["--dummy", "switch", "qwen"])
+        .output()
+        .expect("deepthought starten");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(stdout.contains("dummy-qwen3-8b ist geladen"), "{stdout}");
+}
+
+#[test]
+fn dummy_unknown_model_exits_with_unknown_target_code() {
+    let output = dummy_binary()
+        .args(["--dummy", "switch", "gibt-es-nicht"])
+        .output()
+        .expect("deepthought starten");
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+}
+
+#[test]
+fn dummy_telemetry_runs_offline() {
+    let output = dummy_binary()
+        .args(["--dummy", "telemetry"])
+        .output()
+        .expect("deepthought starten");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+#[test]
+fn dummy_rejects_config_commands_without_reading_config() {
+    let output = dummy_binary()
+        .args(["--dummy", "config"])
+        .output()
+        .expect("deepthought starten");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--dummy"), "{stderr}");
+}

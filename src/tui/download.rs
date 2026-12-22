@@ -263,6 +263,22 @@ impl TuiState {
             };
             Some(file)
         };
+        if self.dummy {
+            // Simulation: keine Konfigurationspfade nötig, nichts wird gelesen oder geschrieben.
+            return Ok(DownloadPlan {
+                repo,
+                model_id,
+                display_name,
+                context_limit,
+                output_limit,
+                models_dir: PathBuf::from("/simulation/models"),
+                models_ini: PathBuf::from("/simulation/models.ini"),
+                opencode_jsonc: PathBuf::from("/simulation/opencode.jsonc"),
+                opencode_provider: self.opencode_provider.clone(),
+                files: quant.files,
+                mmproj,
+            });
+        }
         let models_dir = self
             .models_dir
             .as_ref()

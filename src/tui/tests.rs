@@ -2651,3 +2651,28 @@ fn delete_is_refused_for_loaded_models_and_works_via_button_click() {
     );
     assert!(state.delete_confirm.is_none());
 }
+
+#[test]
+fn dummy_download_confirms_and_starts_simulation_without_config() {
+    let mut state = TuiState::new();
+    state.dummy = true;
+    open_download_confirming(&mut state);
+    let UiAction::StartDownload(plan) = state.handle_key(key(KeyCode::Enter)) else {
+        panic!("Simulation sollte gestartet werden");
+    };
+    assert_eq!(plan.model_id, "model-Q4_K_M");
+    assert_eq!(plan.models_dir, PathBuf::from("/simulation/models"));
+    assert_eq!(plan.files.len(), 2);
+}
+
+#[test]
+fn dummy_plan_does_not_require_configured_paths() {
+    let mut state = TuiState::new();
+    state.dummy = true;
+    open_download_confirming(&mut state);
+    assert!(state.build_download_plan().is_ok());
+
+    let mut real = TuiState::new();
+    open_download_confirming(&mut real);
+    assert!(real.build_download_plan().is_err());
+}

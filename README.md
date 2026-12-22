@@ -160,6 +160,25 @@ deepthought config
 deepthought status
 ```
 
+### Dummy-Modus (zum Ausprobieren)
+
+`--dummy` startet ohne Konfigurationsdatei, ohne API-Key und ohne Netzwerk.
+Modelle, Lade-/Entladevorgänge und Telemetrie werden im Speicher simuliert
+(Ladevorgänge dauern etwa 1,5 s). Der Zustand gilt nur für den laufenden
+Prozess und wird nicht gespeichert. Die HuggingFace-Suche und das Abrufen der
+Repository-Dateiliste in der TUI sind echt (öffentlicher Zugriff ohne Token).
+Ein Download wird nur simuliert: Er zählt in etwa vier Sekunden auf 100 %,
+prüft nichts, schreibt keine Datei und ändert weder `models.ini` noch
+`opencode.jsonc`. Alle Meldungen kennzeichnen ihn als SIMULATION. `config`,
+`models` und `opencode` sind im Dummy-Modus nicht verfügbar. Die Host-Telemetrie
+(CPU/RAM aus `/proc`) bleibt echt.
+
+```bash
+cargo run -- --dummy status
+cargo run -- --dummy switch qwen
+cargo run -- --dummy tui
+```
+
 ### Konfigurationsdatei
 
 Die lokale Tool-Konfiguration ist eine TOML-Datei im Standardpfad oder unter

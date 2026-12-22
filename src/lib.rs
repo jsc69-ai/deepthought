@@ -1,6 +1,7 @@
 pub mod app;
 pub mod cli;
 pub mod config;
+pub mod dummy;
 mod edit;
 pub mod hf;
 pub mod lock;

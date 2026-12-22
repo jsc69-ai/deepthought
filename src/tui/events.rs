@@ -119,11 +119,17 @@ impl TuiState {
                         let model_id = outcome.model_id.clone();
                         let model_path = outcome.model_path.display().to_string();
                         self.download.outcome = Some(Ok(outcome));
-                        self.config.reload();
-                        self.sync_param_selections();
-                        self.notice = Some(Notice::success(format!(
-                            "Download verifiziert und registriert: {model_id} ({model_path}). Router ggf. neu starten oder neu laden."
-                        )));
+                        if self.dummy {
+                            self.notice = Some(Notice::success(format!(
+                                "SIMULATION: Download von {model_id} simuliert ({model_path}); keine Datei geschrieben, nichts registriert."
+                            )));
+                        } else {
+                            self.config.reload();
+                            self.sync_param_selections();
+                            self.notice = Some(Notice::success(format!(
+                                "Download verifiziert und registriert: {model_id} ({model_path}). Router ggf. neu starten oder neu laden."
+                            )));
+                        }
                     }
                     Err(error) => {
                         let text = error.to_string();

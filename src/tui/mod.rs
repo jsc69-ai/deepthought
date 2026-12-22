@@ -85,6 +85,8 @@ pub struct TuiOptions {
     /// Provider-Schlüssel in `opencode.jsonc` für neue Modelle.
     pub opencode_provider: String,
     pub hf_token: Option<String>,
+    /// Simulierter Router (`--dummy`): HuggingFace-Zugriffe sind dann deaktiviert.
+    pub dummy: bool,
 }
 
 impl fmt::Debug for TuiOptions {
@@ -99,6 +101,7 @@ impl fmt::Debug for TuiOptions {
             .field("models_dir", &self.models_dir)
             .field("opencode_provider", &self.opencode_provider)
             .field("hf_token", &self.hf_token.as_ref().map(|_| "<redacted>"))
+            .field("dummy", &self.dummy)
             .finish()
     }
 }
@@ -115,6 +118,7 @@ impl Default for TuiOptions {
             models_dir: None,
             opencode_provider: crate::hf::DEFAULT_OPENCODE_PROVIDER.to_owned(),
             hf_token: None,
+            dummy: false,
         }
     }
 }
@@ -159,6 +163,7 @@ mod input;
 mod layout;
 mod render;
 mod screen;
+mod simulation;
 mod state;
 mod telemetry_state;
 mod telemetry_view;
@@ -175,6 +180,7 @@ use self::download_view::*;
 use self::event_loop::*;
 use self::layout::*;
 use self::render::*;
+use self::simulation::*;
 use self::state::*;
 use self::telemetry_state::*;
 use self::telemetry_view::*;
