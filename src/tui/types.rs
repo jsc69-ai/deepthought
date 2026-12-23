@@ -78,6 +78,7 @@ pub(in crate::tui) enum UiAction {
     StartOperation(OperationKind, String),
     SaveConfig(ConfigEditDialog),
     StartDownload(DownloadPlan),
+    StartDelete(crate::remove::RemovalPlan),
     HfSearch {
         seq: u64,
         query: String,
@@ -112,6 +113,10 @@ pub(in crate::tui) enum WorkerEvent {
         kind: OperationKind,
         target: String,
         result: OperationResult,
+    },
+    DeleteFinished {
+        model_id: String,
+        result: Result<crate::remove::RemovalOutcome, crate::remove::RemovalError>,
     },
     HfSearch {
         seq: u64,

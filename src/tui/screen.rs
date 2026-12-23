@@ -95,7 +95,7 @@ pub(in crate::tui) fn draw(frame: &mut Frame, state: &mut TuiState, router_url: 
             "Terminal zu klein (benötigt mindestens {MIN_WIDTH}x{MIN_HEIGHT}, aktuell {}x{}).",
             area.width, area.height
         );
-        if state.active_operation.is_some() {
+        if state.input_blocked() {
             text.push_str(" Vorgang läuft; Terminal nicht schließen.");
         } else {
             text.push_str(" Bitte Fenster vergrößern; q beendet.");
@@ -114,7 +114,7 @@ impl TuiState {
             self.scrollbar_drag = None;
             return UiAction::None;
         }
-        if self.active_operation.is_some() {
+        if self.input_blocked() {
             return UiAction::None;
         }
         self.active_screen().handle_mouse(self, mouse)
@@ -127,7 +127,7 @@ impl TuiState {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let ctrl_c = ctrl && matches!(key.code, KeyCode::Char('c' | 'C'));
 
-        if self.active_operation.is_some() {
+        if self.input_blocked() {
             // Während eines laufenden Vorgangs nicht beenden und keine Eingaben annehmen.
             return UiAction::None;
         }

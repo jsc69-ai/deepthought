@@ -477,9 +477,20 @@ mit Auflistung (`models.ini`-Sektion, `opencode.jsonc`-Einträge, Ordner und
 Dateien mit Größe). Automatisiert geprüft (`src/remove.rs`, `src/tui/delete/tests.rs`):
 Ablehnung geladener Modelle, Einträge vor Dateien mit Rollback, Prüfung auf
 externe Änderungen, keine Löschung bei Links, Unterordnern, fremden Ordnern,
-losen Dateien oder von anderen Sektionen genutzten Dateien (dann nur Einträge).
+losen Dateien (dann nur Einträge) oder von anderen Sektionen genutzten Dateien,
+auch wenn diese über Links angegeben sind. Unmittelbar vor dem Löschen wird der
+Router erneut abgefragt.
 Live genutzt am 21.12.2026 (siehe oben). Der Router kennt das Modell bis zu
 seinem nächsten Neustart weiterhin.
+
+### Korrekturen vom 23.12.2026 (noch nicht live geprüft)
+
+Nach der Live-Nutzung geändert und automatisiert geprüft: erneute
+Zustandsprüfung und Wechselsperre beim Löschen, Erkennung geteilter Dateien über
+Links, mehrseitige HuggingFace-Dateilisten, Registrierung bereits fertiger
+Dateien beim erneuten Download sowie Abbruch bei hängender Verbindung. Die
+Dateiliste wurde zusätzlich lesend gegen das echte HuggingFace geprüft, das
+Löschen in der TUI mit `--simulation`. Am echten Router steht die Prüfung aus.
 
 ### Simulationsmodus (`--simulation`, ohne Router und Konfiguration)
 

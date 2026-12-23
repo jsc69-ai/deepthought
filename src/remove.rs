@@ -11,6 +11,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::app::{RouterBackend, Snapshot};
 use crate::edit::{read_text, write_text_preserving_format};
 use crate::hf;
 use crate::{models_ini, opencode};
@@ -146,6 +147,25 @@ fn inspect_model_dir(
     Ok(Some((candidate, files)))
 }
 
+/// Löst einen Pfad auf; fehlt die Datei selbst, wird ihr Ordner aufgelöst.
+fn resolved_path(path: &Path) -> Option<PathBuf> {
+    fs::canonicalize(path).ok().or_else(|| {
+        let parent = fs::canonicalize(path.parent()?).ok()?;
+        Some(parent.join(path.file_name()?))
+    })
+}
+
+/// Zeigt `value` in den Modellordner? `dir` ist aufgelöst, `value` stammt aus
+/// `models.ini` und kann über Links führen (etwa ein verlinktes `models_dir`).
+fn points_into(value: &str, dir: &Path) -> bool {
+    let path = Path::new(value);
+    path.is_absolute()
+        && resolved_path(path)
+            .as_deref()
+            .unwrap_or(path)
+            .starts_with(dir)
+}
+
 /// Baut und prüft den Löschplan. `active` ist wahr, wenn der Router das Modell
 /// geladen hat oder gerade lädt.
 pub fn plan_removal(
@@ -187,10 +207,9 @@ pub fn plan_removal(
         } else {
             None
         };
-        let inside = model_value.as_deref().is_none_or(|value| {
-            Path::new(value).starts_with(&dir)
-                || Path::new(value).starts_with(models_dir.join(model_id))
-        });
+        let inside = model_value
+            .as_deref()
+            .is_none_or(|value| points_into(value, &dir));
         if !inside {
             notes.push(format!(
                 "Der Eintrag verweist auf Dateien außerhalb von '{}'; es werden keine Dateien gelöscht.",
@@ -205,7 +224,7 @@ pub fn plan_removal(
                     continue;
                 }
                 if let Some(value) = &entry.value
-                    && Path::new(value).starts_with(&dir)
+                    && points_into(value, &dir)
                 {
                     return Err(format!(
                         "Dateien in '{}' werden auch von Sektion '{}' verwendet.",
@@ -237,6 +256,46 @@ pub fn plan_removal(
         files,
         notes,
     })
+}
+
+/// Lehnt ab, wenn das Modell aktiv ist oder der Zustand nicht sicher bekannt ist.
+fn ensure_inactive(snapshot: &Snapshot, model_id: &str) -> Result<(), RemovalError> {
+    const PHASE: &str = "Zustandsprüfung";
+    if snapshot.has_unknown_states() {
+        return Err(error(
+            PHASE,
+            "Router meldet unbekannte Modellzustände; nichts wurde gelöscht.",
+        ));
+    }
+    if snapshot
+        .model(model_id)
+        .is_some_and(|model| model.state.is_active())
+    {
+        return Err(error(
+            PHASE,
+            format!(
+                "Modell '{model_id}' ist inzwischen geladen oder wird geladen; bitte zuerst entladen, nichts wurde gelöscht."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Fragt den Router unmittelbar vor dem Löschen erneut ab und führt den Plan nur
+/// aus, wenn das Modell nachweislich nicht aktiv ist. Der Aufrufer hält dabei die
+/// Wechselsperre, damit kein eigener Wechsel dazwischenkommt.
+pub fn execute_removal_if_inactive<B: RouterBackend + ?Sized>(
+    backend: &B,
+    plan: &RemovalPlan,
+) -> Result<RemovalOutcome, RemovalError> {
+    let snapshot = backend.fetch_snapshot().map_err(|e| {
+        error(
+            "Zustandsprüfung",
+            format!("Router-Status nicht abrufbar ({e}); nichts wurde gelöscht."),
+        )
+    })?;
+    ensure_inactive(&snapshot, &plan.model_id)?;
+    execute_removal(plan)
 }
 
 /// Führt den Plan aus. Nach einem Fehler in der Eintragsphase bleibt
@@ -357,6 +416,7 @@ fn inspect_dir_again(dir: &Path) -> Result<Vec<RemovalFile>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{BackendError, ModelEntry, ModelState};
     use tempfile::TempDir;
 
     struct Setup {
@@ -468,6 +528,83 @@ mod tests {
         fs::write(&s.ini, shared).unwrap();
         let error = plan_removal("alpha", false, &s.models_dir, &s.ini, &s.json).unwrap_err();
         assert!(error.contains("'user'"));
+    }
+
+    #[test]
+    fn shared_files_are_found_through_linked_models_dir() {
+        let s = setup();
+        let link = s.models_dir.with_file_name("link");
+        std::os::unix::fs::symlink(&s.models_dir, &link).unwrap();
+        let through_link = |name: &str| link.join("alpha").join(name).display().to_string();
+
+        // Eigene Einträge über den Link zählen weiterhin zum Modellordner.
+        fs::write(
+            &s.ini,
+            format!("[alpha]\nmodel = {}\n", through_link("alpha.gguf")),
+        )
+        .unwrap();
+        let plan = plan_removal("alpha", false, &link, &s.ini, &s.json).unwrap();
+        assert_eq!(plan.files.len(), 2);
+
+        // Eine andere Sektion über den Link, auch wenn deren Datei fehlt.
+        for shared in ["mmproj.gguf", "fehlt.gguf"] {
+            fs::write(
+                &s.ini,
+                format!(
+                    "[alpha]\nmodel = {}\n[user]\nmmproj = {}\n",
+                    through_link("alpha.gguf"),
+                    through_link(shared)
+                ),
+            )
+            .unwrap();
+            let error = plan_removal("alpha", false, &link, &s.ini, &s.json).unwrap_err();
+            assert!(error.contains("'user'"), "{error}");
+        }
+    }
+
+    struct FixedStatus(Result<ModelState, BackendError>);
+
+    impl RouterBackend for FixedStatus {
+        fn fetch_snapshot(&self) -> Result<Snapshot, BackendError> {
+            self.0.clone().map(|state| {
+                Snapshot::new(vec![ModelEntry {
+                    id: "alpha".to_owned(),
+                    aliases: Vec::new(),
+                    state,
+                    failed: false,
+                    exit_code: None,
+                }])
+            })
+        }
+
+        fn load_model(&self, _model_id: &str) -> Result<(), BackendError> {
+            unreachable!("Löschen lädt nie")
+        }
+
+        fn unload_model(&self, _model_id: &str) -> Result<(), BackendError> {
+            unreachable!("Löschen entlädt nie")
+        }
+    }
+
+    #[test]
+    fn removal_rechecks_router_state_and_keeps_everything_unless_inactive() {
+        let s = setup();
+        let plan = plan_removal("alpha", false, &s.models_dir, &s.ini, &s.json).unwrap();
+        for status in [
+            Ok(ModelState::Loaded),
+            Ok(ModelState::Loading),
+            Ok(ModelState::Sleeping),
+            Ok(ModelState::Unknown("neu".to_owned())),
+            Err(BackendError::Timeout("test".to_owned())),
+        ] {
+            let error = execute_removal_if_inactive(&FixedStatus(status), &plan).unwrap_err();
+            assert_eq!(error.phase, "Zustandsprüfung");
+            assert!(error.message.contains("nichts wurde gelöscht"));
+            assert!(s.models_dir.join("alpha/alpha.gguf").exists());
+            assert_eq!(fs::read_to_string(&s.ini).unwrap(), plan.models_content);
+        }
+        execute_removal_if_inactive(&FixedStatus(Ok(ModelState::Unloaded)), &plan).unwrap();
+        assert!(!s.models_dir.join("alpha").exists());
     }
 
     #[cfg(unix)]

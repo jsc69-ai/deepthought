@@ -91,14 +91,10 @@ impl<H: HfHttp> HfClient<H> {
             .path_segments_mut()
             .map_err(|_| "HuggingFace-URL ungültig.".to_owned())?
             .extend(["api", "models", owner, name, "tree", "main"]);
-        tree_url
-            .query_pairs_mut()
-            .append_pair("recursive", "true")
-            .append_pair("expand", "true");
-        let tree_text =
-            self.get_text(tree_url.as_str(), &format!("Dateiliste von {repo}"), None)?;
-        let tree: Value = parse_json(&tree_text, "Dateiliste von HuggingFace")?;
-        let remote_files = parse_tree_files(&tree, &format!("Dateiliste von {repo}"))?;
+        tree_url.query_pairs_mut().append_pair("recursive", "true");
+        let context = format!("Dateiliste von {repo}");
+        let tree = self.fetch_tree(tree_url, &context)?;
+        let remote_files = parse_tree_files(&tree, &context)?;
 
         let mut info_url =
             Url::parse(HF_BASE).map_err(|_| "HuggingFace-URL ungültig.".to_owned())?;
@@ -119,6 +115,34 @@ impl<H: HfHttp> HfClient<H> {
             });
 
         group_repo_files(repo, remote_files, hf_context_length)
+    }
+
+    /// Lädt alle Seiten einer Dateiliste. Eine unvollständige Liste wird nie
+    /// zurückgegeben, sonst fehlten Quantisierungen oder Shards unbemerkt.
+    fn fetch_tree(&self, first: Url, context: &str) -> Result<Value, String> {
+        let mut entries = Vec::new();
+        let mut url = first;
+        for _ in 0..MAX_TREE_PAGES {
+            let response = self.send_follow(url.as_str(), None)?;
+            if response.status != 200 {
+                return Err(status_message(context, response.status));
+            }
+            let next = response.link.as_deref().and_then(next_page_link);
+            let text = read_text_limited(response, context, JSON_RESPONSE_LIMIT)?;
+            let Value::Array(page) = parse_json(&text, context)? else {
+                return Err(format!("{context}: erwartete Dateiliste."));
+            };
+            entries.extend(page);
+            let Some(next) = next else {
+                return Ok(Value::Array(entries));
+            };
+            url = url
+                .join(&next)
+                .ok()
+                .filter(is_huggingface_url)
+                .ok_or_else(|| format!("{context}: ungültiger Verweis auf die nächste Seite."))?;
+        }
+        Err(format!("{context}: zu viele Seiten."))
     }
 
     /// Ermittelt die Kontextlänge aus dem GGUF-Kopf mit HuggingFace- und
@@ -194,6 +218,17 @@ pub(super) fn is_huggingface_url(url: &Url) -> bool {
         && url.port_or_known_default() == Some(443)
         && url.username().is_empty()
         && url.password().is_none()
+}
+
+/// Ziel des Eintrags `rel="next"` aus einem `Link`-Header.
+pub(super) fn next_page_link(header: &str) -> Option<String> {
+    header.split(',').find_map(|entry| {
+        let (target, parameters) = entry.trim().strip_prefix('<')?.split_once('>')?;
+        parameters
+            .split(';')
+            .any(|parameter| matches!(parameter.trim(), "rel=\"next\"" | "rel=next"))
+            .then(|| target.to_owned())
+    })
 }
 
 pub(super) fn parse_json(text: &str, context: &str) -> Result<Value, String> {

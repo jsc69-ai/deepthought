@@ -1,6 +1,6 @@
 use super::*;
-use crate::simulation::SimulationSandbox;
-use crate::tui::tests::{entry, key, open_download_confirming, render, state_with};
+use crate::simulation::{SimulatedRouter, SimulationSandbox};
+use crate::tui::tests::{entry, key, open_download_confirming, render, run_delete, state_with};
 
 /// TUI in der Simulation, mit Beispieldateien wie beim Start mit `--simulation`.
 fn simulation_state() -> (TuiState, SimulationSandbox) {
@@ -58,7 +58,8 @@ fn delete_is_labelled_and_removes_sample_files() {
     let (mut state, sandbox) = simulation_state();
     state.handle_key(key(KeyCode::Char('x')));
     assert!(render(&mut state, 100, 30).contains("(SIMULATION)"));
-    state.handle_key(key(KeyCode::Char('y')));
+    let action = state.handle_key(key(KeyCode::Char('y')));
+    run_delete(&mut state, action, SimulatedRouter::new());
     let notice = state.notice.as_ref().expect("Meldung");
     assert!(notice.text.starts_with("SIMULATION"), "{}", notice.text);
     assert!(!sandbox.models_dir().join("sim-qwen3-8b").exists());

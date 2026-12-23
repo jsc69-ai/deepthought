@@ -11,6 +11,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use jsonc_parser::cst::CstInputValue;
@@ -32,6 +33,12 @@ const METADATA_LIMIT: u64 = 4 * 1024 * 1024;
 const DOWNLOAD_CHUNK: usize = 64 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_REDIRECTS: usize = 10;
+/// Obergrenze für die Seiten einer Dateiliste (je bis zu 1000 Einträge).
+const MAX_TREE_PAGES: usize = 50;
+/// So lange darf HuggingFace schweigen, bevor eine Verbindung als tot gilt.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Abstand, in dem ein wartender Download den Abbruchwunsch prüft.
+const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Standard-Provider in `opencode.jsonc`, unter dem neue Modelle registriert werden.
 pub const DEFAULT_OPENCODE_PROVIDER: &str = "DeepThought";
@@ -49,6 +56,7 @@ mod download;
 mod gguf;
 mod http;
 mod plan;
+mod reader;
 mod register;
 mod repo;
 mod types;
@@ -58,6 +66,7 @@ use self::download::*;
 use self::gguf::*;
 pub use self::http::*;
 pub use self::plan::*;
+use self::reader::*;
 pub use self::register::*;
 use self::repo::*;
 pub use self::types::*;

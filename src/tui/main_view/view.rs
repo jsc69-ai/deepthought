@@ -74,6 +74,8 @@ pub(in crate::tui) fn draw_main_view(
             OperationKind::Switch => "Wechsel läuft – bitte warten; Terminal nicht schließen.",
             OperationKind::Unload => "Entladen läuft – bitte warten; Terminal nicht schließen.",
         }
+    } else if state.deleting.is_some() {
+        "Löschen läuft – bitte warten; Terminal nicht schließen."
     } else if state.delete_confirm.is_some() {
         "Klick auf Schaltfläche oder y: Endgültig löschen   n/Esc: Abbrechen"
     } else if state.confirm.is_some() {
@@ -102,6 +104,8 @@ pub(in crate::tui) fn draw_main_view(
 
     if let Some(active) = &state.active_operation {
         draw_operation_popup(frame, area, active);
+    } else if let Some(model_id) = &state.deleting {
+        draw_deleting_popup(frame, area, model_id, state.mode);
     } else if let Some(plan) = &state.delete_confirm {
         draw_delete_popup(frame, area, plan, state.mode);
     } else if let Some(dialog) = &state.confirm {

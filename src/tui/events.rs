@@ -19,6 +19,9 @@ impl TuiState {
                 target,
                 result,
             } => self.finish_operation(kind, &target, result),
+            WorkerEvent::DeleteFinished { model_id, result } => {
+                self.finish_delete(&model_id, result)
+            }
             WorkerEvent::HfSearch { seq, result } => self.apply_hf_search(seq, result),
             WorkerEvent::HfRepo { seq, result } => self.apply_hf_repo(seq, result),
             WorkerEvent::HfPrepared { seq, result } => self.apply_hf_prepared(seq, result),

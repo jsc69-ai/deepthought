@@ -196,12 +196,13 @@ pub fn validate_config_contents(
     Ok(())
 }
 
+/// Prüft den Zielordner auf fremde Einträge. Bereits vollständige Dateien sind
+/// erlaubt (etwa nach gescheiterter Registrierung): Der Download übernimmt sie
+/// nur bei passender SHA256-Prüfsumme und überschreibt nie.
 pub(super) fn validate_target_directory(plan: &DownloadPlan) -> Result<(), String> {
     let target_dir = absolute_model_dir(plan);
-    let mut final_names = BTreeSet::new();
     let mut expected = BTreeSet::new();
     for file in plan.files.iter().chain(plan.mmproj.iter()) {
-        final_names.insert(file.file_name.clone());
         expected.insert(file.file_name.clone());
         expected.insert(format!("{}.part", file.file_name));
     }
@@ -227,7 +228,6 @@ pub(super) fn validate_target_directory(plan: &DownloadPlan) -> Result<(), Strin
             target_dir.display()
         )
     })?;
-    let mut present_final = BTreeSet::new();
     for entry in entries {
         let entry = entry.map_err(|error| {
             format!(
@@ -252,16 +252,6 @@ pub(super) fn validate_target_directory(plan: &DownloadPlan) -> Result<(), Strin
                 "Eintrag '{name}' im Zielordner ist keine reguläre Datei."
             ));
         }
-        if final_names.contains(&name) {
-            present_final.insert(name);
-        }
-    }
-    if present_final.len() == final_names.len() {
-        return Err(format!(
-            "Zielordner '{}' enthält bereits vollständige Dateien; Model-ID '{}' bitte ändern.",
-            target_dir.display(),
-            plan.model_id
-        ));
     }
     Ok(())
 }

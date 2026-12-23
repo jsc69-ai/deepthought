@@ -1,14 +1,39 @@
 //! Löschen eines Modells (Einträge in `models.ini`/`opencode.jsonc` und Dateien).
 
 use super::*;
-use crate::remove::{self, RemovalPlan};
+use crate::remove::{self, RemovalError, RemovalOutcome, RemovalPlan};
 
 pub(super) const DELETE_CONFIRM_LABEL: &str = "y: Löschen";
 pub(super) const DELETE_CANCEL_LABEL: &str = "n/Esc: Abbrechen";
 
+/// Löscht im Hintergrund. Die Wechselsperre gilt bis zum Ende, damit zwischen
+/// Zustandsprüfung und Löschen kein eigener Wechsel das Modell lädt.
+pub(super) fn spawn_delete<B>(
+    backend: Arc<B>,
+    sender: Sender<WorkerEvent>,
+    plan: RemovalPlan,
+    lock: Option<SwitchLock>,
+) -> Result<(), String>
+where
+    B: RouterBackend + Send + Sync + 'static,
+{
+    spawn_worker("delete", "Löschen", move || {
+        let _lock = lock;
+        let result = remove::execute_removal_if_inactive(&*backend, &plan);
+        let _ = sender.send(WorkerEvent::DeleteFinished {
+            model_id: plan.model_id,
+            result,
+        });
+    })
+}
+
 impl TuiState {
     /// Baut den Löschplan für das ausgewählte Modell und öffnet den Dialog.
     pub(super) fn request_delete(&mut self) {
+        if self.status_error.is_some() {
+            self.set_notice_error("Status ist unbekannt; bitte zuerst aktualisieren (r).");
+            return;
+        }
         let Some(model) = self.selected_model().cloned() else {
             self.set_notice_error("Kein Modell ausgewählt.".to_owned());
             return;
@@ -41,20 +66,33 @@ impl TuiState {
         }
         // Bewusst nicht Enter: Löschen darf nicht die Standardtaste sein.
         if matches!(key.code, KeyCode::Char('y' | 'Y')) {
-            self.confirm_delete();
+            return self.confirm_delete();
         }
         UiAction::None
     }
 
-    pub(super) fn confirm_delete(&mut self) {
-        let Some(plan) = self.delete_confirm.take() else {
-            return;
-        };
-        match remove::execute_removal(&plan) {
+    fn confirm_delete(&mut self) -> UiAction {
+        self.delete_confirm
+            .take()
+            .map_or(UiAction::None, UiAction::StartDelete)
+    }
+
+    pub(super) fn begin_delete(&mut self, model_id: String) {
+        self.notice = None;
+        self.deleting = Some(model_id);
+    }
+
+    pub(super) fn finish_delete(
+        &mut self,
+        model_id: &str,
+        result: Result<RemovalOutcome, RemovalError>,
+    ) {
+        self.deleting = None;
+        match result {
             Ok(outcome) => {
                 self.config.reload();
                 self.sync_param_selections();
-                let mut parts = vec![format!("Modell '{}' entfernt", plan.model_id)];
+                let mut parts = vec![format!("Modell '{model_id}' entfernt")];
                 if outcome.removed_ini_section {
                     parts.push("models.ini-Eintrag".to_owned());
                 }
@@ -93,20 +131,24 @@ impl TuiState {
         }
     }
 
-    /// Klick auf Dialogschaltflächen; liefert `true`, wenn der Dialog offen war.
-    pub(super) fn handle_delete_click(&mut self, column: u16, row: u16, area: Rect) -> bool {
-        let Some(plan) = &self.delete_confirm else {
-            return false;
-        };
+    /// Klick auf Dialogschaltflächen; `None`, wenn der Dialog nicht offen ist.
+    pub(super) fn handle_delete_click(
+        &mut self,
+        column: u16,
+        row: u16,
+        area: Rect,
+    ) -> Option<UiAction> {
+        let plan = self.delete_confirm.as_ref()?;
         let popup = delete_popup_area(area, plan);
         let (confirm, cancel) =
             popup_button_rects(popup, DELETE_CONFIRM_LABEL, DELETE_CANCEL_LABEL);
         if rect_contains(confirm, column, row) {
-            self.confirm_delete();
-        } else if rect_contains(cancel, column, row) {
+            return Some(self.confirm_delete());
+        }
+        if rect_contains(cancel, column, row) {
             self.delete_confirm = None;
         }
-        true
+        Some(UiAction::None)
     }
 }
 
@@ -196,6 +238,23 @@ pub(super) fn draw_delete_popup(frame: &mut Frame, area: Rect, plan: &RemovalPla
         delete_popup_lines(plan),
         DELETE_CONFIRM_LABEL,
         DELETE_CANCEL_LABEL,
+    );
+}
+
+pub(super) fn draw_deleting_popup(frame: &mut Frame, area: Rect, model_id: &str, mode: RunMode) {
+    let popup = popup_area(area, 5);
+    let lines = vec![
+        labeled_line("Löschen läuft: ", sanitize_cell(model_id), theme::bold()),
+        Line::from("Zustand wird geprüft, danach wird gelöscht."),
+        Line::from("Bitte warten; Terminal nicht schließen."),
+    ];
+    let block = Block::bordered()
+        .title(format!(" {} ", mode.title("Löschen")))
+        .border_style(theme::accent());
+    frame.render_widget(Clear, popup);
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: true }).block(block),
+        popup,
     );
 }
 

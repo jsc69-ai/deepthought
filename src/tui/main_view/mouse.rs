@@ -32,8 +32,8 @@ impl TuiState {
         if self.edit.is_some() {
             return self.handle_edit_click(column, row, area);
         }
-        if self.handle_delete_click(column, row, area) {
-            return UiAction::None;
+        if let Some(action) = self.handle_delete_click(column, row, area) {
+            return action;
         }
         if self.config_confirm.is_some() {
             return self.handle_config_confirm_click(column, row, area);

@@ -1,6 +1,7 @@
 //! Terminal-Ereignisschleife: zeichnen, auf Eingaben warten, Aktionen ausführen.
 
 use super::*;
+use crate::remove::RemovalPlan;
 
 pub(super) fn run_loop<B>(
     terminal: &mut DefaultTerminal,
@@ -111,7 +112,7 @@ where
 
     /// Wie lange höchstens auf eine Eingabe gewartet wird.
     fn poll_timeout(&self, state: &TuiState) -> Duration {
-        if state.active_operation.is_some()
+        if state.input_blocked()
             || state.refreshing
             || state.telemetry_refreshing
             || state.download_worker_active()
@@ -167,6 +168,7 @@ where
             UiAction::TelemetryRefresh => self.refresh_telemetry(state),
             UiAction::StartOperation(kind, target) => self.start_operation(state, kind, target),
             UiAction::SaveConfig(edit) => state.save_config_edit(edit),
+            UiAction::StartDelete(plan) => self.start_delete(state, plan),
             UiAction::StartDownload(plan) => self.start_download(state, plan),
             UiAction::HfSearch { seq, query } => {
                 if let Err(message) = spawn_hf_search(
@@ -211,17 +213,37 @@ where
         }
     }
 
+    /// Holt die Wechselsperre der Betriebsart; `Err` enthält den Hinweistext.
+    fn acquire_lock(&self) -> Result<Option<SwitchLock>, String> {
+        self.options
+            .mode
+            .acquire_switch_lock()
+            .map_err(|error| match error {
+                LockError::Busy => {
+                    "Ein eigener Modellwechsel läuft bereits; nichts geändert.".to_owned()
+                }
+                LockError::Io(message) => {
+                    format!("Wechselsperre konnte nicht angelegt werden: {message}")
+                }
+            })
+    }
+
+    fn start_delete(&self, state: &mut TuiState, plan: RemovalPlan) {
+        let model_id = plan.model_id.clone();
+        let spawned = self.acquire_lock().and_then(|lock| {
+            spawn_delete(Arc::clone(&self.backend), self.sender.clone(), plan, lock)
+        });
+        match spawned {
+            Ok(()) => state.begin_delete(model_id),
+            Err(message) => state.set_notice_error(message),
+        }
+    }
+
     fn start_operation(&self, state: &mut TuiState, kind: OperationKind, target: String) {
-        let lock = match self.options.mode.acquire_switch_lock() {
+        let lock = match self.acquire_lock() {
             Ok(lock) => lock,
-            Err(LockError::Busy) => {
-                state.set_notice_error("Ein eigener Modellwechsel läuft bereits; nichts geändert.");
-                return;
-            }
-            Err(LockError::Io(message)) => {
-                state.set_notice_error(format!(
-                    "Wechselsperre konnte nicht angelegt werden: {message}"
-                ));
+            Err(message) => {
+                state.set_notice_error(message);
                 return;
             }
         };

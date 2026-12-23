@@ -176,6 +176,24 @@ impl TelemetryBackend for ScriptedBackend {
     }
 }
 
+/// Führt eine Löschaktion wie die Ereignisschleife aus und übernimmt das Ergebnis.
+pub(super) fn run_delete<B>(state: &mut TuiState, action: UiAction, backend: B)
+where
+    B: RouterBackend + Send + Sync + 'static,
+{
+    let UiAction::StartDelete(plan) = action else {
+        panic!("Löschen sollte gestartet werden, war {action:?}");
+    };
+    let (sender, receiver) = mpsc::channel();
+    let model_id = plan.model_id.clone();
+    spawn_delete(Arc::new(backend), sender, plan, None).expect("Worker starten");
+    state.begin_delete(model_id);
+    let event = receiver
+        .recv_timeout(Duration::from_secs(10))
+        .expect("Ergebnis des Löschens");
+    state.handle_worker_event(event);
+}
+
 pub(super) fn download_repo_summary() -> RepoSummary {
     RepoSummary {
         id: "owner/model".to_owned(),

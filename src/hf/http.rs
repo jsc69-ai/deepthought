@@ -25,6 +25,8 @@ pub struct HfResponse {
     pub content_length: Option<u64>,
     pub content_range: Option<String>,
     pub location: Option<String>,
+    /// `Link`-Header; HuggingFace verweist damit auf weitere Seiten einer Liste.
+    pub link: Option<String>,
     pub body: Box<dyn Read + Send>,
 }
 
@@ -35,6 +37,7 @@ impl std::fmt::Debug for HfResponse {
             .field("content_length", &self.content_length)
             .field("content_range", &self.content_range)
             .field("location", &self.location)
+            .field("link", &self.link)
             .finish_non_exhaustive()
     }
 }
@@ -54,10 +57,16 @@ pub struct RealHfHttp {
 
 impl RealHfHttp {
     pub fn new() -> Result<Self, String> {
+        Self::with_idle_timeout(IDLE_TIMEOUT)
+    }
+
+    /// `idle` begrenzt beim blockierenden Client das Warten auf die Antwort und
+    /// jeden einzelnen Lesevorgang, nicht die Gesamtdauer eines Downloads.
+    pub(super) fn with_idle_timeout(idle: Duration) -> Result<Self, String> {
         let client = Client::builder()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(3600))
+            .timeout(idle)
             .build()
             .map_err(|error| format!("HTTP-Client für HuggingFace nicht verfügbar: {error}"))?;
         Ok(Self { client })
@@ -88,11 +97,13 @@ impl HfHttp for RealHfHttp {
         let content_length = response.content_length();
         let content_range = header_text(&response, "content-range");
         let location = header_text(&response, "location");
+        let link = header_text(&response, "link");
         Ok(HfResponse {
             status,
             content_length,
             content_range,
             location,
+            link,
             body: Box::new(response),
         })
     }

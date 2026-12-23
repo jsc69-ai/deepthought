@@ -191,6 +191,12 @@ impl<H: HfHttp> HfClient<H> {
                         ),
                     ));
                 }
+                emit_progress(
+                    progress,
+                    &mut last_emit,
+                    make_progress(Phase::Verifying, file.size),
+                    true,
+                );
                 let hash = finish_hash(&final_path, cancel)
                     .map_err(|message| DownloadError::new(Phase::Verifying, message))?;
                 let actual = match hash {
@@ -252,7 +258,7 @@ impl<H: HfHttp> HfClient<H> {
                 let url = resolve_download_url(&plan.repo, &file.path)
                     .map_err(|message| DownloadError::new(Phase::Downloading, message))?;
                 let range = (part_len > 0).then(|| format!("bytes={part_len}-"));
-                let mut response = self
+                let response = self
                     .send_follow(url.as_str(), range)
                     .map_err(|message| DownloadError::new(Phase::Downloading, message))?;
                 let context = format!("Download von '{}'", file.file_name);
@@ -316,16 +322,22 @@ impl<H: HfHttp> HfClient<H> {
                 })?;
 
                 let mut file_done = part_len;
-                let mut buffer = vec![0u8; DOWNLOAD_CHUNK];
+                let body = BodyReader::spawn(response.body).map_err(|error| {
+                    DownloadError::new(
+                        Phase::Downloading,
+                        format!("Download konnte nicht gestartet werden: {error}"),
+                    )
+                })?;
                 loop {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err(DownloadError::new(
-                            Phase::Downloading,
-                            DOWNLOAD_CANCELLED_MESSAGE,
-                        ));
-                    }
-                    let read = match response.body.read(&mut buffer) {
-                        Ok(read) => read,
+                    let data = match body.next(cancel) {
+                        Ok(BodyChunk::Data(data)) => data,
+                        Ok(BodyChunk::End) => break,
+                        Ok(BodyChunk::Cancelled) => {
+                            return Err(DownloadError::new(
+                                Phase::Downloading,
+                                DOWNLOAD_CANCELLED_MESSAGE,
+                            ));
+                        }
                         Err(error) => {
                             return Err(DownloadError::new(
                                 Phase::Downloading,
@@ -336,10 +348,7 @@ impl<H: HfHttp> HfClient<H> {
                             ));
                         }
                     };
-                    if read == 0 {
-                        break;
-                    }
-                    if file_done.saturating_add(read as u64) > file.size {
+                    if file_done.saturating_add(data.len() as u64) > file.size {
                         return Err(DownloadError::new(
                             Phase::Downloading,
                             format!(
@@ -348,7 +357,7 @@ impl<H: HfHttp> HfClient<H> {
                             ),
                         ));
                     }
-                    if let Err(error) = part_file.write_all(&buffer[..read]) {
+                    if let Err(error) = part_file.write_all(&data) {
                         return Err(DownloadError::new(
                             Phase::Downloading,
                             format!(
@@ -357,7 +366,7 @@ impl<H: HfHttp> HfClient<H> {
                             ),
                         ));
                     }
-                    file_done += read as u64;
+                    file_done += data.len() as u64;
                     emit_progress(
                         progress,
                         &mut last_emit,
@@ -473,7 +482,7 @@ impl<H: HfHttp> HfClient<H> {
         if fresh_models != models_content || fresh_opencode != opencode_content {
             return Err(DownloadError::new(
                 Phase::Registering,
-                "models.ini oder opencode.jsonc wurde während des Downloads extern geändert; nichts geschrieben, Dateien bleiben heruntergeladen.",
+                "models.ini oder opencode.jsonc wurde während des Downloads extern geändert; nichts geschrieben. Die Dateien bleiben erhalten: Download mit derselben Model-ID erneut starten, sie werden dann nur geprüft und registriert.",
             ));
         }
         validate_config_contents(plan, &fresh_models, &fresh_opencode)
@@ -517,7 +526,7 @@ impl<H: HfHttp> HfClient<H> {
             return Err(DownloadError::new(
                 Phase::Registering,
                 format!(
-                    "opencode.jsonc konnte nicht geschrieben werden: {error}; {rollback_text}; heruntergeladene Dateien bleiben erhalten."
+                    "opencode.jsonc konnte nicht geschrieben werden: {error}; {rollback_text}; heruntergeladene Dateien bleiben erhalten und werden bei erneutem Download mit derselben Model-ID wiederverwendet."
                 ),
             ));
         }

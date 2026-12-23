@@ -66,6 +66,7 @@ fn response(status: u16, body: Vec<u8>) -> HfResponse {
         content_length: Some(body.len() as u64),
         content_range: None,
         location: None,
+        link: None,
         body: Box::new(Cursor::new(body)),
     }
 }
@@ -76,6 +77,7 @@ fn range_response(status: u16, content_range: Option<&str>, body: Vec<u8>) -> Hf
         content_length: Some(body.len() as u64),
         content_range: content_range.map(str::to_owned),
         location: None,
+        link: None,
         body: Box::new(Cursor::new(body)),
     }
 }
@@ -86,6 +88,7 @@ fn redirect(status: u16, location: &str) -> HfResponse {
         content_length: Some(0),
         content_range: None,
         location: Some(location.to_owned()),
+        link: None,
         body: Box::new(Cursor::new(Vec::new())),
     }
 }
@@ -362,7 +365,8 @@ fn list_repo_groups_shards_excludes_mmproj_and_reads_lfs_checksums() {
     assert_eq!(tree_url.path(), "/api/models/owner/repo/tree/main");
     let pairs: std::collections::BTreeMap<_, _> = tree_url.query_pairs().into_owned().collect();
     assert_eq!(pairs.get("recursive").map(String::as_str), Some("true"));
-    assert_eq!(pairs.get("expand").map(String::as_str), Some("true"));
+    // Mit `expand` liefert HuggingFace nur 50 statt 1000 Einträge je Seite.
+    assert!(!pairs.contains_key("expand"));
     assert_eq!(
         Url::parse(&state.requests[1].url).unwrap().path(),
         "/api/models/owner/repo"
@@ -658,7 +662,7 @@ fn model_id_derivation_and_validation() {
 const PROVIDER_ONLY: &str = r#"{"provider":{"llama":{}}}"#;
 
 #[test]
-fn plan_validation_rejects_duplicates_unsafe_values_and_complete_targets() {
+fn plan_validation_rejects_duplicates_and_unsafe_values() {
     let missing_provider = {
         let directory = TempDir::new().unwrap();
         let plan = plan_with_files(&directory, vec![remote("model.gguf", b"x")], None);
@@ -724,8 +728,8 @@ fn plan_validation_rejects_duplicates_unsafe_values_and_complete_targets() {
     let target = absolute_model_dir(&plan);
     fs::create_dir_all(&target).unwrap();
     fs::write(target.join("model.gguf"), bytes).unwrap();
-    let error = validate_download_plan(&plan, "", PROVIDER_ONLY).unwrap_err();
-    assert!(error.contains("vollständige Dateien"));
+    validate_download_plan(&plan, "", PROVIDER_ONLY)
+        .expect("vollständige Dateien werden beim Download geprüft und übernommen");
 
     fs::remove_file(target.join("model.gguf")).unwrap();
     fs::write(target.join("fremd.txt"), b"x").unwrap();
@@ -1118,6 +1122,20 @@ fn external_config_change_aborts_registration_without_overwriting() {
             .join("synthetic-model.gguf")
             .exists()
     );
+
+    // Ein neuer Versuch registriert die fertige Datei, ohne sie erneut zu laden.
+    let (http, state) = fake_http(Vec::new());
+    HfClient::new(http, None)
+        .download_model(&plan, &cancel, &mut |_| {})
+        .expect("fertige Datei wird geprüft und registriert");
+    assert!(state.lock().unwrap().requests.is_empty());
+    let registered = fs::read_to_string(&opencode_path).unwrap();
+    assert!(registered.contains("extern geändert") && registered.contains("synthetic-model"));
+    assert!(
+        fs::read_to_string(&models_path)
+            .unwrap()
+            .contains("[synthetic-model]")
+    );
 }
 
 #[test]
@@ -1175,4 +1193,137 @@ fn provider_resolves_under_providers_or_provider_and_never_creates_one() {
         registration_pointer("/providers/DeepThought", "a/b"),
         "/providers/DeepThought/models/a~1b"
     );
+}
+
+fn tree_page(range: std::ops::Range<u32>, link: Option<&str>) -> HfResponse {
+    let entries: Vec<Value> = range
+        .map(|index| {
+            json!({
+                "type": "file",
+                "path": format!("Q4/model-Q4-{index:05}-of-00003.gguf"),
+                "size": 10,
+                "lfs": { "oid": "a".repeat(64) }
+            })
+        })
+        .collect();
+    HfResponse {
+        link: link.map(str::to_owned),
+        ..response(200, serde_json::to_vec(&entries).unwrap())
+    }
+}
+
+#[test]
+fn list_repo_follows_all_pages_and_rejects_foreign_page_links() {
+    let next = "https://huggingface.co/api/models/owner/repo/tree/main?recursive=true&cursor=abc";
+    let (http, state) = fake_http(vec![
+        Ok(tree_page(1..3, Some(&format!("<{next}>; rel=\"next\"")))),
+        Ok(tree_page(3..4, None)),
+        Ok(response(200, b"{}".to_vec())),
+    ]);
+    let files = HfClient::new(http, Some("synthetisches-token".to_owned()))
+        .list_repo("owner/repo")
+        .expect("alle Seiten");
+    assert_eq!(files.quantizations.len(), 1);
+    assert_eq!(files.quantizations[0].shards, 3);
+    assert_eq!(state.lock().unwrap().requests[1].url, next);
+
+    for foreign in [
+        "https://example.org/api?cursor=abc",
+        "http://huggingface.co/x",
+    ] {
+        let (http, state) = fake_http(vec![Ok(tree_page(
+            1..4,
+            Some(&format!("<{foreign}>; rel=\"next\"")),
+        ))]);
+        let error = HfClient::new(http, Some("synthetisches-token".to_owned()))
+            .list_repo("owner/repo")
+            .unwrap_err();
+        assert!(error.contains("nächste Seite"), "{error}");
+        assert_eq!(state.lock().unwrap().requests.len(), 1);
+    }
+    assert_eq!(next_page_link("<https://a/b>; rel=\"prev\""), None);
+}
+
+/// Liefert einen Anfang und blockiert dann, bis der Test endet.
+struct StalledBody {
+    head: Option<Vec<u8>>,
+    release: mpsc::Receiver<()>,
+}
+
+impl Read for StalledBody {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(head) = self.head.take() {
+            buffer[..head.len()].copy_from_slice(&head);
+            return Ok(head.len());
+        }
+        let _ = self.release.recv();
+        Ok(0)
+    }
+}
+
+#[test]
+fn cancel_works_while_the_connection_stalls_and_keeps_the_part_file() {
+    let directory = TempDir::new().unwrap();
+    write_registration_files(&directory);
+    let plan = plan_with_files(
+        &directory,
+        vec![remote("synthetic-model.gguf", b"anfang-und-rest")],
+        None,
+    );
+    let (_release, blocked) = mpsc::channel();
+    let (http, _) = fake_http(vec![Ok(HfResponse {
+        body: Box::new(StalledBody {
+            head: Some(b"anfang".to_vec()),
+            release: blocked,
+        }),
+        ..response(200, Vec::new())
+    })]);
+    let part = absolute_model_dir(&plan).join("synthetic-model.gguf.part");
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (sender, finished) = mpsc::channel();
+    let worker_cancel = Arc::clone(&cancel);
+    std::thread::spawn(move || {
+        let result = HfClient::new(http, None).download_model(&plan, &worker_cancel, &mut |_| {});
+        let _ = sender.send(result);
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fs::read(&part).unwrap_or_default() != b"anfang" {
+        assert!(Instant::now() < deadline, "Anfang sollte geschrieben sein");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cancel.store(true, Ordering::Relaxed);
+    let error = finished
+        .recv_timeout(Duration::from_secs(5))
+        .expect("Abbruch trotz hängender Verbindung")
+        .unwrap_err();
+    assert!(error.message.contains("abgebrochen"));
+    assert_eq!(fs::read(&part).unwrap(), b"anfang");
+}
+
+#[test]
+fn silent_connection_ends_with_an_error_instead_of_hanging() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/datei", listener.local_addr().unwrap());
+    let (release, blocked) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.read(&mut [0u8; 1024]);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc")
+            .unwrap();
+        let _ = blocked.recv();
+    });
+    let http = RealHfHttp::with_idle_timeout(Duration::from_millis(300)).unwrap();
+    let mut response = http
+        .send(&HfRequest {
+            url,
+            bearer: None,
+            range: None,
+        })
+        .unwrap();
+    let mut data = Vec::new();
+    assert!(response.body.read_to_end(&mut data).is_err());
+    assert_eq!(data, b"abc");
+    drop(release);
+    server.join().unwrap();
 }

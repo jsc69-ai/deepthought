@@ -518,8 +518,7 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
      Ausgabelimit (Standard `4096`) und optionaler `mmproj`; er zeigt die
      geplanten Einträge für `models.ini` und `opencode.jsonc` als Vorschau.
      Model-ID, Dateinamen und Zielordner werden auf Sicherheit geprüft;
-     bestehende Sektionen/Einträge sowie vollständige Zielordner werden
-     abgelehnt.
+     bestehende Sektionen/Einträge werden abgelehnt.
   4. Nach Bestätigung lädt der Hintergrund-Worker alle Shards und optional
      `mmproj` nach `<models_dir>/<Model-ID>/<Dateiname>` (flach im
      Modellordner). Repository-Dateien dürfen in sicheren Unterordnern liegen
@@ -530,7 +529,11 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
      wird gegen die von HuggingFace gemeldete SHA256-Prüfsumme geprüft und erst
      dann atomar zum endgültigen Namen umbenannt. Vorhandene endgültige Dateien
      werden nur nach erfolgreicher Prüfsummenprüfung wiederverwendet, sonst
-     abgelehnt. Der Token wird nur an `https://huggingface.co` gesendet, nie an
+     abgelehnt. Scheitert nur die Registrierung (etwa wegen einer externen
+     Änderung), genügt ein erneuter Download mit derselben Model-ID: Die fertigen
+     Dateien werden geprüft und registriert, nicht neu geladen. Schweigt die
+     Verbindung 60 s, endet der Download mit einem Fehler; ein Abbruch wirkt
+     während der Übertragung auch bei hängender Verbindung sofort. Der Token wird nur an `https://huggingface.co` gesendet, nie an
      Weiterleitungsziele oder andere Hosts.
   5. Erst nach erfolgreicher Prüfung aller Dateien und erneuter Prüfung auf
      externe Änderungen werden `models.ini` (`[<ID>]`, `model = <absoluter
@@ -615,7 +618,11 @@ Im Hauptfenster löscht `x` oder `Entf` (oder die Schaltfläche „Löschen (x)�
 ausgewählte Modell nach Bestätigung mit `y` oder Klick (bewusst nicht mit Enter): Sektion in `models.ini`, Einträge in
 `opencode.jsonc` (`/providers/*/models/<ID>` bzw. `/provider/*/models/<ID>`) und
 die Dateien im Ordner `<models_dir>/<ID>/`. Geladene oder ladende Modelle werden
-abgelehnt (zuerst entladen). Dateien außerhalb dieses Ordners (etwa lose in
+abgelehnt (zuerst entladen). Nach der Bestätigung fragt DeepThought den Router
+unmittelbar vor dem Löschen erneut ab und hält dabei die Wechselsperre; ist das
+Modell inzwischen aktiv oder der Zustand unbekannt, wird nichts gelöscht. Nutzt
+eine andere Sektion Dateien aus dem Ordner (auch über Links), wird das Löschen
+abgelehnt. Dateien außerhalb dieses Ordners (etwa lose in
 `models_dir`) bleiben erhalten, dann werden nur die Einträge entfernt. Der Router
 kennt das Modell bis zu seinem nächsten Neustart weiterhin.
 
@@ -670,7 +677,8 @@ und benötigen keine Zugangsdaten:
   Shard-Gruppierung, `mmproj`-Trennung und GGUF-Kopf-Parsing; Token wird nur an
   `https://huggingface.co` gesendet und bei Redirects entfernt; Range-Resume,
   Status-`200`-Neustart, SHA256-Prüfung/Wiederverwendung/Abweichung,
-  Abbruch mit erhaltenem `.part`, Ablehnung doppelter/unsicherer Ziele,
+  Abbruch mit erhaltenem `.part` auch bei hängender Verbindung, mehrseitige
+  Dateilisten, erneute Registrierung fertiger Dateien, Ablehnung doppelter/unsicherer Ziele,
   externe Konfigurationsänderung und formatwahrende Registrierung in
   synthetischen `models.ini`-/`opencode.jsonc`-Dateien.
 - TUI-Tests in `src/tui/download/tests.rs` für die Download-Ansicht (Suche, Repository-Auswahl,

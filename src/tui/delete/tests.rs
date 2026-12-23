@@ -56,8 +56,13 @@ fn delete_dialog_lists_targets_and_confirm_removes_entries_and_files() {
     // Enter löscht nicht; der Dialog bleibt offen.
     assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
     assert!(state.delete_confirm.is_some());
-    assert_eq!(state.handle_key(key(KeyCode::Char('y'))), UiAction::None);
+    let action = state.handle_key(key(KeyCode::Char('y')));
     assert!(state.delete_confirm.is_none());
+    let backend = ScriptedBackend::new(vec![Snapshot::new(vec![entry(
+        "gone",
+        ModelState::Unloaded,
+    )])]);
+    run_delete(&mut state, action, backend);
     assert!(!directory.path().join("models/gone").exists());
     let ini = fs::read_to_string(directory.path().join("models/models.ini")).unwrap();
     assert!(ini.contains("[keep]") && !ini.contains("[gone]"));
@@ -103,4 +108,38 @@ fn delete_is_refused_for_loaded_models_and_works_via_button_click() {
         UiAction::None
     );
     assert!(state.delete_confirm.is_none());
+}
+
+#[test]
+fn delete_is_refused_if_the_model_was_loaded_while_the_dialog_was_open() {
+    let (mut state, directory) = delete_fixture(ModelState::Unloaded);
+    state.handle_key(key(KeyCode::Char('x')));
+    let action = state.handle_key(key(KeyCode::Char('y')));
+    let backend =
+        ScriptedBackend::new(vec![Snapshot::new(vec![entry("gone", ModelState::Loaded)])]);
+    run_delete(&mut state, action, backend);
+    let notice = state.notice.as_ref().expect("Meldung");
+    assert_eq!(notice.kind, NoticeKind::Error);
+    assert!(
+        notice.text.contains("inzwischen geladen"),
+        "{}",
+        notice.text
+    );
+    assert!(directory.path().join("models/gone/gone.gguf").exists());
+}
+
+#[test]
+fn delete_needs_a_known_status_and_blocks_input_while_running() {
+    let (mut state, _directory) = delete_fixture(ModelState::Unloaded);
+    state.status_error = Some("test".to_owned());
+    state.handle_key(key(KeyCode::Char('x')));
+    assert!(state.delete_confirm.is_none());
+    let notice = state.notice.as_ref().expect("Meldung");
+    assert!(notice.text.contains("Status ist unbekannt"));
+
+    state.status_error = None;
+    state.begin_delete("gone".to_owned());
+    assert_eq!(state.handle_key(key(KeyCode::Char('q'))), UiAction::None);
+    assert!(!state.auto_refresh_allowed());
+    assert!(render(&mut state, 100, 30).contains("Löschen läuft"));
 }

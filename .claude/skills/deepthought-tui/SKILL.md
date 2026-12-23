@@ -60,7 +60,7 @@ Taste/Maus → `TuiState` ändert Zustand und liefert `UiAction` → `event_loop
 - Handler in `TuiState` starten selbst keine Threads. So bleiben sie ohne Terminal testbar.
 - Abfragen tragen eine Sequenznummer (`seq`). Ergebnisse mit veralteter Nummer oder zu einer geschlossenen Ansicht werden verworfen.
 - Scheitert der Thread-Start, muss der Zustand aus „läuft“ zurück (Fehlermeldung anzeigen).
-- Modellwechsel und Entladen laufen nur über `Manager` mit `SwitchLock`, nach Bestätigungsdialog. Solange `active_operation` gesetzt ist, werden Eingaben ignoriert.
+- Modellwechsel und Entladen laufen nur über `Manager` mit `SwitchLock`, nach Bestätigungsdialog. Löschen hält dieselbe Sperre (`spawn_delete`). Solange `input_blocked` gilt (`active_operation` oder `deleting`), werden Eingaben ignoriert.
 
 ## Neue Vollbild-Ansicht
 
@@ -99,7 +99,7 @@ Zeichnen mit `draw_dialog_popup`. Löschendes braucht eine Bestätigung mit `y` 
 
 ## Tests
 
-Im `tests.rs` des jeweiligen Ordners; gemeinsame Helfer aus `src/tui/tests.rs` nutzen: `key`, `click`, `click_in`, `render` (Text), `render_buffer` (Stile), `state_with`.
+Im `tests.rs` des jeweiligen Ordners; gemeinsame Helfer aus `src/tui/tests.rs` nutzen: `key`, `click`, `click_in`, `run_delete`, `render` (Text), `render_buffer` (Stile), `state_with`.
 
 - Zustand: Taste senden, `UiAction` und Zustand prüfen.
 - Darstellung: mit `render` prüfen, auch bei Mindestgröße und knapp darunter.
