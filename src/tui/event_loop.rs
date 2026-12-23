@@ -189,11 +189,16 @@ where
                     state.download.phase = DownloadUiPhase::SearchInput;
                 }
             }
-            UiAction::HfList { seq, repo } => {
+            UiAction::HfList {
+                seq,
+                repo,
+                context_length,
+            } => {
                 if let Err(message) = spawn_hf_repo(
                     self.sender.clone(),
                     seq,
                     repo,
+                    context_length,
                     self.options.hf_token.clone(),
                 ) {
                     state.download.error = Some(message);

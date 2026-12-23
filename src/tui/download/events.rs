@@ -44,8 +44,10 @@ impl TuiState {
         match result {
             Ok(files) => {
                 self.download.repo_files = Some(files);
-                self.download.selected_quant = 0;
                 self.download.selected_mmproj = None;
+                self.rank_quantizations();
+                // Vorschlag: die am besten geeignete Quantisierung.
+                self.download.selected_quant = 0;
                 self.download.phase = DownloadUiPhase::SelectQuant;
                 self.download.error = None;
             }

@@ -66,7 +66,8 @@ impl<H: HfHttp> HfClient<H> {
         read_text_limited(response, context, JSON_RESPONSE_LIMIT)
     }
 
-    /// Sucht GGUF-Repositories über die HuggingFace-Models-API.
+    /// Sucht GGUF-Repositories über die HuggingFace-Models-API. Alle Angaben
+    /// zu den Treffern kommen aus dieser einen Anfrage.
     pub fn search(&self, query: &str) -> Result<Vec<RepoSummary>, String> {
         let query = query.trim();
         if query.is_empty() {
@@ -77,13 +78,20 @@ impl<H: HfHttp> HfClient<H> {
         url.query_pairs_mut()
             .append_pair("search", query)
             .append_pair("filter", "gguf")
-            .append_pair("limit", &SEARCH_LIMIT.to_string());
+            .append_pair("limit", &SEARCH_LIMIT.to_string())
+            .extend_pairs(SEARCH_FIELDS.iter().map(|field| ("expand[]", field)));
         let text = self.get_text(url.as_str(), "HuggingFace-Suche", None)?;
         parse_search_response(&text)
     }
 
-    /// Lädt die Dateiliste eines Repositories und gruppiert GGUF-Dateien.
-    pub fn list_repo(&self, repo: &str) -> Result<RepoFiles, String> {
+    /// Lädt die Dateiliste eines Repositories, gruppiert GGUF-Dateien und liest
+    /// den Kopf der ersten. Die Metadaten-Anfrage folgt nur, wenn die Kontextlänge
+    /// weder aus der Suche noch aus dem Kopf bekannt ist.
+    pub fn list_repo(
+        &self,
+        repo: &str,
+        known_context_length: Option<u64>,
+    ) -> Result<RepoFiles, String> {
         let (owner, name) = split_repo_id(repo)?;
         let mut tree_url =
             Url::parse(HF_BASE).map_err(|_| "HuggingFace-URL ungültig.".to_owned())?;
@@ -96,25 +104,39 @@ impl<H: HfHttp> HfClient<H> {
         let tree = self.fetch_tree(tree_url, &context)?;
         let remote_files = parse_tree_files(&tree, &context)?;
 
-        let mut info_url =
-            Url::parse(HF_BASE).map_err(|_| "HuggingFace-URL ungültig.".to_owned())?;
-        info_url
-            .path_segments_mut()
-            .map_err(|_| "HuggingFace-URL ungültig.".to_owned())?
-            .extend(["api", "models", owner, name]);
-        let hf_context_length = self
-            .get_text(info_url.as_str(), "Repository-Metadaten", None)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|value| {
-                value
-                    .get("gguf")
-                    .and_then(|gguf| gguf.get("context_length"))
-                    .and_then(Value::as_u64)
-                    .filter(|length| *length > 0)
-            });
+        let mut files = group_repo_files(repo, remote_files)?;
+        // Der Modellaufbau ist für alle Quantisierungen gleich; ein Kopf genügt.
+        let model = files
+            .quantizations
+            .iter()
+            .find(|quant| !is_mtp_addon(&quant.name))
+            .and_then(Quantization::first_file);
+        if let Some(path) = model.map(|file| file.path.clone())
+            && let Ok(header) = self.fetch_gguf_header(repo, &path)
+        {
+            files.header = Some((path, Box::new(header)));
+        }
+        let header_context = files
+            .header
+            .as_ref()
+            .and_then(|(_, header)| header.context_length);
+        files.hf_context_length = known_context_length
+            .or(header_context)
+            .or_else(|| self.fetch_repo_context_length(owner, name));
+        Ok(files)
+    }
 
-        group_repo_files(repo, remote_files, hf_context_length)
+    /// Kontextlänge aus den Repository-Metadaten; Fehler gelten als „unbekannt“.
+    fn fetch_repo_context_length(&self, owner: &str, name: &str) -> Option<u64> {
+        let mut url = Url::parse(HF_BASE).ok()?;
+        url.path_segments_mut()
+            .ok()?
+            .extend(["api", "models", owner, name]);
+        let text = self
+            .get_text(url.as_str(), "Repository-Metadaten", None)
+            .ok()?;
+        let value: Value = serde_json::from_str(&text).ok()?;
+        positive_number(value.get("gguf")?.get("context_length"))
     }
 
     /// Lädt alle Seiten einer Dateiliste. Eine unvollständige Liste wird nie
@@ -153,16 +175,15 @@ impl<H: HfHttp> HfClient<H> {
         first_file_path: &str,
         hf_default: Option<u64>,
     ) -> u64 {
-        self.fetch_gguf_context(repo, first_file_path)
+        self.fetch_gguf_header(repo, first_file_path)
             .ok()
-            .flatten()
-            .filter(|length| *length > 0)
+            .and_then(|header| header.context_length)
             .or_else(|| hf_default.filter(|length| *length > 0))
             .unwrap_or(DEFAULT_CONTEXT_LENGTH)
     }
 
-    /// Liest die Kontextlänge aus den GGUF-Metadaten per HTTP-Range.
-    pub fn fetch_gguf_context(&self, repo: &str, path: &str) -> Result<Option<u64>, String> {
+    /// Liest den GGUF-Kopf per HTTP-Range.
+    pub fn fetch_gguf_header(&self, repo: &str, path: &str) -> Result<GgufHeader, String> {
         let (owner, name) = split_repo_id(repo)?;
         let path_segments = validated_repo_segments(path)?;
         let mut url = Url::parse(HF_BASE).map_err(|_| "HuggingFace-URL ungültig.".to_owned())?;
@@ -196,8 +217,8 @@ impl<H: HfHttp> HfClient<H> {
                 .take(chunk)
                 .read_to_end(&mut data)
                 .map_err(|error| format!("GGUF-Metadaten konnten nicht gelesen werden: {error}"))?;
-            match parse_gguf_context(&data) {
-                GgufParse::Found(context) => return Ok(context),
+            match parse_gguf_header(&data) {
+                GgufParse::Found(header) => return Ok(*header),
                 GgufParse::NeedMore if chunk < METADATA_LIMIT => {
                     chunk = (chunk.saturating_mul(4)).min(METADATA_LIMIT);
                 }

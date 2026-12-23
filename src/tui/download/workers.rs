@@ -13,6 +13,7 @@ pub(in crate::tui) fn spawn_hf_search(
     token: Option<String>,
 ) -> Result<(), String> {
     spawn_worker("hf-search", "HuggingFace-Suche", move || {
+        let _ = sender.send(WorkerEvent::HostMemory(sample_host_memory()));
         let result = hf_client(token).and_then(|client| client.search(&query));
         let _ = sender.send(WorkerEvent::HfSearch { seq, result });
     })
@@ -22,10 +23,13 @@ pub(in crate::tui) fn spawn_hf_repo(
     sender: Sender<WorkerEvent>,
     seq: u64,
     repo: String,
+    context_length: Option<u64>,
     token: Option<String>,
 ) -> Result<(), String> {
     spawn_worker("hf-repo", "Repository-Abfrage", move || {
-        let result = hf_client(token).and_then(|client| client.list_repo(&repo));
+        // Der verfügbare RAM kann sich seit der Suche geändert haben.
+        let _ = sender.send(WorkerEvent::HostMemory(sample_host_memory()));
+        let result = hf_client(token).and_then(|client| client.list_repo(&repo, context_length));
         let _ = sender.send(WorkerEvent::HfRepo { seq, result });
     })
 }

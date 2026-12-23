@@ -162,6 +162,24 @@ pub(super) fn parse_cpu_line<'a>(parts: impl Iterator<Item = &'a str>) -> Option
     Some(CpuTimes { total, idle })
 }
 
+/// Liest nur die Speicherwerte; kann durch `nvidia-smi` kurz blockieren.
+pub fn sample_host_memory() -> HostMemory {
+    HostMemory {
+        vram_total: sample_gpu().ok().and_then(|gpu| gpu.memory_total_bytes),
+        ram_available: fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|content| parse_available_memory(&content)),
+    }
+}
+
+pub(super) fn parse_available_memory(content: &str) -> Option<u64> {
+    let line = content
+        .lines()
+        .find_map(|line| line.strip_prefix("MemAvailable:"))?;
+    let kib: u64 = line.split_whitespace().next()?.parse().ok()?;
+    kib.checked_mul(1024)
+}
+
 pub(super) fn read_meminfo() -> Result<(MemoryTelemetry, Option<MemoryTelemetry>), String> {
     let content = fs::read_to_string("/proc/meminfo")
         .map_err(|_| "Speicherwerte nicht verfügbar (/proc/meminfo)".to_owned())?;

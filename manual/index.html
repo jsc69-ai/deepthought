@@ -309,11 +309,82 @@ in der <a href="#konfiguration">Konfiguration</a>. Für geschützte oder private
 </p>
 <ol>
   <li><strong>Suchen:</strong> Suchbegriff eingeben, <kbd>Enter</kbd>. Es erscheinen nur Repositories mit GGUF-Dateien.</li>
-  <li><strong>Repository wählen:</strong> mit <kbd>↑</kbd>/<kbd>↓</kbd> und <kbd>Enter</kbd>.</li>
-  <li><strong>Quantisierung wählen:</strong> Aufgeteilte Dateien erscheinen als ein Eintrag mit Gesamtgröße. <kbd>m</kbd> wählt optional eine <code>mmproj</code>-Datei (für Bildeingaben).</li>
+  <li><strong>Repository wählen:</strong> mit <kbd>↑</kbd>/<kbd>↓</kbd> und <kbd>Enter</kbd>. Unter der Liste stehen die Angaben zum ausgewählten Treffer.</li>
+  <li><strong>Quantisierung wählen:</strong> Die Liste ist danach sortiert, was am besten auf diesen Rechner passt; der erste Platz ist vorausgewählt. Aufgeteilte Dateien erscheinen als ein Eintrag mit Gesamtgröße. <kbd>m</kbd> wählt optional eine <code>mmproj</code>-Datei (für Bildeingaben).</li>
   <li><strong>Prüfen und starten:</strong> Model-ID, Anzeigename, Kontext- und Ausgabelimit lassen sich anpassen (Feld wechseln mit <kbd>Tab</kbd>, leeren mit <kbd>Strg+U</kbd>). Darunter steht, was eingetragen wird. <kbd>Enter</kbd> startet den Download.</li>
   <li><strong>Fertig:</strong> Die Dateien sind geprüft (SHA256) und in <code>models.ini</code> und <code>opencode.jsonc</code> eingetragen. Der Router liest seine Modellliste neu ein, und das neue Modell ist im Hauptfenster ausgewählt.</li>
 </ol>
+<figure class="figure">
+<pre>
+┌ HuggingFace Modell-Download (SIMULATION) ────────────────────────────────────────────────────────────────────────────────┐
+│GGUF-Treffer für 'qwen3 8b' (25)                                                                                          │
+│                                                                                                                          │
+│&gt; Qwen/Qwen3-VL-8B-Instruct-GGUF                                                     image-text-to-text · 3.12M DL · 248 ♥│
+│  Aldaris/Qwen3-8B-Q4_K_M-GGUF                                                           text-generation · 13.9k DL · 20 ♥│
+│  richardyoung/Qwen3-8B-Abliterated-GGUF                                                 llama.cpp · 219 DL · 50 ♥ · gated│
+│  Qwen/Qwen3-Embedding-8B-GGUF                                                                            94.3k DL · 156 ♥│
+│  don0ox1/Qwen3-8B-Roleplay-CN-v7                                                        text-generation · 33.7k DL · 12 ♥│
+│  mradermacher/Qwen3-VL-8B-Instruct-abliterated-GGUF                                       transformers · 133.7k DL · 35 ♥│
+│  …                                                                                                                       │
+│                                                                                                                          │
+│Auswahl: Qwen/Qwen3-VL-8B-Instruct-GGUF                                                                                   │
+│  Architektur: qwen3vl · Parameter: 8,2 Mrd. · Kontext: 262144 · Tools: ja                                                │
+│  mmproj vorhanden · Quantisierungen: F16, Q4_K_M, Q8_0                                                                   │
+│  Dieser Rechner (geschätzt): GPU bis Q8_0 (~8,1 GiB) · GPU+RAM bis F16 (~15,3 GiB)                                       │
+│  Lizenz: apache-2.0                                                                                                      │
+│  Basismodell: Qwen/Qwen3-VL-8B-Instruct · Autor: Qwen                                                                    │
+│  Downloads (30 Tage): 3119061 · gesamt: 7608606 · Likes: 248                                                             │
+│  Geändert: 01.11.2025 · Erstellt: 31.10.2025 · Pipeline: image-text-to-text · Bibliothek: transformers                   │
+│  Tags: conversational                                                                                                    │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘</pre>
+  <figcaption>Suchtreffer mit Angaben zum ausgewählten Modell, aufgenommen im Simulationsmodus (Liste gekürzt).</figcaption>
+</figure>
+<ul>
+  <li>Alle Angaben kommen aus der einen Suchanfrage; beim Blättern wird HuggingFace nicht erneut gefragt.</li>
+  <li><strong>Kontext</strong> gilt für das Repository; vor dem Download liest DeepThought den Wert der gewählten Datei. <strong>Tools</strong> bedeutet, dass die Chat-Vorlage Werkzeugaufrufe vorsieht.</li>
+  <li>Die <strong>Quantisierungen</strong> stammen aus den Dateinamen. Ihre genauen Größen erscheinen, sobald du das Repository öffnest; bis dahin schätzt die Zeile „Dieser Rechner“ grob, was passt.</li>
+  <li>Steht dort <strong>Zugang</strong>, musst du ihn erst auf huggingface.co beantragen und <code>hf_token</code> eintragen.</li>
+</ul>
+
+<h3>Passt das Modell auf diesen Rechner?</h3>
+<figure class="figure">
+<pre>
+┌ HuggingFace Modell-Download (SIMULATION) ────────────────────────────────────────────────────────────────────────────────┐
+│Repository: bartowski/Qwen_Qwen3-8B-GGUF                                                                                  │
+│Dieser Rechner: 11,0 GiB VRAM · 28,2 GiB RAM frei · qwen3 · Kontext bis 32k                                               │
+│&gt; 1  Q5_K_M     5,4 GiB  GPU · Kontext 28k · Qualität sehr gut                                                            │
+│  2  Q5_K_L     5,8 GiB  GPU · Kontext 24k · Qualität sehr gut                                                            │
+│  3  Q5_K_S     5,3 GiB  GPU · Kontext 28k · Qualität sehr gut                                                            │
+│  4  Q6_K_L     6,5 GiB  GPU · Kontext 20k · Qualität nahezu verlustfrei                                                  │
+│  5  Q6_K       6,3 GiB  GPU · Kontext 20k · Qualität nahezu verlustfrei                                                  │
+│     Q4_1       4,9 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
+│     Q4_K_L     5,1 GiB  GPU · Kontext 28k · Qualität gut                                                                 │
+│     Q4_K_M     4,7 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
+│     Q3_K_XL    4,6 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
+│     Q4_K_S     4,5 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
+│     IQ4_NL     4,5 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
+│     Q4_0       4,5 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
+│Auswahl: Qwen_Qwen3-8B-Q5_K_M  ·  1 Datei                                                                                 │
+│Bedarf (geschätzt): Datei 5,4 + Kontext 3,9 + Reserve 1,5 = 10,9 GiB                                                      │
+│mmproj (m wechselt): ohne  ·  keine mmproj-Dateien im Repository                                                          │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘</pre>
+  <figcaption>Quantisierungen nach Eignung sortiert, aufgenommen im Simulationsmodus. Die besten fünf sind nummeriert.</figcaption>
+</figure>
+<table>
+  <tr><th>Anzeige</th><th>Bedeutung</th></tr>
+  <tr><td><code>GPU</code></td><td>Passt ganz in den Grafikspeicher und läuft schnell.</td></tr>
+  <tr><td><code>GPU+RAM</code></td><td>Passt nur aufgeteilt auf Grafikspeicher und RAM. Bei MoE-Modellen ist das gut nutzbar, bei anderen steht „langsam“ dabei.</td></tr>
+  <tr><td><code>zu groß</code></td><td>Passt auch aufgeteilt nicht.</td></tr>
+  <tr><td><code>Kontext</code></td><td>Größter passender Kontext, höchstens 64k. Unter 16k gilt ein Modell nicht mehr als passend für die GPU.</td></tr>
+  <tr><td><code>Qualität</code></td><td>Nach Bits je Parameter, von „gering“ bis „nahezu verlustfrei“. Bei „Sonderformat“, etwa eigens für 2 Bit gebauten Modellen, gibt es keinen Vergleichswert.</td></tr>
+  <tr><td><code>MTP</code></td><td>Enthält zusätzliche Schichten, mit denen llama.cpp schneller antworten kann.</td></tr>
+</table>
+<ul>
+  <li>Die Reihenfolge wägt Qualität, Kontext und Tempo ab. Ein schnelles Modell mit etwas geringerer Qualität kann deshalb vor einem langsamen besseren stehen.</li>
+  <li><kbd>m</kbd> schaltet die <code>mmproj</code> um; die Liste wird sofort neu berechnet.</li>
+  <li>Alles sind Schätzungen, nichts wird gesperrt. Gerechnet wird mit dem gesamten Grafikspeicher und dem gerade freien RAM des Rechners, auf dem DeepThought läuft.</li>
+  <li>DeepThought trägt keine llama-Parameter wie <code>n-cpu-moe</code> oder <code>ctx-size</code> ein. Bei „GPU+RAM“ musst du sie eventuell selbst in <code>models.ini</code> setzen.</li>
+</ul>
 <figure class="figure">
 <pre>
 ┌ Download bestätigen (SIMULATION) ──────────────────────────────────────────┐

@@ -27,6 +27,25 @@ use crate::{models_ini, opencode};
 pub const HF_HOST: &str = "huggingface.co";
 const HF_BASE: &str = "https://huggingface.co";
 const SEARCH_LIMIT: usize = 25;
+/// Angeforderte Felder je Treffer. Mit `expand[]` liefert HuggingFace nur noch
+/// genau diese, also auch die sonst üblichen.
+const SEARCH_FIELDS: [&str; 15] = [
+    "author",
+    "baseModels",
+    "cardData",
+    "createdAt",
+    "downloads",
+    "downloadsAllTime",
+    "gated",
+    "gguf",
+    "lastModified",
+    "library_name",
+    "likes",
+    "pipeline_tag",
+    "private",
+    "siblings",
+    "tags",
+];
 const JSON_RESPONSE_LIMIT: u64 = 16 * 1024 * 1024;
 const METADATA_CHUNK: u64 = 64 * 1024;
 const METADATA_LIMIT: u64 = 4 * 1024 * 1024;
@@ -53,6 +72,7 @@ pub const DOWNLOAD_CANCELLED_MESSAGE: &str =
 
 mod client;
 mod download;
+mod fit;
 mod gguf;
 mod http;
 mod plan;
@@ -63,11 +83,14 @@ mod types;
 
 pub use self::client::*;
 use self::download::*;
-use self::gguf::*;
+pub use self::fit::*;
+pub use self::gguf::GgufHeader;
+use self::gguf::{GgufParse, parse_gguf_header};
 pub use self::http::*;
 pub use self::plan::*;
 use self::reader::*;
 pub use self::register::*;
+pub use self::repo::quantization_label;
 use self::repo::*;
 pub use self::types::*;
 

@@ -110,9 +110,9 @@ fn download_view_searches_selects_quantization_and_previews_confirmation() {
     assert!(repo_text.contains("text-generation"));
     assert!(repo_text.contains("gated"));
     assert!(repo_text.contains("privat"));
-    assert!(repo_text.contains("1234 Downloads"));
-    assert!(repo_text.contains("56 Likes"));
-    assert!(repo_text.contains("Tags: gguf, chat"));
+    assert!(repo_text.contains("Downloads (30 Tage): 1234"));
+    assert!(repo_text.contains("Likes: 56"));
+    assert!(repo_text.contains("Tags: chat"));
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn download_search_results_render_compact_rows_and_selected_details() {
     first.id = "prism-ml/Ternary-Bonsai-2.5-27B-GGUF".to_owned();
     first.downloads = Some(1_987_024);
     first.likes = Some(1_739);
-    first.gated = false;
+    first.gated = None;
     first.private = false;
     first.tags = vec![
         "llama.cpp".to_owned(),
@@ -301,15 +301,16 @@ fn download_search_results_render_compact_rows_and_selected_details() {
         "Tags dürfen nicht die gesamte Trefferliste aufblähen"
     );
     assert!(text.contains("Auswahl: owner/second"));
-    assert!(text.contains("Bibliothek: gguf · Pipeline: text-generation · gated · privat"));
-    assert!(text.contains("12345 Downloads · 56 Likes"));
-    assert!(text.contains("Tags: gguf, chat"));
+    assert!(text.contains("Zugang: nur nach Freigabe durch den Anbieter · privat"));
+    assert!(text.contains("Pipeline: text-generation · Bibliothek: gguf"));
+    assert!(text.contains("Downloads (30 Tage): 12345 · Likes: 56"));
+    assert!(text.contains("Tags: chat"));
 
     state.download.selected_result = 0;
     let text = render(&mut state, 100, 26);
     assert!(text.contains("Auswahl: prism-ml/Ternary-Bonsai-2.5-27B-GGUF"));
-    assert!(text.contains("1987024 Downloads · 1739 Likes"));
-    assert!(text.contains("Tags: llama.cpp, gguf, ternary, 2-bit"));
+    assert!(text.contains("Downloads (30 Tage): 1987024 · Likes: 1739"));
+    assert!(text.contains("Tags: llama.cpp, ternary, 2-bit"));
 
     state.download.search_results[0]
         .tags
@@ -317,6 +318,79 @@ fn download_search_results_render_compact_rows_and_selected_details() {
     let narrow = render(&mut state, 60, 22);
     assert!(narrow.contains("…"), "lange Inhalte sollten gekürzt werden");
     assert!(narrow.lines().all(|line| line.chars().count() <= 60));
+}
+
+#[test]
+fn search_details_show_everything_and_shrink_before_the_list_does() {
+    let (mut state, _directory, _, _) = download_fixture();
+    state.view = ActiveView::Download;
+    state.download.phase = DownloadUiPhase::RepoResults;
+    let full = RepoSummary {
+        architecture: Some("qwen3".to_owned()),
+        parameters: Some(8_190_735_360),
+        context_length: Some(40960),
+        supports_tools: Some(true),
+        quantizations: vec!["Q4_K_M".to_owned(), "Q8_0".to_owned()],
+        has_mmproj: true,
+        license: Some("apache-2.0".to_owned()),
+        languages: vec!["de".to_owned()],
+        base_models: vec!["owner/basis".to_owned()],
+        downloads_all_time: Some(99_999),
+        modified: Some("2025-11-01".to_owned()),
+        tags: ["license:apache-2.0", "de", "base_model:owner/basis", "chat"]
+            .map(str::to_owned)
+            .to_vec(),
+        ..download_repo_summary()
+    };
+    let empty = RepoSummary {
+        id: "owner/leer".to_owned(),
+        ..RepoSummary::default()
+    };
+    state.download.search_results = std::iter::once(full)
+        .chain(std::iter::repeat_n(empty, 11))
+        .collect();
+
+    let text = render(&mut state, 124, 34);
+    for expected in [
+        "Architektur: qwen3 · Parameter: 8,2 Mrd. · Kontext: 40960 · Tools: ja",
+        "mmproj vorhanden · Quantisierungen: Q4_K_M, Q8_0",
+        "Lizenz: apache-2.0 · Sprachen: de",
+        "Basismodell: owner/basis",
+        "gesamt: 99999",
+        "Geändert: 01.11.2025",
+        "Tags: chat",
+    ] {
+        assert!(text.contains(expected), "{expected} fehlt:\n{text}");
+    }
+
+    assert!(
+        !text.contains("Dieser Rechner"),
+        "ohne Speicherwerte keine Zeile"
+    );
+    state.handle_worker_event(WorkerEvent::HostMemory(HostMemory {
+        vram_total: Some(11 << 30),
+        ram_available: Some(28 << 30),
+    }));
+    assert!(
+        render(&mut state, 124, 34).contains("Dieser Rechner (geschätzt): GPU bis Q8_0 (~8,1 GiB)")
+    );
+
+    // In der Simulation nimmt der Hinweis oben zusätzlich Platz weg.
+    state.mode = RunMode::Simulation;
+    let text = render(&mut state, MIN_WIDTH, MIN_HEIGHT);
+    assert!(text.contains("Architektur: qwen3"), "{text}");
+    assert!(text.matches("owner/leer").count() >= 3, "{text}");
+
+    state.download.selected_result = 11;
+    let text = render(&mut state, 124, 34);
+    assert!(text.contains("Keine Angaben."), "{text}");
+    let UiAction::HfList { context_length, .. } = ({
+        state.download.selected_result = 0;
+        state.handle_key(key(KeyCode::Enter))
+    }) else {
+        panic!("Repository sollte geladen werden");
+    };
+    assert_eq!(context_length, Some(40960));
 }
 
 #[test]
@@ -371,4 +445,119 @@ fn mmproj_is_selected_with_arrow_keys_and_space_instead_of_typing() {
     state.cycle_mmproj(1);
     assert_eq!(state.handle_key(key(KeyCode::Backspace)), UiAction::None);
     assert_eq!(state.download.form.mmproj, "");
+}
+
+#[test]
+fn quantizations_are_ranked_for_this_computer_and_follow_the_mmproj() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let (mut state, directory, _, _) = download_fixture();
+    let ini = directory.path().join("speicher.ini");
+    fs::write(&ini, "[*]\ncache-type-k = q8_0\ncache-type-v = q8_0\n").unwrap();
+    state.configure_files(Some(ini), None);
+    state.view = ActiveView::Download;
+    state.download.phase = DownloadUiPhase::LoadingRepo;
+    state.download.repo = Some("owner/model".to_owned());
+    state.download.search_results = vec![RepoSummary {
+        parameters: Some(8_190_735_360),
+        ..download_repo_summary()
+    }];
+    let quant = |name: &str, size: f64| {
+        let size = (size * GIB as f64) as u64;
+        let file_name = format!("{name}.gguf");
+        Quantization {
+            name: name.to_owned(),
+            files: vec![hf::RemoteFile {
+                path: file_name.clone(),
+                file_name,
+                size,
+                sha256: None,
+            }],
+            total_size: size,
+            shards: 1,
+        }
+    };
+    let mut files = download_repo_files();
+    files.mmproj_files[0].size = 14 * GIB / 10;
+    files.quantizations = vec![
+        quant("m-BF16", 15.3),
+        quant("m-Q2_K", 3.1),
+        quant("m-Q4_K_M", 4.7),
+        quant("m-Q5_K_M", 5.45),
+        quant("m-Q8_0", 8.1),
+        quant("m-F32", 30.5),
+    ];
+    let header = hf::GgufHeader {
+        architecture: Some("qwen3".to_owned()),
+        context_length: Some(40960),
+        block_count: Some(36),
+        head_count: vec![32],
+        head_count_kv: vec![8],
+        key_length: Some(128),
+        value_length: Some(128),
+        ..hf::GgufHeader::default()
+    };
+    files.header = Some(("m-Q5_K_M.gguf".to_owned(), Box::new(header)));
+    state.handle_worker_event(WorkerEvent::HostMemory(HostMemory {
+        vram_total: Some(11 * GIB),
+        ram_available: Some(20 * GIB),
+    }));
+    let seq = state.download.seq;
+    state.handle_worker_event(WorkerEvent::HfRepo {
+        seq,
+        result: Ok(files),
+    });
+
+    let selected = |state: &TuiState| state.download.selected_quantization().unwrap().name.clone();
+    assert_eq!(
+        selected(&state),
+        "m-Q5_K_M",
+        "bester Vorschlag vorausgewählt"
+    );
+    let text = render(&mut state, 124, 34);
+    for expected in [
+        "Dieser Rechner: 11,0 GiB VRAM · 20,0 GiB RAM frei · qwen3 · Kontext bis 40k",
+        "> 1  Q5_K_M",
+        "GPU · Kontext 40k · Qualität sehr gut",
+        "GPU+RAM, langsam",
+        "zu groß",
+        "Auswahl: m-Q5_K_M",
+        "Datei 5,4 + Kontext 3,0 + Reserve 1,5 = 9,9 GiB",
+    ] {
+        assert!(text.contains(expected), "{expected} fehlt:\n{text}");
+    }
+    let last = text.lines().find(|line| line.contains("zu groß")).unwrap();
+    assert!(last.contains("–  F32"), "ohne Rang: {last}");
+
+    // Mit mmproj wird neu gerechnet, die Auswahl bleibt auf derselben Datei.
+    state.handle_key(key(KeyCode::Down));
+    let before = selected(&state);
+    state.handle_key(key(KeyCode::Char('m')));
+    assert_eq!(selected(&state), before);
+    assert!(render(&mut state, 124, 34).contains("+ mmproj 1,4 +"));
+
+    let small = render(&mut state, MIN_WIDTH, MIN_HEIGHT);
+    assert!(
+        small.contains("Bedarf") && small.contains("mmproj (m"),
+        "{small}"
+    );
+
+    // Der Kopf dieser Datei ist bekannt: direkt zur Bestätigung.
+    state.handle_key(key(KeyCode::Home));
+    while selected(&state) != "m-Q5_K_M" {
+        state.handle_key(key(KeyCode::Down));
+    }
+    assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
+    assert_eq!(state.download.phase, DownloadUiPhase::Confirming);
+    assert_eq!(state.download.form.context_limit, "40960");
+}
+
+#[test]
+fn quantizations_without_estimate_stay_sorted_by_name() {
+    let (mut state, _directory, _, _) = download_fixture();
+    open_download_confirming(&mut state);
+    state.handle_key(key(KeyCode::Esc));
+    let text = render(&mut state, 100, 30);
+    assert!(text.contains("VRAM unbekannt"), "{text}");
+    assert!(text.contains("Dateikopf nicht lesbar"));
+    assert!(text.contains("keine Einschätzung"));
 }

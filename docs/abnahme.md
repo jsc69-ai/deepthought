@@ -419,8 +419,9 @@ Der Download ist ausschließlich über die TUI erreichbar (`d`/`D`); es gibt
 keinen CLI-Downloadbefehl. Automatisierte Tests decken die gesamte Kette mit
 synthetischen HTTP-Antworten in `src/hf.rs` und Temporärdateien ab:
 
-- Suche mit GGUF-Filter und Repository-Kurzinfos (Pipeline/Bibliothek, Tags,
-  Downloads/Likes, gated/privat); Dateiliste mit gruppierten Shards und
+- Suche mit GGUF-Filter und Detailangaben zum ausgewählten Treffer
+  aus einer einzigen Anfrage (am 23.12.2026 zusätzlich lesend gegen das echte
+  HuggingFace geprüft, auch mit beschränktem Zugang); Dateiliste mit gruppierten Shards und
   getrennten `mmproj`-Dateien; GGUF-Kontextlänge aus dem Kopf mit Fallback.
 - Bestätigungsformular mit editierbarer Model-ID, Anzeigename, Kontext-/Ausgabelimit,
   optionaler `mmproj` und Vorschau der geplanten `models.ini`-/`opencode.jsonc`-Einträge;
@@ -470,6 +471,17 @@ Ablauf für weitere Prüfungen, nur nach ausdrücklicher Freigabe:
    Resume erhalten, kein Erfolg; erneuter Lauf setzt per Range fort.
 5. Keine produktiven `models.ini`/`opencode.jsonc` oder `models_dir`-Inhalte
    ohne separate Freigabe beschreiben; keine Secrets in Protokollen.
+
+### Einschätzung und Ranking der Quantisierungen (23.12.2026)
+
+Automatisiert geprüft (`src/hf/fit.rs`, `src/hf/tests.rs`,
+`src/tui/download/tests.rs`). Gegenprobe an den Kopfdaten der vier lokalen Modelle:
+dreimal `GPU`, `qwen4-IQ4_XS` als `GPU+RAM`, wie im tatsächlichen Betrieb; der
+geschätzte Bedarf lag höchstens 0,7 GiB neben dem früher gemessenen VRAM.
+Zusätzlich lesend mit echten HuggingFace-Repositories in der TUI
+(`--simulation`): kleines, großes und MoE-Modell. Ein Download mit anschließendem
+Vergleich der Vorhersage ist nicht dokumentiert. Der Nutzer hat die erweiterte
+Suche und das Ranking am 23.12.2026 freigegeben.
 
 ### Modell löschen (TUI)
 

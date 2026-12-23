@@ -2,8 +2,20 @@
 
 use super::*;
 
-/// Kurze Repository-Metadaten aus der HuggingFace-Suche.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Zugangsbeschränkung eines Repositories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    /// Zugang sofort nach Zustimmung auf der Webseite.
+    Auto,
+    /// Der Anbieter gibt jeden Zugang von Hand frei.
+    Manual,
+    /// Beschränkt, ohne Angabe der Art.
+    Unspecified,
+}
+
+/// Repository-Metadaten aus der HuggingFace-Suche. Alles außer `id` ist
+/// optional; leere Werte bedeuten „keine Angabe“.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepoSummary {
     pub id: String,
     pub pipeline_tag: Option<String>,
@@ -11,8 +23,26 @@ pub struct RepoSummary {
     pub tags: Vec<String>,
     pub downloads: Option<u64>,
     pub likes: Option<u64>,
-    pub gated: bool,
+    pub gated: Option<Gate>,
     pub private: bool,
+    pub author: Option<String>,
+    pub architecture: Option<String>,
+    /// Anzahl der Modellparameter.
+    pub parameters: Option<u64>,
+    /// Ein Wert je Repository; einzelne Dateien können abweichen.
+    pub context_length: Option<u64>,
+    /// Ob die Chat-Vorlage Tools vorsieht; `None` ohne Vorlage.
+    pub supports_tools: Option<bool>,
+    /// Quantisierungen laut Dateinamen, sortiert und ohne Dubletten.
+    pub quantizations: Vec<String>,
+    pub has_mmproj: bool,
+    pub license: Option<String>,
+    pub languages: Vec<String>,
+    pub base_models: Vec<String>,
+    pub downloads_all_time: Option<u64>,
+    /// Datum als `JJJJ-MM-TT`.
+    pub created: Option<String>,
+    pub modified: Option<String>,
 }
 
 impl RepoSummary {
@@ -25,7 +55,7 @@ impl RepoSummary {
         if let Some(pipeline) = &self.pipeline_tag {
             parts.push(pipeline.clone());
         }
-        if self.gated {
+        if self.gated.is_some() {
             parts.push("gated".to_owned());
         }
         if self.private {
@@ -87,6 +117,8 @@ pub struct RepoFiles {
     /// Optionale mmproj-Dateien, getrennt von den Quantisierungen.
     pub mmproj_files: Vec<RemoteFile>,
     pub hf_context_length: Option<u64>,
+    /// Kopf der ersten Quantisierung samt Repository-Pfad der gelesenen Datei.
+    pub header: Option<(String, Box<GgufHeader>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

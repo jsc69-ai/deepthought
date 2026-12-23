@@ -33,6 +33,9 @@ pub(super) fn searching_lines(download: &DownloadState, lines: &mut Vec<Line<'st
     push_error(lines, &download.error, theme::error());
 }
 
+/// So viele Treffer bleiben auch bei wenig Höhe sichtbar.
+const MIN_RESULT_ROWS: usize = 4;
+
 pub(super) fn repo_results_lines(
     download: &DownloadState,
     lines: &mut Vec<Line<'static>>,
@@ -53,12 +56,22 @@ pub(super) fn repo_results_lines(
         .as_deref()
         .map(|error| estimate_wrapped_lines(&sanitize_cell(error), width.max(1)))
         .unwrap_or(0);
-    let has_selection = !download.search_results.is_empty();
-    // Ein Leerabstand plus Auswahlzeile und drei Detailzeilen unter der Liste.
-    let detail_height = if has_selection { 5 } else { 0 };
-    let capacity = height
-        .saturating_sub(2 + error_lines + detail_height)
-        .max(1);
+    let available = height.saturating_sub(2 + error_lines);
+    // Leerzeile und Auswahlzeile, dann die Details. Wird es eng, behält die
+    // Liste ein paar Zeilen und die unteren Details entfallen.
+    let mut details = download
+        .search_results
+        .get(download.selected_result)
+        .map(|summary| search_result_detail_lines(summary, download.memory, width))
+        .unwrap_or_default();
+    let list_minimum = download.search_results.len().min(MIN_RESULT_ROWS);
+    details.truncate(available.saturating_sub(2 + list_minimum));
+    let detail_height = if details.is_empty() {
+        0
+    } else {
+        2 + details.len()
+    };
+    let capacity = available.saturating_sub(detail_height).max(1);
     let (start, end) = visible_download_window(
         download.search_results.len(),
         download.selected_result,
@@ -77,14 +90,16 @@ pub(super) fn repo_results_lines(
             width,
         ));
     }
-    if let Some(summary) = download.search_results.get(download.selected_result) {
+    if let Some(summary) = download.search_results.get(download.selected_result)
+        && !details.is_empty()
+    {
         lines.push(Line::from(""));
         lines.push(labeled_line(
             "Auswahl: ",
             clip_download_text(&summary.id, width.saturating_sub(9)),
             theme::accent_bold(),
         ));
-        for detail in search_result_detail_lines(summary, width) {
+        for detail in details {
             lines.push(styled_line(detail, theme::muted()));
         }
     }

@@ -502,12 +502,28 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   1. Suchbegriff eingeben und `Enter` drücken; die Suche fragt die
      HuggingFace-Models-API mit GGUF-Filter ab. Die Trefferliste zeigt je
      Repository eine einzeilige Zeile mit ID, Pipeline/Bibliothek, kompakten
-     Downloads/Likes und Hinweisen auf gated/privat; die vollständigen
-     Kurzinfos (Bibliothek/Pipeline, Tags, exakte Downloads/Likes, gated/privat)
-     stehen darunter für die ausgewählte Zeile und werden bei Platzmangel
-     gekürzt statt umgebrochen. `↑`/`↓` beziehungsweise Mausrad wählt, `Enter`
+     Downloads/Likes und Hinweisen auf gated/privat; alle
+     weiteren Angaben stehen darunter für die ausgewählte Zeile: Architektur,
+     Parameterzahl, Kontextlänge, Tools laut Chat-Vorlage, `mmproj`,
+     Quantisierungen laut Dateinamen, Zugang, Lizenz, Sprachen, Basismodell,
+     Autor, Downloads (30 Tage und gesamt), Likes, Änderungs- und
+     Erstellungsdatum und übrige Tags. Alles kommt aus der einen Suchanfrage
+     (`expand[]`); Blättern löst keine Anfragen aus. Zu lange Zeilen werden
+     gekürzt, bei wenig Höhe entfallen die unteren. `↑`/`↓` beziehungsweise Mausrad wählt, `Enter`
      lädt die Dateiliste des Repositories.
-  2. Die Dateiliste gruppiert GGUF-Shards (`...-00001-of-0000N.gguf`) als eine
+     Eine Zeile schätzt aus Parameterzahl und üblichen Bits je Quantisierung,
+     bis zu welcher Quantisierung das Modell auf diesen Rechner passt.
+  2. Die Dateiliste ist nach Eignung für diesen Rechner sortiert; die besten fünf
+     sind nummeriert, der erste Platz ist vorausgewählt. Berücksichtigt werden
+     gesamter VRAM (ein geladenes Modell wird beim Wechsel ohnehin entladen),
+     verfügbarer RAM, exakte Dateigröße, gewählte `mmproj`, Kontext (bis 64k,
+     mindestens 16k), Cache-Typ aus `[*]` der `models.ini`, MoE und MTP. Es
+     bedeuten `GPU` ganz im VRAM, `GPU+RAM` aufgeteilt (bei Modellen ohne MoE
+     langsam), „zu groß“ und „keine Einschätzung“ bei fehlenden Angaben. Unter
+     der Liste steht der geschätzte Bedarf. Es sind Schätzungen; sie sperren
+     nichts. Den Modellaufbau liest DeepThought aus dem Kopf einer einzigen Datei
+     (meist eine Anfrage mit 64 KB). Separate `mtp-*.gguf` werden nicht bewertet.
+     Die Liste gruppiert GGUF-Shards (`...-00001-of-0000N.gguf`) als eine
      Quantisierung mit Name, Gesamtgröße und Shard-Anzahl; `mmproj`-Dateien
      sind getrennt und werden nicht als Quantisierung angeboten. `m` wechselt
      die optionale `mmproj`-Auswahl, `Enter` geht zur Bestätigung.
@@ -604,7 +620,7 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | `src/simulation/` | Simulationsmodus: `mode` (`RunMode`), `router` (simulierter Router), `sandbox` (Beispieldateien), `models` (gemeinsame Modelldaten) |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
 | `src/tui/` | `ratatui`-Oberfläche, nach Funktionen gegliedert: `main_view/` (Modellliste, Aktionen, Modellwechsel, Maus und Scrollbalken), `config/` (Parameter anzeigen und bearbeiten), `delete/`, `download/`, `telemetry/`, `simulation/` (alle Abweichungen mit `--simulation`); gemeinsam `screen` (Trait `Screen`, Verteilung von Tasten, Maus und Zeichnen), `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
-| `src/hf/` | `http` (Token-Hostschutz, Redirects), `types`, `client` (Suche, Dateilisten, GGUF-Metadaten), `repo` (Parsing, Shard-Gruppierung), `gguf` (Kopfparser), `plan` (Validierung), `download` (Range-Resume, SHA256), `register` (formatwahrende Registrierung) |
+| `src/hf/` | `http` (Token-Hostschutz, Redirects), `types`, `client` (Suche, Dateilisten, GGUF-Metadaten), `repo` (Parsing, Shard-Gruppierung), `gguf` (Kopfparser), `fit` (Einschätzung und Ranking für diesen Rechner), `plan` (Validierung), `download` (Range-Resume, SHA256), `register` (formatwahrende Registrierung) |
 | `src/telemetry/` | Lesende Telemetrie: `model` (Datentypen), `collector` (Momentaufnahme), `parse` (Prometheus/Slots), `host` (`/proc`, `nvidia-smi`), `format` (Text mit Balken/ANSI für das CLI); die TUI rendert dieselbe Momentaufnahme als Dashboard |
 | `src/main.rs` | Dünner Einstieg |
 | `config.example.toml` | Eingecheckte, schlüsselfreie Vorlage für die lokale Tool-Konfiguration |

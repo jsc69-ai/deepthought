@@ -31,7 +31,7 @@ use self::preview::*;
 use self::progress_content::*;
 pub(in crate::tui) use self::results::*;
 use self::search_content::*;
-use self::select_content::*;
+pub(in crate::tui) use self::select_content::*;
 pub(in crate::tui) use self::state::*;
 pub(in crate::tui) use self::view::*;
 pub(in crate::tui) use self::workers::*;

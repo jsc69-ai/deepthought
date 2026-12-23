@@ -88,6 +88,15 @@ impl MemoryTelemetry {
     }
 }
 
+/// Speicher, der für ein Modell infrage kommt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HostMemory {
+    /// Gesamter VRAM: Ein geladenes Modell wird beim Wechsel ohnehin entladen.
+    pub vram_total: Option<u64>,
+    /// Ohne Auslagern nutzbarer RAM (`MemAvailable`).
+    pub ram_available: Option<u64>,
+}
+
 /// Load Average des lokalen Hosts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadTelemetry {

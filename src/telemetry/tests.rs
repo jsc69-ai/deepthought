@@ -496,3 +496,10 @@ fn parse_uptime_seconds_reads_first_value_of_proc_uptime() {
     assert_eq!(parse_uptime_seconds("kaputt rest"), None);
     assert_eq!(parse_uptime_seconds("-1.0 2.0"), None);
 }
+
+#[test]
+fn available_memory_is_read_separately_from_the_telemetry_value() {
+    let meminfo = "MemTotal: 100 kB\nMemFree: 10 kB\nMemAvailable:   80 kB\n";
+    assert_eq!(parse_available_memory(meminfo), Some(80 * 1024));
+    assert_eq!(parse_available_memory("MemTotal: 100 kB\n"), None);
+}

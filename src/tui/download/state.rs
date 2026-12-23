@@ -59,6 +59,10 @@ pub(in crate::tui) struct DownloadState {
     pub(in crate::tui) selected_result: usize,
     pub(in crate::tui) repo: Option<String>,
     pub(in crate::tui) repo_files: Option<RepoFiles>,
+    /// Einschätzungen in der Reihenfolge von `repo_files.quantizations`.
+    pub(in crate::tui) fits: Vec<Option<hf::Fit>>,
+    /// Zuletzt gelesene Speicherwerte dieses Rechners.
+    pub(in crate::tui) memory: HostMemory,
     pub(in crate::tui) selected_quant: usize,
     pub(in crate::tui) selected_mmproj: Option<usize>,
     pub(in crate::tui) form: DownloadForm,
@@ -82,6 +86,8 @@ impl DownloadState {
             selected_result: 0,
             repo: None,
             repo_files: None,
+            fits: Vec::new(),
+            memory: HostMemory::default(),
             selected_quant: 0,
             selected_mmproj: None,
             form: DownloadForm {
@@ -122,6 +128,60 @@ impl DownloadState {
 }
 
 impl TuiState {
+    /// Sortiert die Quantisierungen nach Eignung für diesen Rechner; die
+    /// ausgewählte Datei bleibt ausgewählt.
+    pub(in crate::tui) fn rank_quantizations(&mut self) {
+        let cache = self.default_cache_types();
+        let download = &mut self.download;
+        let mmproj_bytes = download.selected_mmproj_file().map_or(0, |file| file.size);
+        let selected = download
+            .selected_quantization()
+            .map(|quant| quant.name.clone());
+        let Some(files) = &mut download.repo_files else {
+            return;
+        };
+        let parameters = download
+            .search_results
+            .iter()
+            .find(|summary| summary.id == files.repo)
+            .and_then(|summary| summary.parameters);
+        let input = files.header.as_ref().map(|(_, header)| hf::FitInput {
+            header,
+            parameters,
+            memory: download.memory,
+            cache,
+            mmproj_bytes,
+        });
+        let quantizations = std::mem::take(&mut files.quantizations);
+        (files.quantizations, download.fits) =
+            hf::rank_quantizations(quantizations, input.as_ref())
+                .into_iter()
+                .unzip();
+        download.selected_quant = files
+            .quantizations
+            .iter()
+            .position(|quant| Some(&quant.name) == selected.as_ref())
+            .unwrap_or(0);
+    }
+
+    /// Cache-Typen aus `[*]` der eigenen `models.ini`; sie gelten auch für neue
+    /// Modelle.
+    fn default_cache_types(&self) -> hf::CacheTypes {
+        let global = |wanted: &str| {
+            self.config
+                .models
+                .entries
+                .iter()
+                .find_map(|entry| match entry {
+                    ConfigEntry::Models(entry) if entry.section == "*" && entry.key == wanted => {
+                        entry.value.as_deref()
+                    }
+                    _ => None,
+                })
+        };
+        hf::CacheTypes::from_names(global("cache-type-k"), global("cache-type-v"))
+    }
+
     /// Wählt die nächste/vorherige mmproj-Datei (zyklisch inklusive „ohne“).
     pub(in crate::tui) fn cycle_mmproj(&mut self, delta: i32) {
         let names: Vec<String> = self

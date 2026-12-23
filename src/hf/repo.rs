@@ -15,43 +15,148 @@ pub(super) fn parse_search_response(text: &str) -> Result<Vec<RepoSummary>, Stri
         if split_repo_id(id).is_err() {
             continue;
         }
-        let string_value = |key: &str| {
-            item.get(key)
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-        };
-        let tags = item
-            .get("tags")
-            .and_then(Value::as_array)
-            .map(|tags| {
-                tags.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let gated = match item.get("gated") {
-            Some(Value::Bool(value)) => *value,
-            Some(Value::String(value)) => !value.is_empty() && value != "false",
-            _ => false,
-        };
-        let private = item
-            .get("private")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        results.push(RepoSummary {
-            id: id.to_owned(),
-            pipeline_tag: string_value("pipeline_tag"),
-            library_name: string_value("library_name"),
-            tags,
-            downloads: item.get("downloads").and_then(Value::as_u64),
-            likes: item.get("likes").and_then(Value::as_u64),
-            gated,
-            private,
-        });
+        results.push(parse_repo_summary(id, item));
     }
     Ok(results)
+}
+
+fn parse_repo_summary(id: &str, item: &Value) -> RepoSummary {
+    let gguf = item.get("gguf");
+    let card = item.get("cardData");
+    let of = |parent: Option<&Value>, key: &str| non_empty_text(parent.and_then(|v| v.get(key)));
+    let files = SiblingFiles::parse(item.get("siblings"));
+    let license = of(card, "license").filter(|license| license != "other");
+    RepoSummary {
+        id: id.to_owned(),
+        pipeline_tag: of(Some(item), "pipeline_tag"),
+        library_name: of(Some(item), "library_name"),
+        tags: text_list(item.get("tags")),
+        downloads: item.get("downloads").and_then(Value::as_u64),
+        likes: item.get("likes").and_then(Value::as_u64),
+        gated: match item.get("gated") {
+            Some(Value::Bool(true)) => Some(Gate::Unspecified),
+            Some(Value::String(value)) => match value.as_str() {
+                "" | "false" => None,
+                "auto" => Some(Gate::Auto),
+                "manual" => Some(Gate::Manual),
+                _ => Some(Gate::Unspecified),
+            },
+            _ => None,
+        },
+        private: item
+            .get("private")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        author: of(Some(item), "author"),
+        architecture: of(gguf, "architecture"),
+        parameters: positive_number(gguf.and_then(|gguf| gguf.get("total"))),
+        context_length: positive_number(gguf.and_then(|gguf| gguf.get("context_length"))),
+        // Nur das Ergebnis behalten; Vorlagen sind mehrere Kilobyte lang.
+        supports_tools: of(gguf, "chat_template").map(|template| template.contains("tools")),
+        quantizations: files.quantizations.into_iter().collect(),
+        has_mmproj: files.has_mmproj,
+        license: license
+            .or_else(|| of(card, "license_name"))
+            .or_else(|| of(card, "license")),
+        languages: text_list(card.and_then(|card| card.get("language"))),
+        base_models: item
+            .get("baseModels")
+            .and_then(|base| base.get("models"))
+            .and_then(Value::as_array)
+            .map(|models| {
+                models
+                    .iter()
+                    .filter_map(|model| non_empty_text(model.get("id")))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        downloads_all_time: item.get("downloadsAllTime").and_then(Value::as_u64),
+        created: iso_date(item.get("createdAt")),
+        modified: iso_date(item.get("lastModified")),
+    }
+}
+
+fn non_empty_text(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+/// Eine Liste von Texten oder ein einzelner Text; HuggingFace erlaubt beides.
+fn text_list(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| non_empty_text(Some(item)))
+            .collect(),
+        other => non_empty_text(other).into_iter().collect(),
+    }
+}
+
+pub(super) fn positive_number(value: Option<&Value>) -> Option<u64> {
+    value.and_then(Value::as_u64).filter(|number| *number > 0)
+}
+
+/// Datumsteil eines ISO-Zeitstempels.
+fn iso_date(value: Option<&Value>) -> Option<String> {
+    let date = value?.as_str()?.get(..10)?;
+    let valid = date.char_indices().all(|(index, character)| match index {
+        4 | 7 => character == '-',
+        _ => character.is_ascii_digit(),
+    });
+    valid.then(|| date.to_owned())
+}
+
+/// Was sich aus den Dateinamen eines Treffers ablesen lässt.
+#[derive(Default)]
+struct SiblingFiles {
+    quantizations: BTreeSet<String>,
+    has_mmproj: bool,
+}
+
+impl SiblingFiles {
+    fn parse(siblings: Option<&Value>) -> Self {
+        let mut files = Self::default();
+        let paths = siblings.and_then(Value::as_array).into_iter().flatten();
+        for path in paths.filter_map(|sibling| sibling.get("rfilename")?.as_str()) {
+            let file_name = path.rsplit('/').next().unwrap_or(path);
+            let lower = file_name.to_ascii_lowercase();
+            if !lower.ends_with(".gguf") {
+                continue;
+            }
+            if lower.contains("mmproj") {
+                files.has_mmproj = true;
+                continue;
+            }
+            let stem = match parse_shard(file_name) {
+                Some((base, _, _)) => base.to_owned(),
+                None => stem_without_gguf(file_name),
+            };
+            files.quantizations.extend(quantization_label(&stem));
+        }
+        files
+    }
+}
+
+/// Übliche Bezeichnung der Quantisierung in einem Dateinamen, etwa `Q4_K_M`,
+/// `IQ2_XS` oder `BF16`.
+pub fn quantization_label(stem: &str) -> Option<String> {
+    let upper = stem.to_ascii_uppercase();
+    let starts = std::iter::once(0).chain(
+        upper
+            .match_indices(['-', '.', '_'])
+            .map(|(index, _)| index + 1),
+    );
+    starts.rev().find_map(|start| {
+        let label = upper[start..].split(['-', '.']).next()?;
+        let quantized = ["IQ", "PQ", "TQ", "Q"].iter().any(|prefix| {
+            label
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        });
+        (quantized || matches!(label, "F16" | "F32" | "BF16")).then(|| label.to_owned())
+    })
 }
 
 pub(super) fn parse_tree_files(tree: &Value, context: &str) -> Result<Vec<RemoteFile>, String> {
@@ -204,7 +309,6 @@ pub(super) fn stem_without_gguf(file_name: &str) -> String {
 pub(super) fn group_repo_files(
     repo: &str,
     mut files: Vec<RemoteFile>,
-    hf_context_length: Option<u64>,
 ) -> Result<RepoFiles, String> {
     files.sort_by(|left, right| left.file_name.cmp(&right.file_name));
     let mut mmproj_files = Vec::new();
@@ -283,6 +387,7 @@ pub(super) fn group_repo_files(
         repo: repo.to_owned(),
         quantizations,
         mmproj_files,
-        hf_context_length,
+        hf_context_length: None,
+        header: None,
     })
 }

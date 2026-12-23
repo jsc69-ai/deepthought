@@ -86,6 +86,8 @@ pub(in crate::tui) enum UiAction {
     HfList {
         seq: u64,
         repo: String,
+        /// Kontextlänge aus der Suche; spart eine Anfrage.
+        context_length: Option<u64>,
     },
     HfPrepare {
         seq: u64,
@@ -122,6 +124,7 @@ pub(in crate::tui) enum WorkerEvent {
         seq: u64,
         result: Result<Vec<RepoSummary>, String>,
     },
+    HostMemory(HostMemory),
     HfRepo {
         seq: u64,
         result: Result<RepoFiles, String>,

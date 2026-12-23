@@ -199,7 +199,7 @@ fn search_uses_gguf_filter_and_parses_metadata() {
     assert_eq!(summary.tags, vec!["gguf", "chat"]);
     assert_eq!(summary.downloads, Some(1234));
     assert_eq!(summary.likes, Some(56));
-    assert!(summary.gated);
+    assert_eq!(summary.gated, Some(Gate::Manual));
     assert!(summary.private);
     let info = summary.short_info();
     assert!(info.contains("gguf"));
@@ -220,6 +220,169 @@ fn search_uses_gguf_filter_and_parses_metadata() {
     assert_eq!(pairs.get("search").map(String::as_str), Some("qwen4"));
     assert_eq!(pairs.get("filter").map(String::as_str), Some("gguf"));
     assert_eq!(pairs.get("limit").map(String::as_str), Some("25"));
+    let fields: Vec<String> = url
+        .query_pairs()
+        .filter(|(key, _)| key == "expand[]")
+        .map(|(_, value)| value.into_owned())
+        .collect();
+    assert_eq!(fields, SEARCH_FIELDS);
+}
+
+#[test]
+fn search_reads_all_details_from_one_response() {
+    let body = json!([
+        {
+            "id": "owner/voll-GGUF",
+            "author": "owner",
+            "gated": "auto",
+            "createdAt": "2025-10-31T02:50:31.000Z",
+            "lastModified": "2025-11-01T03:21:00.000Z",
+            "downloadsAllTime": 7608606,
+            "gguf": {
+                "total": 8190735360u64,
+                "architecture": "qwen3vl",
+                "context_length": 262144,
+                "chat_template": "{%- if tools %}...{% endif %}"
+            },
+            "cardData": { "license": "other", "license_name": "frei", "language": ["de", "en"] },
+            "baseModels": { "relation": "quantized", "models": [{ "id": "owner/voll" }] },
+            "siblings": [
+                { "rfilename": "README.md" },
+                { "rfilename": "voll-Q4_K_M.gguf" },
+                { "rfilename": "BF16/voll-BF16-00001-of-00002.gguf" },
+                { "rfilename": "BF16/voll-BF16-00002-of-00002.gguf" },
+                { "rfilename": "mmproj-voll-F16.gguf" }
+            ]
+        },
+        { "id": "owner/leer" },
+        {
+            "id": "owner/falsche-typen",
+            "gated": 1,
+            "createdAt": "gestern",
+            "lastModified": "ä2025-11-01",
+            "gguf": "nein",
+            "cardData": ["x"],
+            "baseModels": null,
+            "siblings": { "rfilename": "x.gguf" },
+            "tags": 5,
+            "downloads": "viele"
+        }
+    ]);
+    let (http, state) = fake_http(vec![Ok(response(200, serde_json::to_vec(&body).unwrap()))]);
+    let results = HfClient::new(http, None).search("voll").expect("Suche");
+    assert_eq!(state.lock().unwrap().requests.len(), 1);
+    assert_eq!(
+        results[0],
+        RepoSummary {
+            id: "owner/voll-GGUF".to_owned(),
+            gated: Some(Gate::Auto),
+            author: Some("owner".to_owned()),
+            architecture: Some("qwen3vl".to_owned()),
+            parameters: Some(8_190_735_360),
+            context_length: Some(262_144),
+            supports_tools: Some(true),
+            quantizations: vec!["BF16".to_owned(), "Q4_K_M".to_owned()],
+            has_mmproj: true,
+            license: Some("frei".to_owned()),
+            languages: vec!["de".to_owned(), "en".to_owned()],
+            base_models: vec!["owner/voll".to_owned()],
+            downloads_all_time: Some(7_608_606),
+            created: Some("2025-10-31".to_owned()),
+            modified: Some("2025-11-01".to_owned()),
+            ..RepoSummary::default()
+        }
+    );
+    for (summary, id) in results[1..]
+        .iter()
+        .zip(["owner/leer", "owner/falsche-typen"])
+    {
+        let empty = RepoSummary {
+            id: id.to_owned(),
+            ..RepoSummary::default()
+        };
+        assert_eq!(*summary, empty);
+    }
+}
+
+#[test]
+fn quantization_labels_are_read_from_common_file_names() {
+    for (stem, expected) in [
+        ("Qwen3-8B-Q4_K_M", Some("Q4_K_M")),
+        ("qwen3-8b.q8_0", Some("Q8_0")),
+        ("model_iq2_xs", Some("IQ2_XS")),
+        ("Inkling-2-Mini-UD-Q2_K_XL", Some("Q2_K_XL")),
+        ("Ternary-Bonsai-2.5-27B-PQ2_0-mtp", Some("PQ2_0")),
+        ("model-f16", Some("F16")),
+        ("Qwen3-8B", None),
+        ("größe-imatrix", None),
+    ] {
+        assert_eq!(quantization_label(stem).as_deref(), expected, "{stem}");
+    }
+}
+
+#[test]
+fn known_context_length_saves_the_metadata_request() {
+    for (known, expected) in [(Some(8192), 8192), (None, 131_072)] {
+        let (http, state) = fake_http(vec![
+            Ok(tree_page(1..4, None)),
+            Ok(range_response(206, Some("bytes 0-9/99"), synthetic_gguf())),
+        ]);
+        let files = HfClient::new(http, None)
+            .list_repo("owner/repo", known)
+            .expect("Dateiliste");
+        assert_eq!(files.hf_context_length, Some(expected));
+        let (path, header) = files.header.expect("Kopf");
+        assert_eq!(path, "Q4/model-Q4-00001-of-00003.gguf");
+        assert_eq!(header.architecture.as_deref(), Some("llama"));
+        // Dateiliste und Kopf, sonst nichts.
+        assert_eq!(state.lock().unwrap().requests.len(), 2);
+    }
+}
+
+#[test]
+fn gguf_header_reads_the_structure_and_skips_word_lists() {
+    let mut data = b"GGUF".to_vec();
+    data.extend_from_slice(&3u32.to_le_bytes());
+    data.extend_from_slice(&0u64.to_le_bytes());
+    data.extend_from_slice(&9u64.to_le_bytes());
+    gguf_key_string(&mut data, "general.architecture", "misch");
+    gguf_key_u32(&mut data, "misch.block_count", 2);
+    gguf_key_u32(&mut data, "misch.expert_count", 8);
+    gguf_key_u32(&mut data, "misch.nextn_predict_layers", 1);
+    gguf_key_u32(&mut data, "misch.attention.head_count", 16);
+    // Liste aus Wahrheitswerten: [true, false].
+    gguf_string(&mut data, "misch.attention.recurrent_layers");
+    data.extend_from_slice(&9u32.to_le_bytes());
+    data.extend_from_slice(&7u32.to_le_bytes());
+    data.extend_from_slice(&2u64.to_le_bytes());
+    data.extend_from_slice(&[1, 0]);
+    gguf_key_u32(&mut data, "misch.context_length", 32768);
+    let structure = data.len();
+    // Ab hier Wortliste, im gelesenen Stück abgeschnitten.
+    gguf_string(&mut data, "tokenizer.ggml.tokens");
+    data.extend_from_slice(&9u32.to_le_bytes());
+    data.extend_from_slice(&8u32.to_le_bytes());
+    data.extend_from_slice(&200_000u64.to_le_bytes());
+
+    for end in [data.len(), structure + 3, structure] {
+        let GgufParse::Found(header) = parse_gguf_header(&data[..end]) else {
+            panic!("Aufbau ist bei {end} vollständig");
+        };
+        assert_eq!(
+            *header,
+            GgufHeader {
+                architecture: Some("misch".to_owned()),
+                context_length: Some(32768),
+                block_count: Some(2),
+                head_count: vec![16],
+                recurrent_layers: vec![1, 0],
+                expert_count: Some(8),
+                mtp_layers: 1,
+                ..GgufHeader::default()
+            }
+        );
+        assert!(header.is_moe());
+    }
 }
 
 #[test]
@@ -319,13 +482,16 @@ fn list_repo_groups_shards_excludes_mmproj_and_reads_lfs_checksums() {
     ]);
     let (http, state) = fake_http(vec![
         Ok(response(200, serde_json::to_vec(&tree).unwrap())),
+        Ok(response(404, Vec::new())),
         Ok(response(
             200,
             br#"{ "gguf": { "context_length": 32768 } }"#.to_vec(),
         )),
     ]);
     let client = HfClient::new(http, None);
-    let files = client.list_repo("owner/repo").expect("Repository-Dateien");
+    let files = client
+        .list_repo("owner/repo", None)
+        .expect("Repository-Dateien");
     assert_eq!(files.repo, "owner/repo");
     assert_eq!(files.hf_context_length, Some(32768));
     assert_eq!(files.quantizations.len(), 2);
@@ -360,7 +526,7 @@ fn list_repo_groups_shards_excludes_mmproj_and_reads_lfs_checksums() {
     );
 
     let state = state.lock().unwrap();
-    assert_eq!(state.requests.len(), 2);
+    assert_eq!(state.requests.len(), 3);
     let tree_url = Url::parse(&state.requests[0].url).unwrap();
     assert_eq!(tree_url.path(), "/api/models/owner/repo/tree/main");
     let pairs: std::collections::BTreeMap<_, _> = tree_url.query_pairs().into_owned().collect();
@@ -368,7 +534,7 @@ fn list_repo_groups_shards_excludes_mmproj_and_reads_lfs_checksums() {
     // Mit `expand` liefert HuggingFace nur 50 statt 1000 Einträge je Seite.
     assert!(!pairs.contains_key("expand"));
     assert_eq!(
-        Url::parse(&state.requests[1].url).unwrap().path(),
+        Url::parse(&state.requests[2].url).unwrap().path(),
         "/api/models/owner/repo"
     );
 }
@@ -389,7 +555,7 @@ fn list_repo_rejects_incomplete_ambiguous_and_unsafe_files() {
         Err("HF-Metadaten nicht verfügbar".to_owned()),
     ]);
     let error = HfClient::new(http, None)
-        .list_repo("owner/repo")
+        .list_repo("owner/repo", None)
         .expect_err("unvollständige Shards");
     assert!(error.contains("unvollständig"));
 
@@ -418,7 +584,7 @@ fn list_repo_rejects_incomplete_ambiguous_and_unsafe_files() {
         Ok(response(200, b"{}".to_vec())),
     ]);
     let files = HfClient::new(http, None)
-        .list_repo("owner/repo")
+        .list_repo("owner/repo", None)
         .expect("verschachtelte GGUF-Dateien werden unterstützt");
     assert_eq!(files.quantizations.len(), 2);
     let nested_quant = files
@@ -463,7 +629,7 @@ fn list_repo_rejects_incomplete_ambiguous_and_unsafe_files() {
         Ok(response(200, b"{}".to_vec())),
     ]);
     let error = HfClient::new(http, None)
-        .list_repo("owner/repo")
+        .list_repo("owner/repo", None)
         .expect_err("doppelter Basisname in Unterordnern");
     assert!(error.contains("mehrdeutig"));
 
@@ -480,7 +646,7 @@ fn list_repo_rejects_incomplete_ambiguous_and_unsafe_files() {
         Ok(response(200, b"{}".to_vec())),
     ]);
     let error = HfClient::new(http, None)
-        .list_repo("owner/repo")
+        .list_repo("owner/repo", None)
         .expect_err("Traversal");
     assert!(error.contains("Unsicherer"));
 
@@ -509,7 +675,7 @@ fn list_repo_rejects_incomplete_ambiguous_and_unsafe_files() {
         Ok(response(200, b"{}".to_vec())),
     ]);
     let error = HfClient::new(http, None)
-        .list_repo("owner/repo")
+        .list_repo("owner/repo", None)
         .expect_err("doppelter Quantisierungsname");
     assert!(error.contains("mehrdeutig"));
 
@@ -535,7 +701,7 @@ fn list_repo_rejects_incomplete_ambiguous_and_unsafe_files() {
         Ok(response(200, b"{}".to_vec())),
     ]);
     let error = HfClient::new(http, None)
-        .list_repo("owner/repo")
+        .list_repo("owner/repo", None)
         .expect_err("doppelter Dateiname");
     assert!(error.contains("mehrdeutig"));
 }
@@ -573,22 +739,28 @@ fn synthetic_gguf() -> Vec<u8> {
 #[test]
 fn gguf_parser_reads_context_length_and_handles_truncation() {
     let data = synthetic_gguf();
-    assert_eq!(parse_gguf_context(&data), GgufParse::Found(Some(131_072)));
+    let GgufParse::Found(header) = parse_gguf_header(&data) else {
+        panic!("Kopf sollte lesbar sein");
+    };
+    assert_eq!(header.architecture.as_deref(), Some("llama"));
+    assert_eq!(header.context_length, Some(131_072));
+    assert_eq!(header.embedding_length, Some(4096));
+    assert!(!header.is_moe());
     for cut in [0, 2, 4, 8, 20, data.len() - 1] {
         assert_eq!(
-            parse_gguf_context(&data[..cut]),
+            parse_gguf_header(&data[..cut]),
             GgufParse::NeedMore,
             "Präfix {cut} sollte NeedMore ergeben"
         );
     }
-    assert_eq!(parse_gguf_context(b"NOPE"), GgufParse::Invalid);
+    assert_eq!(parse_gguf_header(b"NOPE"), GgufParse::Invalid);
     let mut wrong_version = data.clone();
     wrong_version[4..8].copy_from_slice(&9u32.to_le_bytes());
-    assert_eq!(parse_gguf_context(&wrong_version), GgufParse::Invalid);
+    assert_eq!(parse_gguf_header(&wrong_version), GgufParse::Invalid);
 }
 
 #[test]
-fn fetch_gguf_context_retries_with_larger_range_and_resolve_falls_back() {
+fn fetch_gguf_header_retries_with_larger_range_and_resolve_falls_back() {
     let data = synthetic_gguf();
     let truncated = data[..data.len() - 8].to_vec();
     let (http, state) = fake_http(vec![
@@ -601,8 +773,9 @@ fn fetch_gguf_context_retries_with_larger_range_and_resolve_falls_back() {
     ]);
     let client = HfClient::new(http, Some("hf-geheim".to_owned()));
     let context = client
-        .fetch_gguf_context("owner/repo", "Q4_K_M/model.gguf")
-        .expect("GGUF-Kontext")
+        .fetch_gguf_header("owner/repo", "Q4_K_M/model.gguf")
+        .expect("GGUF-Kopf")
+        .context_length
         .expect("Kontextwert");
     assert_eq!(context, 131_072);
     let state = state.lock().unwrap();
@@ -1221,7 +1394,7 @@ fn list_repo_follows_all_pages_and_rejects_foreign_page_links() {
         Ok(response(200, b"{}".to_vec())),
     ]);
     let files = HfClient::new(http, Some("synthetisches-token".to_owned()))
-        .list_repo("owner/repo")
+        .list_repo("owner/repo", None)
         .expect("alle Seiten");
     assert_eq!(files.quantizations.len(), 1);
     assert_eq!(files.quantizations[0].shards, 3);
@@ -1236,7 +1409,7 @@ fn list_repo_follows_all_pages_and_rejects_foreign_page_links() {
             Some(&format!("<{foreign}>; rel=\"next\"")),
         ))]);
         let error = HfClient::new(http, Some("synthetisches-token".to_owned()))
-            .list_repo("owner/repo")
+            .list_repo("owner/repo", None)
             .unwrap_err();
         assert!(error.contains("nächste Seite"), "{error}");
         assert_eq!(state.lock().unwrap().requests.len(), 1);

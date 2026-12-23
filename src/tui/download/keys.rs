@@ -96,11 +96,16 @@ impl TuiState {
                     return UiAction::None;
                 };
                 let repo = summary.id.clone();
+                let context_length = summary.context_length;
                 let seq = self.download.bump_seq();
                 self.download.repo = Some(repo.clone());
                 self.download.phase = DownloadUiPhase::LoadingRepo;
                 self.download.error = None;
-                return UiAction::HfList { seq, repo };
+                return UiAction::HfList {
+                    seq,
+                    repo,
+                    context_length,
+                };
             }
             _ => {}
         }
@@ -141,6 +146,7 @@ impl TuiState {
                     _ => None,
                 };
                 self.download.error = None;
+                self.rank_quantizations();
             }
             KeyCode::Enter => {
                 let Some(quant) = self.download.selected_quantization() else {
@@ -155,6 +161,18 @@ impl TuiState {
                     return UiAction::None;
                 };
                 let first_file = first.path.clone();
+                // Der Kopf dieser Datei ist schon gelesen: keine weitere Anfrage.
+                let known_context = self
+                    .download
+                    .repo_files
+                    .as_ref()
+                    .and_then(|files| files.header.as_ref())
+                    .filter(|(path, _)| *path == first_file)
+                    .and_then(|(_, header)| header.context_length);
+                if let Some(context_length) = known_context {
+                    self.initialize_download_form(context_length);
+                    return UiAction::None;
+                }
                 let hf_default = self
                     .download
                     .repo_files

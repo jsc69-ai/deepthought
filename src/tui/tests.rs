@@ -206,8 +206,9 @@ pub(super) fn download_repo_summary() -> RepoSummary {
         tags: vec!["gguf".to_owned(), "chat".to_owned()],
         downloads: Some(1234),
         likes: Some(56),
-        gated: true,
+        gated: Some(Gate::Manual),
         private: true,
+        ..RepoSummary::default()
     }
 }
 
@@ -243,6 +244,7 @@ pub(super) fn download_repo_files() -> RepoFiles {
             sha256: Some(sha_m),
         }],
         hf_context_length: Some(32768),
+        header: None,
     }
 }
 
@@ -262,7 +264,7 @@ pub(super) fn open_download_confirming(state: &mut TuiState) {
         seq,
         result: Ok(vec![download_repo_summary()]),
     });
-    let UiAction::HfList { seq, repo } = state.handle_key(key(KeyCode::Enter)) else {
+    let UiAction::HfList { seq, repo, .. } = state.handle_key(key(KeyCode::Enter)) else {
         panic!("Repository sollte geladen werden");
     };
     assert_eq!(repo, "owner/model");

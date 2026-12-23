@@ -38,14 +38,14 @@ use crate::cli::{describe_unknown, summarize_snapshot};
 use crate::edit::{read_text, write_text_preserving_format};
 use crate::hf::{
     self, DEFAULT_OUTPUT_LIMIT, DownloadError, DownloadOutcome, DownloadPlan, DownloadProgress,
-    HfClient, Phase as HfPhase, Quantization, RealHfHttp, RepoFiles, RepoSummary,
+    Gate, HfClient, Phase as HfPhase, Quantization, RealHfHttp, RepoFiles, RepoSummary,
 };
 use crate::lock::{LockError, SwitchLock};
 use crate::simulation::RunMode;
 use crate::telemetry::{
-    HostProbe, MemoryTelemetry, ModelTelemetry, RouterMetrics, SystemHostProbe, TelemetryBackend,
-    TelemetryCollector, TelemetrySnapshot, format_duration, format_memory, format_opt_f64,
-    format_opt_u64, format_power,
+    HostMemory, HostProbe, MemoryTelemetry, ModelTelemetry, RouterMetrics, SystemHostProbe,
+    TelemetryBackend, TelemetryCollector, TelemetrySnapshot, format_duration, format_memory,
+    format_opt_f64, format_opt_u64, format_power, sample_host_memory,
 };
 use crate::{models_ini, opencode};
 
