@@ -98,10 +98,14 @@
   <a href="#starten">2. Starten</a>
   <a href="#cli">3. CLI-Befehle</a>
   <a href="#tui">4. TUI-Hauptfenster</a>
-  <a href="#telemetrie">5. Telemetrie-Ansicht</a>
-  <a href="#werte">6. Werte im Detail</a>
-  <a href="#konfiguration">7. Konfiguration</a>
-  <a href="#sicherheit">8. Sicherheit</a>
+  <a href="#download">5. Modelle herunterladen</a>
+  <a href="#loeschen">6. Modelle löschen</a>
+  <a href="#einlesen">7. Modellliste neu einlesen</a>
+  <a href="#telemetrie">8. Telemetrie-Ansicht</a>
+  <a href="#werte">9. Werte im Detail</a>
+  <a href="#konfiguration">10. Konfiguration</a>
+  <a href="#probleme">11. Hilfe bei Problemen</a>
+  <a href="#sicherheit">12. Sicherheit</a>
 </nav>
 
 <h2 id="ueberblick">1. Überblick</h2>
@@ -111,10 +115,12 @@ Es läuft nur bei Bedarf – es gibt keinen dauerhaften Verwaltungsdienst, kein 
 Umgesetzt sind:
 </p>
 <ul>
-  <li>ein <strong>Bibliothekskern</strong> mit dünnem <strong>CLI</strong> (<code>status</code>, <code>switch</code>, <code>unload</code>, <code>telemetry</code>, <code>config</code>),</li>
+  <li>ein <strong>Bibliothekskern</strong> mit dünnem <strong>CLI</strong> (<code>status</code>, <code>switch</code>, <code>unload</code>, <code>telemetry</code>, <code>config</code>, <code>models</code>, <code>opencode</code>),</li>
   <li>eine <strong>SSH-TUI</strong> auf Basis von <code>ratatui</code> mit Modellliste, Modellwechsel und Parameterbearbeitung,</li>
+  <li><strong>Herunterladen</strong> von GGUF-Modellen aus HuggingFace und <strong>Löschen</strong> von Modellen, beides nur in der TUI,</li>
   <li>die formatwahrende Anzeige und Bearbeitung der konfigurierten <code>models.ini</code> und <code>opencode.jsonc</code>,</li>
-  <li>lesende <strong>Telemetrie</strong> für Router und lokalen Host (CLI-Momentaufnahme und grafische TUI-Ansicht im Stil von <code>btop</code>).</li>
+  <li>lesende <strong>Telemetrie</strong> für Router und lokalen Host (CLI-Momentaufnahme und grafische TUI-Ansicht im Stil von <code>btop</code>),</li>
+  <li>ein <strong>Simulationsmodus</strong> zum gefahrlosen Ausprobieren.</li>
 </ul>
 <p>
 Die Anwendungslogik ist über ein Backend-Trait gekapselt und ohne GPU bzw. Produktivdienst testbar
@@ -123,29 +129,47 @@ Die Anwendungslogik ist über ein Backend-Trait gekapselt und ohne GPU bzw. Prod
 
 <h2 id="starten">2. Starten</h2>
 <div class="panel">
-<pre><code># Build (Rust über rustup, Stable)
+<pre><code># Bauen (Rust über rustup, Stable)
 cargo build --release
 
-# TUI starten (nur an einem Terminal gleichzeitig)
-./target/release/deepthought
+# TUI starten
+target/release/deepthought tui
 
 # Einmalige Telemetrie-Momentaufnahme
-./target/release/deepthought telemetry</code></pre>
+target/release/deepthought telemetry
+
+# Ausprobieren ohne Router und Konfiguration
+target/release/deepthought --simulation tui</code></pre>
 </div>
 <p>
-Die TUI nutzt eine gemeinsame prozessübergreifende Sperrdatei für eigene Modellwechsel; fremde Clients
-(wie Open WebUI) werden nicht gesperrt. Ein Modellwechsel ist immer nur als ein eigener Wechsel parallel möglich.
+<code>tui</code> ist ein Befehl und wird ohne Striche geschrieben. Nur Optionen wie <code>--simulation</code> beginnen mit
+zwei Strichen und stehen vor dem Befehl. Ohne Befehl erscheint die Hilfe. Die TUI braucht ein interaktives Terminal,
+zum Beispiel eine SSH-Sitzung, mit mindestens 60 × 22 Zeichen.
+</p>
+<p>
+CLI und TUI teilen sich eine Sperrdatei, damit nie zwei eigene Modellwechsel gleichzeitig laufen.
+Fremde Clients wie Open WebUI werden nicht gesperrt.
+</p>
+
+<h3>Simulationsmodus</h3>
+<p>
+Mit <code>--simulation</code> laufen <code>status</code>, <code>switch</code>, <code>unload</code>, <code>telemetry</code>
+und <code>tui</code> gegen drei simulierte Modelle, ohne Konfiguration, API-Key und Router. Die TUI arbeitet auf
+Beispieldateien in einem temporären Ordner, der beim Beenden entfernt wird. Bearbeiten und Löschen lassen sich so ohne
+Risiko ausprobieren. Echt sind nur die Host-Werte der Telemetrie sowie Suche und Dateiliste von HuggingFace; der Download
+selbst wird simuliert. <code>config</code>, <code>models</code> und <code>opencode</code> gibt es in diesem Modus nicht.
 </p>
 
 <h2 id="cli">3. CLI-Befehle</h2>
 <table>
   <tr><th>Befehl</th><th>Beschreibung</th></tr>
   <tr><td><code>deepthought status</code></td><td>Zeigt Bestand und Zustand der Modelle am Router an (inkl. API-Key-Quellen: <code>--api-key-file</code>, Konfigurationsdatei, <code>LLAMA_API_KEY</code>).</td></tr>
-  <tr><td><code>deepthought switch &lt;ziel&gt;</code></td><td>Wechselt zum Zielmodell: validiert gegen den Router-Bestand, entladen → bestätigen → laden → Endzustand bestätigen. Erfolg wird nur bei bestätigtem Endzustand gemeldet.</td></tr>
-  <tr><td><code>deepthought unload</code></td><td>Entlädt das geladene Modell und bestätigt den entladenen Zustand.</td></tr>
+  <tr><td><code>deepthought switch &lt;modell&gt;</code></td><td>Wechselt zum Zielmodell (ID oder Alias): validiert gegen den Router-Bestand, entladen → bestätigen → laden → Endzustand bestätigen. Erfolg wird nur bei bestätigtem Endzustand gemeldet.</td></tr>
+  <tr><td><code>deepthought unload &lt;modell&gt;</code></td><td>Entlädt das genannte Modell und bestätigt den entladenen Zustand.</td></tr>
   <tr><td><code>deepthought config</code></td><td>Zeigt die wirksame Tool-Konfiguration ohne Schlüsselwert an.</td></tr>
   <tr><td><code>deepthought models &lt;show|get|set|unset&gt;</code></td><td>Zeigt/bearbeitet die <code>models.ini</code> formatwahrend; sensible Werte werden maskiert und nur per <code>--stdin</code> geschrieben.</td></tr>
   <tr><td><code>deepthought opencode &lt;show|get|set|unset&gt;</code></td><td>Wie oben für <code>opencode.jsonc</code> (CST-basiert, Kommentare und Einrückung bleiben erhalten).</td></tr>
+  <tr><td><code>deepthought tui</code></td><td>Startet die Terminal-Oberfläche (<a href="#tui">Kapitel 4</a>).</td></tr>
   <tr><td><code>deepthought telemetry</code></td><td>Einmalige Momentaufnahme als deutscher Text mit Unicode-Balken (und ANSI-Farben an interaktiven Terminals). Exitcode <code>0</code>, sobald <code>/models</code> erfolgreich war, sonst <code>3</code>.</td></tr>
 </table>
 <div class="note">
@@ -154,38 +178,67 @@ Zustandsändernde Aufrufe gegen den laufenden Server erfolgen nie blind: Nach ei
 Laden oder Entladen wird nicht wiederholt.
 </div>
 
+<h3>Wichtige Optionen</h3>
+<table>
+  <tr><th>Option</th><th>Standard</th><th>Bedeutung</th></tr>
+  <tr><td><code>--url &lt;URL&gt;</code></td><td><code>http://192.168.178.42:8080</code></td><td>Adresse des Routers</td></tr>
+  <tr><td><code>--config &lt;Pfad&gt;</code></td><td>siehe <a href="#konfiguration">Kapitel 10</a></td><td>Andere Konfigurationsdatei verwenden</td></tr>
+  <tr><td><code>--api-key-file &lt;Pfad&gt;</code></td><td>–</td><td>Datei mit <code>LLAMA_API_KEY=…</code></td></tr>
+  <tr><td><code>--models-dir &lt;Pfad&gt;</code></td><td>–</td><td>Überschreibt <code>models_dir</code> aus der Konfiguration</td></tr>
+  <tr><td><code>--wait-timeout &lt;Sekunden&gt;</code></td><td>300</td><td>So lange wird höchstens auf bestätigtes Laden oder Entladen gewartet</td></tr>
+  <tr><td><code>--simulation</code></td><td>aus</td><td>Simulationsmodus</td></tr>
+</table>
+
+<h3>Exitcodes</h3>
+<table>
+  <tr><th>Code</th><th>Bedeutung</th></tr>
+  <tr><td><code>0</code></td><td>Erfolg, auch wenn nichts zu ändern war</td></tr>
+  <tr><td><code>2</code></td><td>Ungültige Argumente oder Konfiguration</td></tr>
+  <tr><td><code>3</code></td><td>Status unbekannt, zum Beispiel Router nicht erreichbar oder API-Key falsch</td></tr>
+  <tr><td><code>4</code></td><td>Modell unbekannt oder mehrdeutig</td></tr>
+  <tr><td><code>5</code></td><td>Wechsel oder Entladen nicht bestätigt</td></tr>
+  <tr><td><code>6</code></td><td>Ein eigener Modellwechsel läuft bereits</td></tr>
+  <tr><td><code>7</code></td><td>Eintrag in <code>models.ini</code> oder <code>opencode.jsonc</code> nicht gefunden</td></tr>
+</table>
+
 <h2 id="tui">4. TUI-Hauptfenster</h2>
 <figure class="figure">
 <pre>
- DeepThought · http://192.168.178.42:8080
-┌─ Status · Stand vor 2 s ─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│Geladen: qwen3-14b                                                                                                        │
+ DeepThought · Simulationsmodus
+┌ Status · Stand vor 1 s ──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Geladen: sim-qwen3-8b                                                                                                     │
+│                                                                                                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-┌─ Modelle (3) · ● geladen ──────────────────────┐┌─ Info · qwen3-14b ─────────────────────────────────────────────────────┐
-│   ID           Zustand                         ││Zustand: loaded                                                         │
-│&gt; ● qwen3-14b     loaded                        ││Aliase: qwen                                                            │
-│   gemma3-12b     unloaded                      ││Hinweis: –                                                              │
-│   llama-3.1-8b   unloaded                      │└────────────────────────────────────────────────────────────────────────┘
-│                                                │┌─ llama · models.ini (5) ───────────────────────────────────────────────┐
-│                                                ││Parameter          Wert                                                 │
-│                                                ││n_ctx            4096                                                   │
-│                                                ││temp             0.7                                                    │
-│                                                ││top_k            40                                                     │
-│                                                ││top_p            0.95                                                   │
-│                                                ││repeat_penalty   1.1                                                    │
+┌ Modelle (3) · ● geladen ───────────────────────┐┌ Info · sim-qwen3-8b ───────────────────────────────────────────────────┐
+│    ID                                Zustand   ││Zustand: loaded                                                         │
+│&gt; ● sim-qwen3-8b                      loaded    ││Aliase: qwen                                                            │
+│    sim-llama-70b                     unloaded  ││Hinweis: geladen                                                        │
+│    sim-gemma-27b                     downloaded│└────────────────────────────────────────────────────────────────────────┘
+│                                                │┌ llama · models.ini (5) ────────────────────────────────────────────────┐
+│                                                ││  Parameter                    Wert                                     │
+│                                                ││&gt; [*] n-gpu-layers             99                                       │
+│                                                ││  [*] flash-attn               on                                       │
+│                                                ││  model                        /tmp/deepthought-simulation-28099-1798032│
+│                                                ││  ctx-size                     16384                                    │
+│                                                ││  temp                         0.7                                      │
+│                                                ││                                                                        │
+│                                                ││                                                                        │
 │                                                │└────────────────────────────────────────────────────────────────────────┘
-│                                                │┌─ OpenCode · opencode.jsonc (4) ────────────────────────────────────────┐
-│                                                ││Parameter          Wert                                                 │
-└────────────────────────────────────────────────┘│model            qwen3-14b                                              │
-┌─ Aktionen ─────────────────────────────────────┐│temperature      0.7                                                    │
-│&gt; [ Laden/Wechseln ]                            ││max_tokens       4096                                                   │
-│  [ Entladen ]                                  ││api_key          •••••••• (maskiert)                                    │
+│                                                │┌ OpenCode · opencode.jsonc (3) ─────────────────────────────────────────┐
+│                                                ││  Parameter                    Wert                                     │
+│                                                ││&gt; name                         Qwen3 8B (Simulation)                    │
+└────────────────────────────────────────────────┘│  limit/context                16384                                    │
+┌ Aktionen ──────────────────────────────────────┐│  limit/output                 4096                                     │
+│  [ Laden/Wechseln ]                            ││                                                                        │
+│  [ Entladen ]                                  ││                                                                        │
+│  [ Löschen (x) ]                               ││                                                                        │
 └────────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────┘
-┌─ Meldung ────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│Bereit.                                                                                                                   │
+┌ Meldung ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Modellwechsel bestätigt: sim-qwen3-8b ist geladen (vorher: kein Modell geladen).                                          │
+│                                                                                                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   q: Beenden</pre>
-  <figcaption>Textbasierte Nachbildung des TUI-Hauptfensters (illustrativ, keine echte Aufnahme). Links die Modellliste mit Aktionen, rechts Infos und Parameter zum ausgewählten Modell.</figcaption>
+↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie</pre>
+  <figcaption>Hauptfenster, aufgenommen im Simulationsmodus. Links die Modellliste mit Aktionen, rechts Infos und Parameter zum ausgewählten Modell. Ist das Terminal schmaler als die Fußzeile, fehlen deren letzte Hinweise (hier <code>d: Download</code> und <code>q: Beenden</code>); die Tasten funktionieren trotzdem.</figcaption>
 </figure>
 
 <h3>Bereiche</h3>
@@ -199,6 +252,8 @@ Laden oder Entladen wird nicht wiederholt.
       Zustände: <span class="tag loaded">loaded</span>
       <span class="tag loading">loading</span> / <span class="tag loading">sleeping</span>
       <span class="tag unloaded">unloaded</span> bzw. „unbekannt“ bei Statusfehlern.
+      Ein rotes <code>unloaded</code> bedeutet, dass der letzte Lauf fehlgeschlagen ist oder beim Laden abgebrochen wurde
+      (<a href="#probleme">Kapitel 11</a>).
       Überlaufende Listen zeigen einen Scrollbar (Klick und Ziehen).
     </td>
   </tr>
@@ -207,6 +262,7 @@ Laden oder Entladen wird nicht wiederholt.
     <td>
       <code>[ Laden/Wechseln ]</code> – lädt das ausgewählte Modell; ist ein anderes Modell aktiv, wird vorher entladen
       (mit Bestätigungsdialog). <code>[ Entladen ]</code> – entlädt das geladene Modell.
+      <code>[ Löschen (x) ]</code> – löscht das ausgewählte Modell (<a href="#loeschen">Kapitel 6</a>).
       Erfolg wird nur bei bestätigtem Endzustand gemeldet; Fehlschläge nennen Phase und zuletzt bestätigten Zustand.
     </td>
   </tr>
@@ -219,7 +275,8 @@ Laden oder Entladen wird nicht wiederholt.
     <td>
       Die aus <code>models.ini</code> (llama, inkl. globaler <code>[*]</code>-Sektion) und <code>opencode.jsonc</code>
       für dieses Modell gefilterten Parameter, maskiert. Nicht sensible Werte sind direkt in der TUI bearbeitbar
-      (mit Bestätigung); vor dem Schreiben wird auf externe Änderungen geprüft. Sensible Werte sind nicht bearbeitbar.
+      (mit Bestätigung); vor dem Schreiben wird auf externe Änderungen geprüft. Sensible Werte erscheinen als <code>&lt;redacted&gt;</code> und sind hier nicht bearbeitbar.
+      Nach dem Speichern eines <code>models.ini</code>-Werts liest der Router seine Modellliste neu ein (<a href="#einlesen">Kapitel 7</a>).
     </td>
   </tr>
   <tr>
@@ -231,16 +288,107 @@ Laden oder Entladen wird nicht wiederholt.
 <h3>Tasten</h3>
 <table>
   <tr><th>Taste</th><th>Bedeutung</th></tr>
-  <tr><td><kbd>↑</kbd>/<kbd>↓</kbd></td><td>Auswahl in Modellliste bzw. Parameterzeilen</td></tr>
+  <tr><td><kbd>↑</kbd>/<kbd>↓</kbd> oder <kbd>k</kbd>/<kbd>j</kbd></td><td>Auswahl in Modellliste bzw. Parameterzeilen; auch <kbd>Bild↑</kbd>/<kbd>Bild↓</kbd> und <kbd>Pos1</kbd>/<kbd>Ende</kbd></td></tr>
   <tr><td><kbd>Tab</kbd> / <kbd>Umschalt+Tab</kbd></td><td>Fokus wechseln (Modelle ↔ Aktionen ↔ Parameter)</td></tr>
-  <tr><td><kbd>Enter</kbd> / Klick</td><td>Laden/Wechseln bzw. Entladen auslösen (mit Bestätigungsdialog)</td></tr>
-  <tr><td><kbd>r</kbd> / <kbd>F5</kbd></td><td>Bestand neu laden</td></tr>
+  <tr><td><kbd>Enter</kbd></td><td>In der Modellliste: Laden/Wechseln; auf einer Schaltfläche: deren Aktion; bei Parametern: bearbeiten (auch <kbd>e</kbd>)</td></tr>
+  <tr><td><kbd>u</kbd></td><td>Ausgewähltes Modell entladen (in der Modellliste)</td></tr>
+  <tr><td><kbd>x</kbd> / <kbd>Entf</kbd></td><td>Ausgewähltes Modell löschen</td></tr>
+  <tr><td><kbd>d</kbd></td><td>Download-Ansicht öffnen</td></tr>
+  <tr><td><kbd>y</kbd> / <kbd>n</kbd></td><td>Dialog bestätigen bzw. abbrechen. <kbd>Enter</kbd> bestätigt ebenfalls, außer beim Löschen; <kbd>Esc</kbd> bricht ab.</td></tr>
+  <tr><td><kbd>r</kbd> / <kbd>F5</kbd></td><td>Status und Konfigurationsdateien neu laden; holt ein gescheitertes Neueinlesen nach (<a href="#einlesen">Kapitel 7</a>)</td></tr>
   <tr><td><kbd>t</kbd> / <kbd>T</kbd></td><td>Telemetrie-Ansicht öffnen</td></tr>
-  <tr><td><kbd>q</kbd></td><td>Beenden (während eines Wechsels gesperrt)</td></tr>
+  <tr><td><kbd>q</kbd> / <kbd>Esc</kbd></td><td>Beenden (gesperrt, solange ein Wechsel, Löschen oder Neueinlesen läuft)</td></tr>
   <tr><td>Maus</td><td>Klick auf Modell-/Parameterzeilen, Schaltflächen und Dialoge; Mausrad zum Scrollen</td></tr>
 </table>
 
-<h2 id="telemetrie">5. Telemetrie-Ansicht</h2>
+<h2 id="download">5. Modelle herunterladen</h2>
+<p>
+<kbd>d</kbd> öffnet im Hauptfenster die Download-Ansicht. Nötig sind <code>models_dir</code> und <code>opencode_jsonc</code>
+in der <a href="#konfiguration">Konfiguration</a>. Für geschützte oder private Repositories braucht es zusätzlich <code>hf_token</code>.
+</p>
+<ol>
+  <li><strong>Suchen:</strong> Suchbegriff eingeben, <kbd>Enter</kbd>. Es erscheinen nur Repositories mit GGUF-Dateien.</li>
+  <li><strong>Repository wählen:</strong> mit <kbd>↑</kbd>/<kbd>↓</kbd> und <kbd>Enter</kbd>.</li>
+  <li><strong>Quantisierung wählen:</strong> Aufgeteilte Dateien erscheinen als ein Eintrag mit Gesamtgröße. <kbd>m</kbd> wählt optional eine <code>mmproj</code>-Datei (für Bildeingaben).</li>
+  <li><strong>Prüfen und starten:</strong> Model-ID, Anzeigename, Kontext- und Ausgabelimit lassen sich anpassen (Feld wechseln mit <kbd>Tab</kbd>, leeren mit <kbd>Strg+U</kbd>). Darunter steht, was eingetragen wird. <kbd>Enter</kbd> startet den Download.</li>
+  <li><strong>Fertig:</strong> Die Dateien sind geprüft (SHA256) und in <code>models.ini</code> und <code>opencode.jsonc</code> eingetragen. Der Router liest seine Modellliste neu ein, und das neue Modell ist im Hauptfenster ausgewählt.</li>
+</ol>
+<figure class="figure">
+<pre>
+┌ Download bestätigen (SIMULATION) ──────────────────────────────────────────┐
+│Repository: Qwen/Qwen3-0.6B-GGUF                                            │
+│Quantisierung: Qwen3-0.6B-Q8_0 · 609.8 MiB · 1 Shard(s)                     │
+│                                                                            │
+│&gt; Model-ID: [Qwen3-0.6B-Q8_0▏]                                              │
+│Anzeigename: [Qwen3-0.6B-Q8_0▏]                                             │
+│Kontextlimit: [40960▏]                                                      │
+│Ausgabelimit: [4096▏]                                                       │
+│mmproj: [‹ ohne mmproj ›▏]                                                  │
+│mmproj: im Repository nicht vorhanden                                       │
+│                                                                            │
+│Geplante Einträge (Vorschau):                                               │
+│models.ini: [Qwen3-0.6B-Q8_0] model =                                       │
+│/tmp/deepthought-simulation-28262-1798032677680161245/models/Qwen3-0.6B-Q8_0│
+│/Qwen3-0.6B-Q8_0.gguf                                                       │
+│(kein mmproj)                                                               │
+│opencode.jsonc: /provider/DeepThought/models/Qwen3-0.6B-Q8_0                │
+│name = "Qwen3-0.6B-Q8_0" · limit = { context: 40960, output: 4096 }         │
+│                                                                            │
+│[ Enter: Download starten ]  [ Esc: Abbrechen ]                             │
+└────────────────────────────────────────────────────────────────────────────┘</pre>
+  <figcaption>Bestätigung vor dem Download, aufgenommen im Simulationsmodus.</figcaption>
+</figure>
+<ul>
+  <li>Die Dateien landen in <code>&lt;models_dir&gt;/&lt;Model-ID&gt;/</code>.</li>
+  <li><kbd>Esc</kbd> oder <kbd>q</kbd> bricht einen laufenden Download ab. Der geladene Teil bleibt als <code>.part</code>-Datei erhalten; ein neuer Download mit derselben Model-ID setzt dort fort.</li>
+  <li>Scheitert nur das Eintragen, startest du den Download mit derselben Model-ID noch einmal. Fertige Dateien werden dann geprüft statt neu geladen.</li>
+  <li>Der Provider aus <code>opencode_provider</code> muss in <code>opencode.jsonc</code> schon vorhanden sein; er wird nicht angelegt.</li>
+</ul>
+
+<h2 id="loeschen">6. Modelle löschen</h2>
+<p>
+<kbd>x</kbd>, <kbd>Entf</kbd> oder die Schaltfläche <code>[ Löschen (x) ]</code> öffnet einen Dialog, der genau auflistet, was
+gelöscht wird: der Abschnitt in <code>models.ini</code>, die Einträge in <code>opencode.jsonc</code> und die Dateien im Ordner
+<code>&lt;models_dir&gt;/&lt;Model-ID&gt;/</code>. Bestätigt wird nur mit <kbd>y</kbd> oder Klick, bewusst nicht mit <kbd>Enter</kbd>.
+</p>
+<figure class="figure">
+<pre>
+┌ Löschen bestätigen (SIMULATION) ───────────────────────────────────────────┐
+│Modell löschen: sim-llama-70b                                               │
+│                                                                            │
+│• models.ini: Sektion [sim-llama-70b]                                       │
+│• opencode.jsonc: /provider/DeepThought/models/sim-llama-70b                │
+│• Ordner                                                                    │
+│/tmp/deepthought-simulation-28099-1798032656741162460/models/sim-llama-70b  │
+│(2 Datei(en), 84 B)                                                         │
+│sim-llama-70b-Q4_K_M-00001-of-00002.gguf · 42 B                             │
+│sim-llama-70b-Q4_K_M-00002-of-00002.gguf · 42 B                             │
+│                                                                            │
+│[ y: Löschen ]  [ n/Esc: Abbrechen ]                                        │
+└────────────────────────────────────────────────────────────────────────────┘</pre>
+  <figcaption>Löschdialog, aufgenommen im Simulationsmodus.</figcaption>
+</figure>
+<div class="note">Gelöschte Dateien lassen sich nicht wiederherstellen.</div>
+<ul>
+  <li>Geladene Modelle lassen sich nicht löschen, zuerst entladen. Unmittelbar vor dem Löschen fragt DeepThought den Router noch einmal ab.</li>
+  <li>Dateien außerhalb des Modellordners, etwa lose in <code>models_dir</code>, bleiben erhalten. Dann werden nur die Einträge entfernt.</li>
+  <li>Nutzt ein anderer Abschnitt der <code>models.ini</code> dieselben Dateien, wird das Löschen abgelehnt. Steht dort ein relativer Pfad mit gleichem Dateinamen, ebenfalls; ein absoluter Pfad löst das auf.</li>
+</ul>
+
+<h2 id="einlesen">7. Modellliste neu einlesen</h2>
+<p>
+Nach Änderungen an <code>models.ini</code> muss der Router nicht neu gestartet werden. Die TUI lässt ihn die Datei automatisch
+neu einlesen: nach einem erfolgreichen Download, nach dem Speichern eines <code>models.ini</code>-Parameters und nach dem
+Löschen eines Modells. Das Ergebnis steht unter „Meldung“.
+</p>
+<ul>
+  <li>Neue Modelle erscheinen, gelöschte verschwinden, geänderte Parameter gelten ab dem nächsten Laden.</li>
+  <li>Ein geladenes Modell bleibt geladen, außer seine eigenen oder die globalen Einträge (<code>[*]</code>) wurden geändert. Dann entlädt es der Router und lädt es nicht von selbst wieder. Der Speichern-Dialog warnt vorher.</li>
+  <li>Scheitert das Einlesen, bleibt die Änderung gespeichert. Die Meldung nennt den Grund, <kbd>r</kbd> versucht es erneut.</li>
+  <li>Änderungen mit einem Editor oder mit <code>deepthought models set</code> lösen kein Einlesen aus. Sie wirken beim nächsten Einlesen oder Neustart des Routers.</li>
+</ul>
+
+<h2 id="telemetrie">8. Telemetrie-Ansicht</h2>
 <figure class="figure">
 <pre>
  DeepThought  Telemetrie · http://192.168.178.42:8080                                                                 ● LIVE
@@ -275,13 +423,13 @@ bei schmalem Terminal werden die Panels gestapelt (Slots dort in voller Breite),
 </p>
 <p>
 Datenquellen sind ausschließlich lesend: <code>GET /models</code>, bei genau einem aktiven Modell
-<code>GET /metrics?model=&lt;ID&gt;</code> und <code>GET /slots?model=&lt;ID&gt;</code> (nur numerische Felder,
-keine Prompt-/Generierungstexte) sowie lokale Host-Werte aus <code>/proc</code> und <code>nvidia-smi</code>.
+<code>GET /metrics</code> und <code>GET /slots</code> für dieses Modell (nur numerische Felder,
+keine Prompt-/Generierungstexte; mit <code>autoload=false</code>, damit die Abfrage kein entladenes Modell wieder lädt) sowie lokale Host-Werte aus <code>/proc</code> und <code>nvidia-smi</code>.
 Kein oder mehrere aktive Modelle werden ausdrücklich gemeldet; fehlende optionale Quellen
 (<code>--metrics</code>/<code>--slots</code> deaktiviert, <code>nvidia-smi</code> fehlt) werden je Bereich ausgewiesen.
 </p>
 
-<h2 id="werte">6. Werte im Detail</h2>
+<h2 id="werte">9. Werte im Detail</h2>
 
 <h3>Panel „Modell / Router“ (cyan)</h3>
 <table>
@@ -351,33 +499,49 @@ Thread-Auslastungen als Balkenraster mit Prozentwerten und optionalen ANSI-Farbe
 Keine Verlaufsdaten, kein Sampling-Loop, kein JSON.
 </p>
 
-<h2 id="konfiguration">7. Konfiguration</h2>
+<h2 id="konfiguration">10. Konfiguration</h2>
 <div class="panel">
 <p>
 Lokale Tool-Konfiguration: <code>--config</code>, Standard <code>$XDG_CONFIG_HOME/deepthought/config.toml</code>
 bzw. <code>~/.config/deepthought/config.toml</code>. Schlüsselfreie Vorlage: <code>config.example.toml</code>.
 </p>
-<pre><code>api_key     = "..."          # optional; Quelle für die Router-Authentifizierung
-models_ini  = "~/pfad/zu/models.ini"
-opencode_jsonc = "~/pfad/zu/opencode.jsonc"</code></pre>
+<pre><code>api_key = "..."                            # Router-Authentifizierung
+models_dir = "/pfad/zu/modellen"           # enthält models.ini; Ziel für Downloads
+opencode_jsonc = "~/pfad/zu/opencode.jsonc"
+opencode_provider = "DeepThought"          # Provider in opencode.jsonc (Standard)
+hf_token = "..."                           # nur für geschützte/private HuggingFace-Repositories</code></pre>
 </div>
 <ul>
-  <li>Pfade werden absolut aufgelöst: relativ zur Konfigurationsdatei oder mit führendem <code>~/</code> gegen <code>HOME</code>.</li>
-  <li>Bei gesetztem <code>api_key</code> verlangt DeepThought Rechte ohne Gruppen-/Andere-Zugriff (<code>chmod 600</code>).</li>
+  <li>Alle Felder sind optional; unbekannte Felder werden abgelehnt. <code>deepthought config</code> zeigt, was wirksam ist.</li>
+  <li>Als <code>models.ini</code> gilt immer <code>&lt;models_dir&gt;/models.ini</code>. Das muss dieselbe Datei sein, die der Router verwendet.</li>
+  <li>Pfade dürfen absolut sein, relativ zur Konfigurationsdatei oder mit führendem <code>~/</code> gegen <code>HOME</code> aufgelöst.</li>
+  <li>Bei gesetztem <code>api_key</code> oder <code>hf_token</code> verlangt DeepThought Rechte ohne Gruppen-/Andere-Zugriff (<code>chmod 600</code>).</li>
   <li>API-Key-Quellen in dieser Reihenfolge: <code>--api-key-file</code>, <code>api_key</code> in der Konfigurationsdatei, <code>LLAMA_API_KEY</code> aus der Umgebung.</li>
   <li>Fehlermeldungen und Debug-Ausgaben enthalten keine Dateiinhalte oder Schlüssel.</li>
 </ul>
 
-<h2 id="sicherheit">8. Sicherheit</h2>
+<h2 id="probleme">11. Hilfe bei Problemen</h2>
+<table>
+  <tr><th>Beobachtung</th><th>Ursache und Abhilfe</th></tr>
+  <tr><td>Ein Modell steht rot als <code>unloaded</code> in der Liste</td><td>Der letzte Lauf ist fehlgeschlagen oder wurde während des Ladens abgebrochen; rechts unter „Hinweis“ steht der Exitcode. Die Markierung verschwindet nach dem nächsten Laden und normalen Entladen oder nach dem Neueinlesen der Modellliste. Wird das Modell ohne Abbruch wieder rot, ist es ein echter Fehler, zum Beispiel zu wenig Grafikspeicher.</td></tr>
+  <tr><td>Laden wird „nicht bestätigt“, obwohl kein Fehler erscheint</td><td>Große Modelle brauchen von einer Festplatte oft Minuten. Starte mit längerer Wartezeit, zum Beispiel <code>deepthought --wait-timeout 900 tui</code>.</td></tr>
+  <tr><td>„Ein eigener Modellwechsel läuft bereits“</td><td>Eine andere DeepThought-Sitzung lädt, entlädt, löscht oder liest gerade neu ein. Kurz warten und wiederholen.</td></tr>
+  <tr><td>„Status unbekannt“ mit HTTP 401</td><td>Der API-Key stimmt nicht.</td></tr>
+  <tr><td>„Terminal zu klein“</td><td>Fenster auf mindestens 60 × 22 Zeichen vergrößern.</td></tr>
+</table>
+
+<h2 id="sicherheit">12. Sicherheit</h2>
 <ul>
-  <li>Keine Secrets in Quellcode, Logs, Fehlermeldungen, Tests, Argumenten oder Commits; echte Konfigurationen mit <code>api_key</code> werden nicht eingecheckt.</li>
+  <li>Keine Secrets in Quellcode, Logs, Fehlermeldungen, Tests, Argumenten oder Commits; echte Konfigurationen mit <code>api_key</code> oder <code>hf_token</code> werden nicht eingecheckt.</li>
+  <li>Der <code>hf_token</code> geht ausschließlich an <code>https://huggingface.co</code>, nie an Weiterleitungsziele. Downloads werden vor der Verwendung per SHA256 geprüft.</li>
   <li>Die Telemetrie ist ausschließlich lesend: keine Zustandsänderungen, keine Prompt-/Generierungstexte, keine Verlaufsdateien, kein Cloud-Zugriff.</li>
   <li>Automatisierte Tests nutzen FakeRouter beziehungsweise lokale synthetische Stubs – keine echten Dienste oder Zugangsdaten.</li>
   <li>Modellwechsel: Ziel wird vor dem Entladen validiert; bei nicht bestätigtem Entladen wird abgebrochen; nie auf ein anderes Modell ausweichen.</li>
 </ul>
 
 <footer>
-  DeepThought – Handbuch. Die beiden Abbildungen sind illustrative, textbasierte Nachbildungen und keine echten Screenshots.
+  DeepThought – Handbuch. Die Abbildungen in den Kapiteln 4 bis 6 sind Textaufnahmen aus dem Simulationsmodus, die Telemetrie-Abbildung ist eine illustrative Nachbildung.
+  Stand: 23.12.2026.
   Router: llama.cpp b12977 (Commit 1579b0254) unter <code>/opt/llm/bin/llama-b12977</code>.
 </footer>
 
