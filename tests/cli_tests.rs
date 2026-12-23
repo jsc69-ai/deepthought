@@ -1286,8 +1286,8 @@ llamacpp:n_tokens_max 4096\n";
     let requests = stub.requests();
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[0].path, "/models");
-    assert_eq!(requests[1].path, "/metrics?model=qwen-test");
-    assert_eq!(requests[2].path, "/slots?model=qwen-test");
+    assert_eq!(requests[1].path, "/metrics?model=qwen-test&autoload=false");
+    assert_eq!(requests[2].path, "/slots?model=qwen-test&autoload=false");
     for request in requests {
         assert_eq!(request.method, "GET");
         assert_eq!(

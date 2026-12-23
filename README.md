@@ -347,8 +347,8 @@ Schleifen-, Verlaufs- oder JSON-Ausgabeoption. Es wird nur der laufende
 Moment erfasst.
 
 - **Router:** `GET /models` bestimmt den aktiven Bestand. Bei genau einem
-  aktiven Modell werden `GET /metrics?model=<ID>` (Prometheus-Text inklusive
-  `Process-Start-Time-Unix` für die Laufzeit) und `GET /slots?model=<ID>`
+  aktiven Modell werden `GET /metrics?model=<ID>&autoload=false` (Prometheus-Text inklusive
+  `Process-Start-Time-Unix` für die Laufzeit) und `GET /slots?model=<ID>&autoload=false`
   abgefragt. Der Header heißt „Unix“, enthält in b12977 aber monotone
   Mikrosekunden (`ggml_time_us()`/`CLOCK_MONOTONIC`); DeepThought rechnet ihn
   über die Host-Uptime aus `/proc/uptime` in Laufzeit-Sekunden um, sofern der
@@ -573,14 +573,14 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
   wenn der Zielzustand erreicht ist. Deshalb wird anschließend bestätigt.
 - Alle drei Endpunkte verlangen `Authorization: Bearer ...`; `/health` und UI
   sind öffentlich.
-- Für die Telemetrie liefert `GET /metrics?model=<ID>` Prometheus-Text mit den
+- Für die Telemetrie liefert `GET /metrics?model=<ID>&autoload=false` Prometheus-Text mit den
   ungelabelten `llamacpp:`-Metriken (u. a. `prompt_tokens_seconds`,
   `predicted_tokens_seconds`, `requests_processing`, `requests_deferred`,
   `n_busy_slots_per_decode`, Token-Zähler, `prompt_seconds_total`,
   `tokens_predicted_seconds_total` und `n_tokens_max`) und im Header
   `Process-Start-Time-Unix` die Startzeit des Modellprozesses als monotone
   Mikrosekunden (`ggml_time_us()`/`CLOCK_MONOTONIC`, keine Unix-Sekunden). `GET
-  /slots?model=<ID>` liefert JSON mit numerischen Slot-Feldern (`id`, `n_ctx`,
+  /slots?model=<ID>&autoload=false` liefert JSON mit numerischen Slot-Feldern (`id`, `n_ctx`,
   `is_processing`, `n_prompt_tokens`, `n_prompt_tokens_processed`,
   `n_prompt_tokens_cache`, `next_token[].n_decoded`); Prompt- und
   Generierungstexte werden ignoriert. Beide Endpunkte setzen eine laufende

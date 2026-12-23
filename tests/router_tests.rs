@@ -407,13 +407,16 @@ llamacpp:n_tokens_max 4096\n";
     let requests = stub.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].method, "GET");
-    assert_eq!(requests[0].path, "/metrics?model=qwen%2Ftest");
+    assert_eq!(
+        requests[0].path,
+        "/metrics?model=qwen%2Ftest&autoload=false"
+    );
     assert_eq!(
         requests[0].header("authorization"),
         Some("Bearer synthetic-secret-key")
     );
     assert_eq!(requests[1].method, "GET");
-    assert_eq!(requests[1].path, "/slots?model=qwen%2Ftest");
+    assert_eq!(requests[1].path, "/slots?model=qwen%2Ftest&autoload=false");
     assert_eq!(
         requests[1].header("authorization"),
         Some("Bearer synthetic-secret-key")
@@ -435,5 +438,8 @@ fn telemetry_endpoint_errors_are_mapped_and_redact_key() {
     assert!(rendered.contains("HTTP 501"));
     assert!(rendered.contains("[redacted]"));
     assert!(!rendered.contains(TEST_KEY));
-    assert_eq!(stub.requests()[0].path, "/metrics?model=alpha");
+    assert_eq!(
+        stub.requests()[0].path,
+        "/metrics?model=alpha&autoload=false"
+    );
 }

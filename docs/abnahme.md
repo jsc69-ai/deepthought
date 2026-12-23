@@ -313,8 +313,8 @@ Erwartung:
 ## 7. Telemetrie-Abnahme (lesend, keine Zustandsänderung)
 
 Die Telemetrie ist ausschließlich lesend. Sie fragt `GET /models`, bei genau
-einem aktiven Modell zusätzlich `GET /metrics?model=<ID>` und
-`GET /slots?model=<ID>` ab und liest lokale Systemwerte (`/proc`,
+einem aktiven Modell zusätzlich `GET /metrics?model=<ID>&autoload=false` und
+`GET /slots?model=<ID>&autoload=false` ab und liest lokale Systemwerte (`/proc`,
 `nvidia-smi`). Sie ändert keine Modelle und schreibt keine Dateien; Verlaufs-
 daten werden nicht dauerhaft gespeichert (die TUI hält Sparklines nur im
 Speicher der laufenden Ansicht).

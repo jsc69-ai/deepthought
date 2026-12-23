@@ -141,7 +141,11 @@ impl HttpRouter {
         model_id: &str,
     ) -> Result<(String, Option<u64>), BackendError> {
         let mut url = self.endpoint(path)?;
-        url.query_pairs_mut().append_pair("model", model_id);
+        // Ohne `autoload=false` lädt der Router ein inzwischen entladenes Modell
+        // allein durch diese lesende Abfrage wieder.
+        url.query_pairs_mut()
+            .append_pair("model", model_id)
+            .append_pair("autoload", "false");
         let response = self
             .client
             .get(url)
