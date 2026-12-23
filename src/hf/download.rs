@@ -147,7 +147,7 @@ impl<H: HfHttp> HfClient<H> {
             ));
         }
 
-        let all_files: Vec<&RemoteFile> = plan.files.iter().chain(plan.mmproj.iter()).collect();
+        let all_files = plan.all_files();
         let total_bytes = all_files.iter().try_fold(0u64, |sum, file| {
             sum.checked_add(file.size).ok_or_else(|| {
                 DownloadError::new(Phase::Preflight, "Gesamtgröße des Downloads läuft über.")

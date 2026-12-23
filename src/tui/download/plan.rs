@@ -117,6 +117,7 @@ impl TuiState {
             opencode_provider: self.opencode_provider.clone(),
             files: quant.files,
             mmproj,
+            mtp: self.download.mtp_choice(),
         };
         hf::validate_download_plan(&plan, &models_content, &opencode_content)?;
         Ok(plan)

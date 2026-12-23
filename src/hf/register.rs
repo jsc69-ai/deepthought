@@ -71,6 +71,20 @@ pub fn build_registration_updates(
         .map_err(|error| error.to_string())?;
     }
 
+    // Ohne `spec-type` nutzt llama.cpp auch eingebautes MTP nicht.
+    if plan.mtp != MtpChoice::Off {
+        let mut set = |key: &str, value: &str| -> Result<(), String> {
+            updated_models =
+                models_ini::set(&updated_models, "models.ini", &plan.model_id, key, value)
+                    .map_err(|error| error.to_string())?;
+            Ok(())
+        };
+        set("spec-type", "draft-mtp")?;
+        if let Some(path) = mtp_entry_path(plan) {
+            set("model-draft", &path_text(&path, "MTP-Pfad")?)?;
+        }
+    }
+
     let provider = resolve_provider_pointer(opencode_content, &plan.opencode_provider)?;
     let pointer = registration_pointer(&provider, &plan.model_id);
     let mut updated_opencode =

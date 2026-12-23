@@ -94,6 +94,12 @@ pub(super) fn finished_lines(
                 ))),
                 None => lines.push(Line::from("mmproj: keines")),
             }
+            if let Some(plan) = &download.plan {
+                lines.push(Line::from(format!(
+                    "MTP: {}",
+                    sanitize_cell(&mtp_text(&plan.mtp))
+                )));
+            }
             lines.push(Line::from(texts.registration));
             lines.push(styled_line(
                 sanitize_cell(&outcome.router_hint),

@@ -55,6 +55,7 @@ fn parse_repo_summary(id: &str, item: &Value) -> RepoSummary {
         supports_tools: of(gguf, "chat_template").map(|template| template.contains("tools")),
         quantizations: files.quantizations.into_iter().collect(),
         has_mmproj: files.has_mmproj,
+        has_mtp: files.has_mtp,
         license: license
             .or_else(|| of(card, "license_name"))
             .or_else(|| of(card, "license")),
@@ -113,6 +114,7 @@ fn iso_date(value: Option<&Value>) -> Option<String> {
 struct SiblingFiles {
     quantizations: BTreeSet<String>,
     has_mmproj: bool,
+    has_mtp: bool,
 }
 
 impl SiblingFiles {
@@ -127,6 +129,10 @@ impl SiblingFiles {
             }
             if lower.contains("mmproj") {
                 files.has_mmproj = true;
+                continue;
+            }
+            files.has_mtp |= lower.contains("mtp") || is_mtp_file(path);
+            if is_mtp_file(path) {
                 continue;
             }
             let stem = match parse_shard(file_name) {
@@ -306,18 +312,32 @@ pub(super) fn stem_without_gguf(file_name: &str) -> String {
     }
 }
 
+/// Separate MTP-Datei: am Namen (`mtp-…`) oder am Ordner `MTP` erkennbar. Für
+/// sich allein ist sie kein Modell.
+pub(super) fn is_mtp_file(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let mut segments = lower.rsplit('/');
+    let name = segments.next().unwrap_or_default();
+    name.starts_with("mtp-") || name.starts_with("mtp_") || segments.next() == Some("mtp")
+}
+
 pub(super) fn group_repo_files(
     repo: &str,
     mut files: Vec<RemoteFile>,
 ) -> Result<RepoFiles, String> {
     files.sort_by(|left, right| left.file_name.cmp(&right.file_name));
     let mut mmproj_files = Vec::new();
+    let mut mtp_files: Vec<RemoteFile> = Vec::new();
     let mut single_quants = Vec::new();
     let mut shard_groups: BTreeMap<(String, u32), BTreeMap<u32, RemoteFile>> = BTreeMap::new();
 
     for file in files.drain(..) {
         if file.file_name.to_ascii_lowercase().contains("mmproj") {
             mmproj_files.push(file);
+            continue;
+        }
+        if is_mtp_file(&file.path) {
+            mtp_files.push(file);
             continue;
         }
         if let Some((base, index, total)) = parse_shard(&file.file_name) {
@@ -334,6 +354,7 @@ pub(super) fn group_repo_files(
                 name,
                 total_size: file.size,
                 shards: 1,
+                built_in_mtp: false,
                 files: vec![file],
             });
         }
@@ -367,6 +388,7 @@ pub(super) fn group_repo_files(
             files: shard_files,
             total_size,
             shards: total,
+            built_in_mtp: false,
         });
     }
     quantizations.sort_by(|left, right| left.name.cmp(&right.name));
@@ -383,10 +405,12 @@ pub(super) fn group_repo_files(
             ));
         }
     }
+    mtp_files.sort_by_key(|file| (file.size, file.file_name.len()));
     Ok(RepoFiles {
         repo: repo.to_owned(),
         quantizations,
         mmproj_files,
+        mtp_files,
         hf_context_length: None,
         header: None,
     })

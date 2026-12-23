@@ -51,6 +51,13 @@ pub(super) fn registration_preview_lines(state: &TuiState) -> Vec<Line<'static>>
     } else {
         content.push(Line::from("  (kein mmproj)"));
     }
+    let mtp = download.mtp_choice();
+    if mtp != hf::MtpChoice::Off {
+        let draft = mtp.file().map_or(String::new(), |file| {
+            format!(" · model-draft = …/{}", sanitize_cell(&file.file_name))
+        });
+        content.push(Line::from(format!("  spec-type = draft-mtp{draft}")));
+    }
     let provider_pointer = state
         .config
         .opencode

@@ -108,14 +108,14 @@ impl<H: HfHttp> HfClient<H> {
         // Der Modellaufbau ist für alle Quantisierungen gleich; ein Kopf genügt.
         let model = files
             .quantizations
-            .iter()
-            .find(|quant| !is_mtp_addon(&quant.name))
+            .first()
             .and_then(Quantization::first_file);
         if let Some(path) = model.map(|file| file.path.clone())
             && let Ok(header) = self.fetch_gguf_header(repo, &path)
         {
             files.header = Some((path, Box::new(header)));
         }
+        mark_built_in_mtp(&mut files);
         let header_context = files
             .header
             .as_ref()
@@ -230,6 +230,20 @@ impl<H: HfHttp> HfClient<H> {
                 }
             }
         }
+    }
+}
+
+/// Nennt ein Dateiname MTP, unterscheiden die Namen; sonst gilt der gelesene
+/// Kopf für alle Quantisierungen.
+fn mark_built_in_mtp(files: &mut RepoFiles) {
+    let named = |quant: &Quantization| quant.name.to_ascii_lowercase().contains("mtp");
+    let by_name = files.quantizations.iter().any(named);
+    let in_header = files
+        .header
+        .as_ref()
+        .is_some_and(|(_, header)| header.mtp_layers > 0);
+    for quant in &mut files.quantizations {
+        quant.built_in_mtp = if by_name { named(quant) } else { in_header };
     }
 }
 

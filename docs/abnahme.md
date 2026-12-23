@@ -417,7 +417,7 @@ Unix-Mikrosekunden-Zeitstempel) ergeben weiterhin „unbekannt“.
 
 Der Download ist ausschließlich über die TUI erreichbar (`d`/`D`); es gibt
 keinen CLI-Downloadbefehl. Automatisierte Tests decken die gesamte Kette mit
-synthetischen HTTP-Antworten in `src/hf.rs` und Temporärdateien ab:
+synthetischen HTTP-Antworten in `src/hf/tests.rs` und Temporärdateien ab:
 
 - Suche mit GGUF-Filter und Detailangaben zum ausgewählten Treffer
   aus einer einzigen Anfrage (am 23.12.2026 zusätzlich lesend gegen das echte
@@ -483,6 +483,14 @@ Zusätzlich lesend mit echten HuggingFace-Repositories in der TUI
 Vergleich der Vorhersage ist nicht dokumentiert. Der Nutzer hat die erweiterte
 Suche und das Ranking am 23.12.2026 freigegeben.
 
+Danach ergänzt: MTP wird vorausgewählt, eingerechnet, bei separater Datei mit
+heruntergeladen und in `models.ini` eingeschaltet. Automatisiert geprüft; lesend mit
+echten Repositories (separat: `unsloth/gemma-4-12b-it-GGUF`, eingebaut:
+`unsloth/Qwen3.6-35B-A3B-MTP-GGUF`, ohne MTP); eine getrennte Router-Instanz b12977
+nimmt `spec-type` und `model-draft` an. Der Nutzer hat den Stand am 23.12.2026
+getestet und freigegeben; Messwerte aus einem echten Betrieb mit separater
+MTP-Datei sind hier nicht festgehalten.
+
 ### Modell löschen (TUI)
 
 `x`/`Entf` oder die Schaltfläche „Löschen (x)“ öffnet einen Bestätigungsdialog
@@ -506,22 +514,34 @@ Eintrag wird gemeldet und mit `r` nachgeholt. Am Produktivrouter wurde nur das
 Neueinlesen der unveränderten `models.ini` geprüft; der Bestand blieb gleich.
 Der Nutzer hat den Stand am 23.12.2026 getestet und freigegeben.
 
-### Korrekturen vom 23.12.2026 (noch nicht live geprüft)
+### Korrekturen vom 23.12.2026
 
 Nach der Live-Nutzung geändert und automatisiert geprüft: erneute
 Zustandsprüfung und Wechselsperre beim Löschen, Erkennung geteilter Dateien über
 Links, mehrseitige HuggingFace-Dateilisten, Registrierung bereits fertiger
 Dateien beim erneuten Download sowie Abbruch bei hängender Verbindung. Die
 Dateiliste wurde zusätzlich lesend gegen das echte HuggingFace geprüft, das
-Löschen in der TUI mit `--simulation`. Am echten Router steht die Prüfung aus.
+Löschen in der TUI mit `--simulation`.
+
+Am 23.12.2026 am echten Router geprüft, das Löschen dabei nur mit Testdateien in
+einem temporären Ordner:
+
+- CLI und TUI: Wechsel, Entladen, gemeinsame Sperre (Exitcode `6`), unbekanntes
+  Modell (`4`), falscher API-Key und nicht erreichbarer Router (`3`).
+- Löschen: abgelehnt, wenn das Modell bei offenem Dialog per CLI geladen wurde,
+  während eines Wechsels und bei geteilten Dateien über Links oder relative Pfade.
+- Telemetrie: Entladen bei offener Telemetrie-Ansicht bleibt bestätigt. Vorher lud
+  der Router das Modell durch die Abfrage wieder; behoben mit `autoload=false`.
+
+Nur automatisiert geprüft sind die erneute Registrierung nach einem Fehlschlag und
+der Abbruch bei hängender Verbindung.
 
 ### Simulationsmodus (`--simulation`, ohne Router und Konfiguration)
 
 Automatisiert geprüft (`src/simulation/tests.rs`, `src/tui/simulation/tests.rs`,
 `tests/cli_tests.rs`); die TUI im Simulationsmodus wurde am
 23.12.2026 nach dem Umbau der TUI vom Nutzer getestet und freigegeben. Das
-ersetzt keine Abnahme am echten Router; diese steht für den umgebauten Stand
-noch aus.
+ersetzt keine Prüfung am echten Router; zu dieser siehe den vorigen Abschnitt.
 
 ## 9. Abschluss
 

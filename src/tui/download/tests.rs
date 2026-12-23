@@ -474,6 +474,7 @@ fn quantizations_are_ranked_for_this_computer_and_follow_the_mmproj() {
             }],
             total_size: size,
             shards: 1,
+            built_in_mtp: false,
         }
     };
     let mut files = download_repo_files();
@@ -560,4 +561,84 @@ fn quantizations_without_estimate_stay_sorted_by_name() {
     assert!(text.contains("VRAM unbekannt"), "{text}");
     assert!(text.contains("Dateikopf nicht lesbar"));
     assert!(text.contains("keine Einschätzung"));
+}
+
+#[test]
+fn mtp_is_preselected_counted_and_can_be_switched_off_everywhere() {
+    const MIB: u64 = 1024 * 1024;
+    let (mut state, _directory, _, _) = download_fixture();
+    let draft = hf::RemoteFile {
+        path: "MTP/mtp-model-Q8_0.gguf".to_owned(),
+        file_name: "mtp-model-Q8_0.gguf".to_owned(),
+        size: 512 * MIB,
+        sha256: Some("d".repeat(64)),
+    };
+    open_download_confirming(&mut state);
+    state.handle_key(key(KeyCode::Esc));
+    let without = render(&mut state, 124, 34);
+    assert!(
+        without.contains("MTP: bietet dieses Modell nicht"),
+        "{without}"
+    );
+
+    let files = state.download.repo_files.as_mut().unwrap();
+    files.mtp_files = vec![draft.clone()];
+    files.quantizations[0].total_size = 5 * 1024 * MIB;
+    files.header = Some((
+        "anderer-kopf.gguf".to_owned(),
+        Box::new(hf::GgufHeader {
+            context_length: Some(32768),
+            block_count: Some(36),
+            head_count: vec![32],
+            head_count_kv: vec![8],
+            key_length: Some(128),
+            value_length: Some(128),
+            ..hf::GgufHeader::default()
+        }),
+    ));
+    state.download.search_results[0].parameters = Some(8_190_735_360);
+    state.download.memory = HostMemory {
+        vram_total: Some(24 * 1024 * MIB),
+        ram_available: Some(28 * 1024 * MIB),
+    };
+    state.rank_quantizations();
+    let text = render(&mut state, 124, 34);
+    assert!(text.contains("+ MTP 0,5 +"), "{text}");
+    assert!(
+        text.contains("MTP (t wechselt): mtp-model-Q8_0.gguf"),
+        "{text}"
+    );
+    assert!(text.contains("Qualität gut · MTP"), "{text}");
+    assert!(render(&mut state, MIN_WIDTH, MIN_HEIGHT).contains("MTP (t wechselt)"));
+
+    state.handle_key(key(KeyCode::Char('t')));
+    let text = render(&mut state, 124, 34);
+    assert!(text.contains("MTP (t wechselt): ohne"), "{text}");
+    assert!(!text.contains("+ MTP"), "{text}");
+    state.handle_key(key(KeyCode::Char('t')));
+    assert_eq!(
+        state.download.mtp_choice(),
+        hf::MtpChoice::File(draft.clone())
+    );
+
+    // Formular: letztes Feld, Tippen ändert nichts, Rücktaste schaltet ab.
+    state.initialize_download_form(32768);
+    state.handle_key(key(KeyCode::Up));
+    assert_eq!(state.download.form_field, MTP_FIELD);
+    state.handle_key(key(KeyCode::Char('x')));
+    let ctrl_u = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    let mmproj = state.download.form.mmproj.clone();
+    state.handle_key(ctrl_u);
+    assert_eq!(state.download.form.mmproj, mmproj);
+    let text = render(&mut state, 124, 40);
+    assert!(text.contains("> MTP: [‹ mtp-model-Q8_0.gguf ›"), "{text}");
+    assert!(text.contains("spec-type = draft-mtp · model-draft = …/mtp-model-Q8_0.gguf"));
+    assert_eq!(
+        state.build_download_plan().unwrap().mtp,
+        hf::MtpChoice::File(draft)
+    );
+
+    state.handle_key(key(KeyCode::Backspace));
+    assert_eq!(state.build_download_plan().unwrap().mtp, hf::MtpChoice::Off);
+    assert!(!render(&mut state, 124, 40).contains("spec-type"));
 }

@@ -115,6 +115,7 @@ pub(in crate::tui) fn search_result_detail_lines(
         vec![
             // Vorn, weil lange Quantisierungslisten abgeschnitten werden.
             summary.has_mmproj.then(|| "mmproj vorhanden".to_owned()),
+            summary.has_mtp.then(|| "MTP vorhanden".to_owned()),
             listed("Quantisierungen", &summary.quantizations),
         ],
         vec![hf::rough_fit(summary, memory).map(|rough| rough_fit_text(&rough))],

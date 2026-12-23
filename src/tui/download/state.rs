@@ -46,10 +46,13 @@ impl DownloadForm {
     }
 }
 
-pub(in crate::tui) const DOWNLOAD_FORM_FIELDS: usize = 5;
+pub(in crate::tui) const DOWNLOAD_FORM_FIELDS: usize = 6;
 
 /// Index des mmproj-Auswahlfelds im Bestätigungsformular.
 pub(in crate::tui) const MMPROJ_FIELD: usize = 4;
+
+/// Index des MTP-Auswahlfelds; sein Wert steht in [`DownloadState::mtp_choice`].
+pub(in crate::tui) const MTP_FIELD: usize = 5;
 
 pub(in crate::tui) struct DownloadState {
     pub(in crate::tui) phase: DownloadUiPhase,
@@ -65,6 +68,8 @@ pub(in crate::tui) struct DownloadState {
     pub(in crate::tui) memory: HostMemory,
     pub(in crate::tui) selected_quant: usize,
     pub(in crate::tui) selected_mmproj: Option<usize>,
+    /// Ausdrücklich gewählte MTP-Einstellung; sonst gilt die empfohlene.
+    pub(in crate::tui) wanted_mtp: Option<hf::MtpChoice>,
     pub(in crate::tui) form: DownloadForm,
     pub(in crate::tui) form_field: usize,
     pub(in crate::tui) form_error: Option<String>,
@@ -90,6 +95,7 @@ impl DownloadState {
             memory: HostMemory::default(),
             selected_quant: 0,
             selected_mmproj: None,
+            wanted_mtp: None,
             form: DownloadForm {
                 model_id: String::new(),
                 display_name: String::new(),
@@ -127,7 +133,42 @@ impl DownloadState {
     }
 }
 
+impl DownloadState {
+    /// MTP-Einstellung der ausgewählten Quantisierung.
+    pub(in crate::tui) fn mtp_choice(&self) -> hf::MtpChoice {
+        match (&self.repo_files, self.selected_quantization()) {
+            (Some(files), Some(quant)) => files.mtp_choice(quant, self.wanted_mtp.as_ref()),
+            _ => hf::MtpChoice::Off,
+        }
+    }
+}
+
 impl TuiState {
+    /// Wählt die nächste/vorherige MTP-Einstellung (zyklisch) und rechnet neu.
+    pub(in crate::tui) fn cycle_mtp(&mut self, delta: isize) {
+        let current = self.download.mtp_choice();
+        let options = match (
+            &self.download.repo_files,
+            self.download.selected_quantization(),
+        ) {
+            (Some(files), Some(quant)) => files.mtp_options(quant),
+            _ => return,
+        };
+        let index = options
+            .iter()
+            .position(|option| *option == current)
+            .unwrap_or(0) as isize;
+        let next = (index + delta).rem_euclid(options.len() as isize) as usize;
+        self.set_mtp(options[next].clone());
+    }
+
+    pub(in crate::tui) fn set_mtp(&mut self, choice: hf::MtpChoice) {
+        self.download.wanted_mtp = Some(choice);
+        self.download.error = None;
+        self.download.form_error = None;
+        self.rank_quantizations();
+    }
+
     /// Sortiert die Quantisierungen nach Eignung für diesen Rechner; die
     /// ausgewählte Datei bleibt ausgewählt.
     pub(in crate::tui) fn rank_quantizations(&mut self) {
@@ -154,9 +195,11 @@ impl TuiState {
         });
         let quantizations = std::mem::take(&mut files.quantizations);
         (files.quantizations, download.fits) =
-            hf::rank_quantizations(quantizations, input.as_ref())
-                .into_iter()
-                .unzip();
+            hf::rank_quantizations(quantizations, input.as_ref(), |quant| {
+                files.mtp_choice(quant, download.wanted_mtp.as_ref())
+            })
+            .into_iter()
+            .unzip();
         download.selected_quant = files
             .quantizations
             .iter()

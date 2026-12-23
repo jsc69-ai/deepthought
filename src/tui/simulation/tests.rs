@@ -94,6 +94,7 @@ fn plan() -> DownloadPlan {
         opencode_provider: "DeepThought".to_owned(),
         files: vec![file("a-00001.gguf", 60), file("a-00002.gguf", 40)],
         mmproj: Some(file("mmproj.gguf", 10)),
+        mtp: hf::MtpChoice::Off,
     }
 }
 

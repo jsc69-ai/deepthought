@@ -5,10 +5,12 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Routers **DeepThought**
 Bedarf: ein Bibliothekskern mit dünnem CLI, kein Verwaltungsdienst, kein
 Webfrontend und kein Proxy.
 
-**Stand:** Meilensteine 1 bis 6 sind umgesetzt; zusätzlich ist der
-HuggingFace-Modell-Download in der TUI (`d`/`D`) umgesetzt und automatisiert
-geprüft (die Live-Abnahme gegen HuggingFace und den echten Router steht noch
-aus). Am echten Router geprüft sind
+**Stand (23.12.2026):** Meilensteine 1 bis 6 sind umgesetzt. Dazu kommen in der
+TUI der HuggingFace-Modell-Download (`d`/`D`, seit 21.12.2026 im Einsatz) mit
+Detailangaben aus der Suche, Ranking der Dateien für den eigenen Rechner und
+MTP, das Löschen von Modellen, das automatische Neueinlesen der Modellliste
+sowie der Simulationsmodus; alles automatisiert geprüft und vom Nutzer
+freigegeben. Am echten Router geprüft sind
 `deepthought status`, `deepthought switch <MODELL>`, das bestätigte Entladen
 mit `deepthought unload <MODELL>`, die interaktive SSH-TUI `deepthought tui`
 (`ratatui`, mit Modellliste, Lade-/Entlade-Schaltflächen, Maus- und
@@ -522,7 +524,10 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
      langsam), „zu groß“ und „keine Einschätzung“ bei fehlenden Angaben. Unter
      der Liste steht der geschätzte Bedarf. Es sind Schätzungen; sie sperren
      nichts. Den Modellaufbau liest DeepThought aus dem Kopf einer einzigen Datei
-     (meist eine Anfrage mit 64 KB). Separate `mtp-*.gguf` werden nicht bewertet.
+     (meist eine Anfrage mit 64 KB). Bietet das
+     Modell MTP (Vorhersage mehrerer Token, schnellere Antworten), ist es
+     vorausgewählt: eingebaut oder als separate Datei (`mtp-*.gguf` oder Ordner
+     `MTP/`, die kleinste zuerst). `t` schaltet um, der Bedarf rechnet es mit ein.
      Die Liste gruppiert GGUF-Shards (`...-00001-of-0000N.gguf`) als eine
      Quantisierung mit Name, Gesamtgröße und Shard-Anzahl; `mmproj`-Dateien
      sind getrennt und werden nicht als Quantisierung angeboten. `m` wechselt
@@ -553,7 +558,8 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
      Weiterleitungsziele oder andere Hosts.
   5. Erst nach erfolgreicher Prüfung aller Dateien und erneuter Prüfung auf
      externe Änderungen werden `models.ini` (`[<ID>]`, `model = <absoluter
-     Pfad>`, optional `mmproj = <absoluter Pfad>`) und `opencode.jsonc`
+     Pfad>`, optional `mmproj = <absoluter Pfad>`, bei MTP `spec-type =
+     draft-mtp` und für eine separate Datei `model-draft = <absoluter Pfad>`) und `opencode.jsonc`
      (`/providers/<opencode_provider>/models/<ID>` (oder `/provider/…`, je nach Datei) mit `name` und `limit.context`/
      `limit.output`) formatwahrend und atomar ergänzt. Danach liest der Router
      seine Modellliste automatisch neu ein (siehe unten), und das neue Modell
@@ -683,7 +689,7 @@ und benötigen keine Zugangsdaten:
   synthetischen Dateien (Format-/Rechteerhalt, Maskierung, `--stdin`) und
   `telemetry` inklusive Host-Werten, fehlendem `nvidia-smi`, nicht verfügbaren
   Router-Endpunkten, keinem/mehreren aktiven Modellen und Statusfehler.
-- Unit-Tests in `src/telemetry.rs`: Prometheus- und Slot-Parser (ohne
+- Unit-Tests in `src/telemetry/tests.rs`: Prometheus- und Slot-Parser (ohne
   Prompt-/Generierungstexte), `/proc`-Parser, `nvidia-smi`-Zeilenparser,
   Collector mit injizierter Host-Probe sowie Formatierung mit Balkenanzeigen,
   optionaler ANSI-Farbe und für genau ein, kein oder mehrere aktive Modelle.

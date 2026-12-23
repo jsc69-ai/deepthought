@@ -72,12 +72,15 @@ pub struct Fit {
     /// Größter passender Kontext in Token, höchstens 64k.
     pub context: u64,
     pub context_bytes: u64,
+    /// Größe einer separaten MTP-Datei.
+    pub mtp_bytes: u64,
     pub required_bytes: u64,
     /// 0 bis 100, nach Bits je Parameter.
     pub quality: f64,
     /// Format ohne Vergleichswerte, etwa eigens für 2 Bit gebaute Modelle; die
     /// Bits je Parameter sagen dort wenig über die Qualität.
     pub special_format: bool,
+    /// MTP ist eingeschaltet.
     pub mtp: bool,
     /// Höher ist besser; nur innerhalb eines Repositories vergleichbar.
     pub score: f64,
@@ -96,38 +99,17 @@ impl Fit {
     }
 }
 
-/// Separate MTP-Zusatzdatei; für sich allein kein Modell.
-pub fn is_mtp_addon(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.starts_with("mtp-") || lower.starts_with("mtp_")
-}
-
-fn names_mtp(name: &str) -> bool {
-    name.to_ascii_lowercase().contains("mtp")
-}
-
 /// Sortiert nach Eignung, beste zuerst. Ohne Einschätzung folgt der Name.
+/// `mtp` liefert die MTP-Einstellung je Quantisierung.
 pub fn rank_quantizations(
     quantizations: Vec<Quantization>,
     input: Option<&FitInput>,
+    mtp: impl Fn(&Quantization) -> MtpChoice,
 ) -> Vec<(Quantization, Option<Fit>)> {
-    // Nennt ein Dateiname MTP, unterscheiden die Namen; sonst gilt der Kopf.
-    let by_name = quantizations
-        .iter()
-        .any(|quant| names_mtp(&quant.name) && !is_mtp_addon(&quant.name));
     let mut ranked: Vec<_> = quantizations
         .into_iter()
         .map(|quant| {
-            let fit = input
-                .filter(|_| !is_mtp_addon(&quant.name))
-                .and_then(|input| {
-                    let mtp = if by_name {
-                        names_mtp(&quant.name)
-                    } else {
-                        input.header.mtp_layers > 0
-                    };
-                    assess(&quant, mtp, input)
-                });
+            let fit = input.and_then(|input| assess(&quant, &mtp(&quant), input));
             (quant, fit)
         })
         .collect();
@@ -145,7 +127,7 @@ pub fn rank_quantizations(
 }
 
 /// `None`, wenn Angaben fehlen oder nicht zusammenpassen.
-fn assess(quant: &Quantization, mtp: bool, input: &FitInput) -> Option<Fit> {
+fn assess(quant: &Quantization, mtp: &MtpChoice, input: &FitInput) -> Option<Fit> {
     let vram = input.memory.vram_total?;
     let header = input.header;
     let bits = match input.parameters {
@@ -163,11 +145,15 @@ fn assess(quant: &Quantization, mtp: bool, input: &FitInput) -> Option<Fit> {
         .unwrap_or(PREFERRED_CONTEXT)
         .min(PREFERRED_CONTEXT);
     let shortest = longest.min(MINIMUM_CONTEXT);
-    let fixed = quant.total_size + input.mmproj_bytes + VRAM_RESERVE;
+    // Eine separate MTP-Datei nutzt den Kontextspeicher des Hauptmodells mit.
+    let mtp_bytes = mtp.file().map_or(0, |file| file.size);
+    let fixed = quant.total_size + input.mmproj_bytes + mtp_bytes + VRAM_RESERVE;
+    let context_bytes =
+        |context| context_bytes(header, context, input.cache, *mtp == MtpChoice::BuiltIn);
     let fitting = |budget: u64| {
         let mut context = longest;
         loop {
-            let bytes = context_bytes(header, context, input.cache)?;
+            let bytes = context_bytes(context)?;
             if fixed + bytes <= budget {
                 return Some((context, bytes));
             }
@@ -179,22 +165,22 @@ fn assess(quant: &Quantization, mtp: bool, input: &FitInput) -> Option<Fit> {
         }
     };
 
-    context_bytes(header, longest, input.cache)?;
+    context_bytes(longest)?;
     let total = vram
         + input
             .memory
             .ram_available
             .unwrap_or(0)
             .saturating_sub(RAM_RESERVE);
-    let (placement, (context, context_bytes)) = if let Some(found) = fitting(vram) {
+    let (placement, (context, kv_bytes)) = if let Some(found) = fitting(vram) {
         (Placement::Gpu, found)
     } else if let Some(found) = fitting(total) {
         (Placement::Split, found)
     } else {
-        let bytes = context_bytes(header, shortest, input.cache)?;
+        let bytes = context_bytes(shortest)?;
         (Placement::TooBig, (shortest, bytes))
     };
-    let required_bytes = fixed + context_bytes;
+    let required_bytes = fixed + kv_bytes;
     let placement_penalty = match placement {
         Placement::Split => {
             // Anteil des freien RAM: mehr belegt heißt langsamer und enger.
@@ -214,19 +200,28 @@ fn assess(quant: &Quantization, mtp: bool, input: &FitInput) -> Option<Fit> {
     Some(Fit {
         placement,
         context,
-        context_bytes,
+        context_bytes: kv_bytes,
+        mtp_bytes,
         required_bytes,
         quality,
         special_format: quantization_label(&quant.name)
             .is_some_and(|label| label_bits(&label).is_none()),
-        mtp,
-        score: quality - context_penalty - placement_penalty + if mtp { 2.0 } else { 0.0 },
+        mtp: *mtp != MtpChoice::Off,
+        score: quality - context_penalty - placement_penalty
+            + if *mtp == MtpChoice::Off { 0.0 } else { 2.0 },
     })
 }
 
 /// KV-Cache für `context` Token. Schichten ohne vollen Kontext zählen weniger;
 /// unbekannte Sonderformen werden eher zu hoch als zu niedrig geschätzt.
-pub(super) fn context_bytes(header: &GgufHeader, context: u64, cache: CacheTypes) -> Option<u64> {
+/// Eingebaute MTP-Schichten zählen nur mit `mtp`. llama.cpp gibt ihnen einen
+/// eigenen Kontext, der den Cache-Typ des Hauptmodells nicht übernimmt (`f16`).
+pub(super) fn context_bytes(
+    header: &GgufHeader,
+    context: u64,
+    cache: CacheTypes,
+    mtp: bool,
+) -> Option<u64> {
     let layers = usize::try_from(header.block_count?)
         .ok()
         .filter(|n| *n <= 4096)?;
@@ -238,21 +233,25 @@ pub(super) fn context_bytes(header: &GgufHeader, context: u64, cache: CacheTypes
     };
     let key_length = header.key_length.or_else(head_size)?;
     let value_length = header.value_length.or_else(head_size)?;
-    let row = key_length as f64 * cache.key + value_length as f64 * cache.value;
+    let row = |cache: CacheTypes| key_length as f64 * cache.key + value_length as f64 * cache.value;
+    let mtp_cache = CacheTypes::from_names(None, None);
+    let is_mtp_layer = |layer: usize| layer as u64 + header.mtp_layers >= layers as u64;
 
     let built_in_window = header
         .architecture
         .as_deref()
         .and_then(built_in_window_interval);
     let tokens = |layer: usize| {
-        let mtp_layer = layer as u64 + header.mtp_layers >= layers as u64;
+        if is_mtp_layer(layer) {
+            return if mtp { context } else { 0 };
+        }
         let every = |interval: u64| (layer as u64 + 1).is_multiple_of(interval);
         let recurrent = match (&header.recurrent_layers[..], header.full_attention_interval) {
             ([], Some(interval)) if interval > 1 => !every(interval),
             ([], _) => false,
             (layers, _) => layers.get(layer).is_some_and(|flag| *flag > 0),
         };
-        if recurrent && !mtp_layer {
+        if recurrent {
             return 0;
         }
         let windowed = match &header.sliding_window_pattern[..] {
@@ -271,7 +270,14 @@ pub(super) fn context_bytes(header: &GgufHeader, context: u64, cache: CacheTypes
         each => each.get(layer).copied().unwrap_or(heads),
     };
     let bytes: f64 = (0..layers)
-        .map(|layer| tokens(layer) as f64 * kv_heads(layer) as f64 * row)
+        .map(|layer| {
+            let row = row(if is_mtp_layer(layer) {
+                mtp_cache
+            } else {
+                cache
+            });
+            tokens(layer) as f64 * kv_heads(layer) as f64 * row
+        })
         .sum();
     Some(bytes as u64)
 }
@@ -429,7 +435,12 @@ mod tests {
             files: Vec::new(),
             total_size: gib(size),
             shards: 1,
+            built_in_mtp: name.ends_with("mtp"),
         }
+    }
+
+    fn off(_: &Quantization) -> MtpChoice {
+        MtpChoice::Off
     }
 
     fn input(header: &GgufHeader, parameters: u64) -> FitInput<'_> {
@@ -447,7 +458,7 @@ mod tests {
         let header = qwen3_8b();
         let f16 = CacheTypes::from_names(None, Some("unbekannt"));
         // 36 Schichten x 8 Köpfe x (128 + 128) x 2 Byte je Token.
-        assert_eq!(context_bytes(&header, 1000, f16), Some(147_456_000));
+        assert_eq!(context_bytes(&header, 1000, f16, true), Some(147_456_000));
         assert_eq!(CacheTypes::from_names(Some("q8_0"), Some("q8_0")), Q8);
 
         let without_lengths = GgufHeader {
@@ -456,7 +467,7 @@ mod tests {
             ..header.clone()
         };
         assert_eq!(
-            context_bytes(&without_lengths, 1000, f16),
+            context_bytes(&without_lengths, 1000, f16, true),
             Some(147_456_000)
         );
 
@@ -467,13 +478,22 @@ mod tests {
             mtp_layers: 1,
             ..header.clone()
         };
-        assert_eq!(context_bytes(&hybrid, 1000, f16), Some(3 * 4_096_000));
+        assert_eq!(context_bytes(&hybrid, 1000, f16, true), Some(3 * 4_096_000));
+        assert_eq!(
+            context_bytes(&hybrid, 1000, f16, false),
+            Some(2 * 4_096_000)
+        );
+        // Der MTP-Kontext bleibt `f16`, auch wenn das Modell `q8_0` nutzt.
+        assert_eq!(
+            context_bytes(&hybrid, 1000, Q8, true),
+            Some(2 * 2_176_000 + 4_096_000)
+        );
         let listed = GgufHeader {
             block_count: Some(4),
             recurrent_layers: vec![1, 1, 1, 0],
             ..header.clone()
         };
-        assert_eq!(context_bytes(&listed, 1000, f16), Some(4_096_000));
+        assert_eq!(context_bytes(&listed, 1000, f16, true), Some(4_096_000));
 
         let windowed = GgufHeader {
             block_count: Some(2),
@@ -481,7 +501,10 @@ mod tests {
             sliding_window_pattern: vec![1, 0],
             ..header.clone()
         };
-        assert_eq!(context_bytes(&windowed, 10_000, f16), Some(11_000 * 4096));
+        assert_eq!(
+            context_bytes(&windowed, 10_000, f16, true),
+            Some(11_000 * 4096)
+        );
         // Gemma 3 nennt nur das Fenster; das Muster kennt llama.cpp selbst.
         let gemma = GgufHeader {
             architecture: Some("gemma3".to_owned()),
@@ -489,8 +512,11 @@ mod tests {
             sliding_window: Some(488),
             ..header
         };
-        assert_eq!(context_bytes(&gemma, 10_000, f16), Some(15_000 * 4096));
-        assert_eq!(context_bytes(&GgufHeader::default(), 1000, f16), None);
+        assert_eq!(
+            context_bytes(&gemma, 10_000, f16, true),
+            Some(15_000 * 4096)
+        );
+        assert_eq!(context_bytes(&GgufHeader::default(), 1000, f16, true), None);
     }
 
     #[test]
@@ -502,16 +528,13 @@ mod tests {
             quant("m-Q4_K_M", 4.7),
             quant("m-Q5_K_M", 5.45),
             quant("m-Q8_0", 8.1),
-            quant("mtp-m", 0.4),
         ];
-        let ranked = rank_quantizations(quants.clone(), Some(&input(&header, 8_190_735_360)));
+        let ranked = rank_quantizations(quants.clone(), Some(&input(&header, 8_190_735_360)), off);
         let names: Vec<&str> = ranked
             .iter()
             .map(|(quant, _)| quant.name.as_str())
             .collect();
         assert_eq!(names[..2], ["m-Q5_K_M", "m-Q4_K_M"]);
-        assert_eq!(names[5], "mtp-m");
-        assert!(ranked[5].1.is_none(), "Zusatzdatei ist kein Modell");
 
         let best = ranked[0].1.as_ref().unwrap();
         assert_eq!((best.placement, best.context), (Placement::Gpu, 40960));
@@ -535,7 +558,7 @@ mod tests {
             mmproj_bytes: gib(1.4),
             ..input(&header, 8_190_735_360)
         };
-        let ranked = rank_quantizations(quants, Some(&with_mmproj));
+        let ranked = rank_quantizations(quants, Some(&with_mmproj), off);
         let (_, q8) = ranked.iter().find(|(q, _)| q.name == "m-Q8_0").unwrap();
         assert_eq!(q8.as_ref().unwrap().placement, Placement::Split);
     }
@@ -555,7 +578,7 @@ mod tests {
         let quants = vec![quant("m-Q4_K_M", 8.4), quant("m-Q8_0", 14.7)];
         let best = |header: &GgufHeader| {
             let (quant, fit) =
-                rank_quantizations(quants.clone(), Some(&input(header, 14_770_000_000)))
+                rank_quantizations(quants.clone(), Some(&input(header, 14_770_000_000)), off)
                     .swap_remove(0);
             (quant.name, fit.unwrap().placement)
         };
@@ -568,7 +591,7 @@ mod tests {
             quant("m-Q5_K_M", 24.4),
             quant("m-Q8_0", 34.0),
         ];
-        let ranked = rank_quantizations(large, Some(&input(&moe, 35_500_000_000)));
+        let ranked = rank_quantizations(large, Some(&input(&moe, 35_500_000_000)), off);
         assert_eq!(ranked[2].0.name, "m-Q8_0");
     }
 
@@ -577,7 +600,7 @@ mod tests {
         let header = qwen3_8b();
         let base = input(&header, 70_000_000_000);
         let one = |name: &str, size: f64, input: &FitInput| {
-            rank_quantizations(vec![quant(name, size)], Some(input))
+            rank_quantizations(vec![quant(name, size)], Some(input), off)
                 .swap_remove(0)
                 .1
         };
@@ -599,27 +622,53 @@ mod tests {
         let ternary = one("m-Q2_0-mtp", 7.4, &input(&header, 27_000_000_000)).unwrap();
         assert!(ternary.quality_label().contains("Sonderformat"));
 
-        let ranked = rank_quantizations(vec![quant("b", 1.0), quant("a", 2.0)], None);
+        let ranked = rank_quantizations(vec![quant("b", 1.0), quant("a", 2.0)], None, off);
         assert_eq!(ranked[0].0.name, "a", "ohne Angaben wie bisher nach Namen");
     }
 
     #[test]
-    fn mtp_is_a_tiebreaker_and_short_contexts_are_accepted() {
+    fn mtp_counts_only_when_enabled_and_short_contexts_are_accepted() {
         let header = GgufHeader {
             context_length: Some(8192),
+            block_count: Some(37),
+            mtp_layers: 1,
             ..qwen3_8b()
         };
-        let ranked = rank_quantizations(
-            vec![quant("m-Q4_K_M", 4.7), quant("m-Q4_K_M-mtp", 4.75)],
-            Some(&input(&header, 8_190_735_360)),
+        let input = input(&header, 8_190_735_360);
+        let quants = || vec![quant("m-Q4_K_M", 4.7), quant("m-Q4_K_M-mtp", 4.75)];
+        let addon = RemoteFile {
+            path: "mtp-m.gguf".to_owned(),
+            file_name: "mtp-m.gguf".to_owned(),
+            size: gib(0.5),
+            sha256: None,
+        };
+        let of = |ranked: &[(Quantization, Option<Fit>)], name: &str| {
+            let (_, fit) = ranked.iter().find(|(quant, _)| quant.name == name).unwrap();
+            fit.clone().unwrap()
+        };
+
+        let built_in = |quant: &Quantization| match quant.built_in_mtp {
+            true => MtpChoice::BuiltIn,
+            false => MtpChoice::Off,
+        };
+        let on = rank_quantizations(quants(), Some(&input), built_in);
+        assert_eq!(
+            on[0].0.name, "m-Q4_K_M-mtp",
+            "MTP entscheidet bei Gleichstand"
         );
-        assert_eq!(ranked[0].0.name, "m-Q4_K_M-mtp");
-        let fits: Vec<_> = ranked
-            .iter()
-            .map(|(_, fit)| fit.as_ref().unwrap())
-            .collect();
-        assert_eq!((fits[0].mtp, fits[1].mtp), (true, false));
-        assert_eq!(fits[0].context, 8192);
+        let (with, without) = (of(&on, "m-Q4_K_M-mtp"), of(&on, "m-Q4_K_M"));
+        assert_eq!((with.mtp, without.mtp), (true, false));
+        assert!(with.context_bytes > without.context_bytes);
+        assert_eq!((with.context, with.mtp_bytes), (8192, 0));
+
+        let file = |_: &Quantization| MtpChoice::File(addon.clone());
+        let separate = of(
+            &rank_quantizations(quants(), Some(&input), file),
+            "m-Q4_K_M",
+        );
+        assert_eq!(separate.mtp_bytes, gib(0.5));
+        assert_eq!(separate.context_bytes, without.context_bytes);
+        assert_eq!(separate.required_bytes, without.required_bytes + gib(0.5));
     }
 
     #[test]

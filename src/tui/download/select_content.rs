@@ -27,9 +27,9 @@ pub(super) fn select_quant_lines(
     ));
     lines.push(Line::from(""));
 
-    // Repository, Rechner, Leerzeile oben; Leerzeile, Auswahl, Bedarf, mmproj unten.
+    // Repository, Rechner, Leerzeile oben; Leerzeile, Auswahl, Bedarf, mmproj, MTP unten.
     let error_lines = usize::from(download.error.is_some());
-    let capacity = height.saturating_sub(7 + error_lines).max(1);
+    let capacity = height.saturating_sub(8 + error_lines).max(1);
     let (start, end) =
         visible_download_window(files.quantizations.len(), download.selected_quant, capacity);
     let names = short_names(&files.quantizations);
@@ -46,7 +46,7 @@ pub(super) fn select_quant_lines(
     for index in start..end {
         let quant = &files.quantizations[index];
         let fit = download.fits.get(index).and_then(Option::as_ref);
-        let (rating, style) = rating(quant, fit, is_moe);
+        let (rating, style) = rating(fit, is_moe);
         let rank = match fit {
             Some(fit) if fit.placement != hf::Placement::TooBig => {
                 if index < NUMBERED_RANKS {
@@ -116,7 +116,39 @@ pub(super) fn select_quant_lines(
         &format!("mmproj (m wechselt): {mmproj_name}  ·  {available}"),
         width,
     )));
+    lines.push(Line::from(clip_download_text(
+        &mtp_line(download, files),
+        width,
+    )));
     push_error(lines, &download.error, theme::error_bold());
+}
+
+fn mtp_line(download: &DownloadState, files: &RepoFiles) -> String {
+    let options = download
+        .selected_quantization()
+        .map(|quant| files.mtp_options(quant))
+        .unwrap_or_default();
+    let others: Vec<String> = options
+        .iter()
+        .filter(|option| **option != hf::MtpChoice::Off)
+        .map(mtp_text)
+        .collect();
+    if others.is_empty() {
+        return "MTP: bietet dieses Modell nicht".to_owned();
+    }
+    format!(
+        "MTP (t wechselt): {}  ·  verfügbar: {}",
+        mtp_text(&download.mtp_choice()),
+        others.join(", ")
+    )
+}
+
+pub(in crate::tui) fn mtp_text(choice: &hf::MtpChoice) -> String {
+    match choice {
+        hf::MtpChoice::Off => "ohne".to_owned(),
+        hf::MtpChoice::BuiltIn => "eingebaut".to_owned(),
+        hf::MtpChoice::File(file) => file.file_name.clone(),
+    }
 }
 
 /// Speicher dieses Rechners und Aufbau des Modells.
@@ -148,14 +180,9 @@ fn host_summary(download: &DownloadState, files: &RepoFiles) -> String {
 }
 
 /// Text und Stil der Einschätzung in einer Zeile.
-fn rating(quant: &Quantization, fit: Option<&hf::Fit>, is_moe: bool) -> (String, Style) {
+fn rating(fit: Option<&hf::Fit>, is_moe: bool) -> (String, Style) {
     let Some(fit) = fit else {
-        let text = if hf::is_mtp_addon(&quant.name) {
-            "MTP-Zusatzdatei, kein eigenes Modell"
-        } else {
-            "keine Einschätzung"
-        };
-        return (text.to_owned(), theme::muted());
+        return ("keine Einschätzung".to_owned(), theme::muted());
     };
     let (placement, style) = match fit.placement {
         hf::Placement::Gpu => ("GPU", theme::success()),
@@ -182,6 +209,9 @@ fn requirement(quant: &Quantization, fit: Option<&hf::Fit>, mmproj: u64) -> Stri
     let mut parts = vec![format!("Datei {}", gib(quant.total_size))];
     if mmproj > 0 {
         parts.push(format!("mmproj {}", gib(mmproj)));
+    }
+    if fit.mtp_bytes > 0 {
+        parts.push(format!("MTP {}", gib(fit.mtp_bytes)));
     }
     parts.push(format!("Kontext {}", gib(fit.context_bytes)));
     parts.push(format!("Reserve {}", gib(hf::VRAM_RESERVE)));

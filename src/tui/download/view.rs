@@ -50,7 +50,7 @@ pub(in crate::tui) fn draw_download_view(
             "Dateiliste wird geladen ...  ·  Esc: zurück  ·  Ctrl+C: schließen"
         }
         DownloadUiPhase::SelectQuant => {
-            "↑/↓ bzw. Mausrad: Quantisierung  ·  m: mmproj  ·  Enter: Weiter  ·  Esc: zurück"
+            "↑/↓ bzw. Mausrad: Quantisierung  ·  m: mmproj  ·  t: MTP  ·  Enter: Weiter  ·  Esc: zurück"
         }
         DownloadUiPhase::Preparing => {
             "GGUF-Metadaten werden gelesen ...  ·  Esc: zurück  ·  Ctrl+C: schließen"

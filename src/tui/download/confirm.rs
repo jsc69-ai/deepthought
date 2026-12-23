@@ -30,9 +30,12 @@ pub(in crate::tui) fn draw_download_confirm_popup(frame: &mut Frame, area: Rect,
         "Kontextlimit",
         "Ausgabelimit",
         "mmproj",
+        "MTP",
     ];
     for (index, label) in labels.iter().enumerate() {
-        let value = if index == MMPROJ_FIELD {
+        let value = if index == MTP_FIELD {
+            format!("‹ {} ›", sanitize_cell(&mtp_text(&download.mtp_choice())))
+        } else if index == MMPROJ_FIELD {
             let chosen = download.form.field(index);
             if chosen.is_empty() {
                 "‹ ohne mmproj ›".to_owned()

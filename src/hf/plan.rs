@@ -115,6 +115,12 @@ pub fn mmproj_entry_path(plan: &DownloadPlan) -> Option<PathBuf> {
         .map(|file| absolute_model_dir(plan).join(&file.file_name))
 }
 
+pub fn mtp_entry_path(plan: &DownloadPlan) -> Option<PathBuf> {
+    plan.mtp
+        .file()
+        .map(|file| absolute_model_dir(plan).join(&file.file_name))
+}
+
 pub(super) fn validate_plan_static(plan: &DownloadPlan) -> Result<(), String> {
     split_repo_id(&plan.repo)?;
     if !is_valid_model_id(&plan.model_id) {
@@ -129,7 +135,7 @@ pub(super) fn validate_plan_static(plan: &DownloadPlan) -> Result<(), String> {
         return Err("Der Downloadplan enthält keine Modelldatei.".to_owned());
     }
     let mut names = BTreeSet::new();
-    for file in plan.files.iter().chain(plan.mmproj.iter()) {
+    for file in plan.all_files() {
         let source_name = validated_repo_segments(&file.path)?
             .last()
             .copied()
@@ -202,7 +208,7 @@ pub fn validate_config_contents(
 pub(super) fn validate_target_directory(plan: &DownloadPlan) -> Result<(), String> {
     let target_dir = absolute_model_dir(plan);
     let mut expected = BTreeSet::new();
-    for file in plan.files.iter().chain(plan.mmproj.iter()) {
+    for file in plan.all_files() {
         expected.insert(file.file_name.clone());
         expected.insert(format!("{}.part", file.file_name));
     }

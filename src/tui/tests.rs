@@ -236,6 +236,7 @@ pub(super) fn download_repo_files() -> RepoFiles {
             ],
             total_size: 300,
             shards: 2,
+            built_in_mtp: false,
         }],
         mmproj_files: vec![RemoteFile {
             path: "mmproj-model-f16.gguf".to_owned(),
@@ -243,6 +244,7 @@ pub(super) fn download_repo_files() -> RepoFiles {
             size: 50,
             sha256: Some(sha_m),
         }],
+        mtp_files: Vec::new(),
         hf_context_length: Some(32768),
         header: None,
     }

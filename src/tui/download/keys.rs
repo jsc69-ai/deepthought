@@ -133,6 +133,7 @@ impl TuiState {
                 self.download.phase = DownloadUiPhase::RepoResults;
                 self.download.error = None;
             }
+            KeyCode::Char('t' | 'T') => self.cycle_mtp(1),
             KeyCode::Char('m' | 'M') => {
                 let mmproj_len = self
                     .download
@@ -215,6 +216,14 @@ impl TuiState {
                     self.download.form_error = Some(message);
                 }
             },
+            KeyCode::Left if self.download.form_field == MTP_FIELD => self.cycle_mtp(-1),
+            KeyCode::Right | KeyCode::Char(' ') if self.download.form_field == MTP_FIELD => {
+                self.cycle_mtp(1);
+            }
+            KeyCode::Backspace if self.download.form_field == MTP_FIELD => {
+                self.set_mtp(hf::MtpChoice::Off);
+            }
+            KeyCode::Char(_) if self.download.form_field == MTP_FIELD => {}
             KeyCode::Left if self.download.form_field == MMPROJ_FIELD => {
                 self.cycle_mmproj(-1);
             }

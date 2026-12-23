@@ -36,6 +36,8 @@ pub struct RepoSummary {
     /// Quantisierungen laut Dateinamen, sortiert und ohne Dubletten.
     pub quantizations: Vec<String>,
     pub has_mmproj: bool,
+    /// MTP laut Dateinamen, eingebaut oder als eigene Datei.
+    pub has_mtp: bool,
     pub license: Option<String>,
     pub languages: Vec<String>,
     pub base_models: Vec<String>,
@@ -92,6 +94,26 @@ pub struct RemoteFile {
     pub sha256: Option<String>,
 }
 
+/// Ob und womit mehrere Token vorhergesagt werden (MTP, schnellere Antworten).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum MtpChoice {
+    #[default]
+    Off,
+    /// Die Schichten stecken in der Modelldatei.
+    BuiltIn,
+    /// Eigene Datei neben dem Modell.
+    File(RemoteFile),
+}
+
+impl MtpChoice {
+    pub fn file(&self) -> Option<&RemoteFile> {
+        match self {
+            Self::File(file) => Some(file),
+            Self::Off | Self::BuiltIn => None,
+        }
+    }
+}
+
 /// Zusammengefasste GGUF-Quantisierung (bei Shards als eine Auswahl).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Quantization {
@@ -101,6 +123,8 @@ pub struct Quantization {
     pub files: Vec<RemoteFile>,
     pub total_size: u64,
     pub shards: u32,
+    /// Enthält eigene MTP-Schichten.
+    pub built_in_mtp: bool,
 }
 
 impl Quantization {
@@ -109,16 +133,40 @@ impl Quantization {
     }
 }
 
-/// Dateiliste eines Repositories, gruppiert nach Quantisierungen und mmproj.
+/// Dateiliste eines Repositories: Quantisierungen und optionale Zusatzdateien.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoFiles {
     pub repo: String,
     pub quantizations: Vec<Quantization>,
     /// Optionale mmproj-Dateien, getrennt von den Quantisierungen.
     pub mmproj_files: Vec<RemoteFile>,
+    /// Separate MTP-Dateien, kleinste zuerst.
+    pub mtp_files: Vec<RemoteFile>,
     pub hf_context_length: Option<u64>,
     /// Kopf der ersten Quantisierung samt Repository-Pfad der gelesenen Datei.
     pub header: Option<(String, Box<GgufHeader>)>,
+}
+
+impl RepoFiles {
+    /// Mögliche MTP-Einstellungen für `quant`, die empfohlene zuerst: eingebaut,
+    /// dann separate Dateien, zuletzt aus.
+    pub fn mtp_options(&self, quant: &Quantization) -> Vec<MtpChoice> {
+        let built_in = quant.built_in_mtp.then_some(MtpChoice::BuiltIn);
+        built_in
+            .into_iter()
+            .chain(self.mtp_files.iter().cloned().map(MtpChoice::File))
+            .chain([MtpChoice::Off])
+            .collect()
+    }
+
+    /// `wanted`, falls für `quant` möglich, sonst die empfohlene Einstellung.
+    pub fn mtp_choice(&self, quant: &Quantization, wanted: Option<&MtpChoice>) -> MtpChoice {
+        let mut options = self.mtp_options(quant);
+        match wanted {
+            Some(wanted) if options.contains(wanted) => wanted.clone(),
+            _ => options.swap_remove(0),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,11 +257,16 @@ pub struct DownloadPlan {
     /// Quantisierungsdateien in Shard-Reihenfolge.
     pub files: Vec<RemoteFile>,
     pub mmproj: Option<RemoteFile>,
+    pub mtp: MtpChoice,
 }
 
 impl DownloadPlan {
     pub fn all_files(&self) -> Vec<&RemoteFile> {
-        self.files.iter().chain(self.mmproj.iter()).collect()
+        self.files
+            .iter()
+            .chain(self.mmproj.iter())
+            .chain(self.mtp.file())
+            .collect()
     }
 
     pub fn target_dir(&self) -> PathBuf {

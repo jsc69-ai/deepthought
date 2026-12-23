@@ -123,6 +123,7 @@ fn plan_with_files(
         opencode_provider: "llama".to_owned(),
         files,
         mmproj,
+        mtp: MtpChoice::Off,
     }
 }
 
@@ -251,7 +252,8 @@ fn search_reads_all_details_from_one_response() {
                 { "rfilename": "voll-Q4_K_M.gguf" },
                 { "rfilename": "BF16/voll-BF16-00001-of-00002.gguf" },
                 { "rfilename": "BF16/voll-BF16-00002-of-00002.gguf" },
-                { "rfilename": "mmproj-voll-F16.gguf" }
+                { "rfilename": "mmproj-voll-F16.gguf" },
+                { "rfilename": "MTP/mtp-voll-Q8_0.gguf" }
             ]
         },
         { "id": "owner/leer" },
@@ -283,6 +285,7 @@ fn search_reads_all_details_from_one_response() {
             supports_tools: Some(true),
             quantizations: vec!["BF16".to_owned(), "Q4_K_M".to_owned()],
             has_mmproj: true,
+            has_mtp: true,
             license: Some("frei".to_owned()),
             languages: vec!["de".to_owned(), "en".to_owned()],
             base_models: vec!["owner/voll".to_owned()],
@@ -1499,4 +1502,133 @@ fn silent_connection_ends_with_an_error_instead_of_hanging() {
     assert_eq!(data, b"abc");
     drop(release);
     server.join().unwrap();
+}
+
+fn tree_with(paths: &[(&str, u64)]) -> HfResponse {
+    let entries: Vec<Value> = paths
+        .iter()
+        .map(|(path, size)| {
+            json!({ "type": "file", "path": path, "size": size, "lfs": { "oid": "a".repeat(64) } })
+        })
+        .collect();
+    response(200, serde_json::to_vec(&entries).unwrap())
+}
+
+#[test]
+fn separate_mtp_files_are_extras_and_preselected_smallest_first() {
+    let (http, _) = fake_http(vec![
+        Ok(tree_with(&[
+            ("gemma-Q4_K_M.gguf", 6000),
+            ("MTP/mtp-gemma-BF16.gguf", 800),
+            ("MTP/kopf-Q8_0.gguf", 450),
+            ("mtp-gemma.gguf", 440),
+        ])),
+        Ok(range_response(206, Some("bytes 0-9/99"), synthetic_gguf())),
+    ]);
+    let files = HfClient::new(http, None)
+        .list_repo("owner/repo", None)
+        .expect("Dateiliste");
+    assert_eq!(files.quantizations.len(), 1, "MTP-Dateien sind kein Modell");
+    let names: Vec<&str> = files
+        .mtp_files
+        .iter()
+        .map(|file| file.file_name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["mtp-gemma.gguf", "kopf-Q8_0.gguf", "mtp-gemma-BF16.gguf"]
+    );
+
+    let quant = &files.quantizations[0];
+    assert!(!quant.built_in_mtp);
+    let chosen = |wanted: Option<&MtpChoice>| files.mtp_choice(quant, wanted);
+    assert_eq!(chosen(None).file().unwrap().file_name, "mtp-gemma.gguf");
+    assert_eq!(chosen(Some(&MtpChoice::Off)), MtpChoice::Off);
+    // Eine unmögliche Wahl fällt auf die Empfehlung zurück.
+    assert!(chosen(Some(&MtpChoice::BuiltIn)).file().is_some());
+}
+
+#[test]
+fn built_in_mtp_follows_file_names_or_the_header() {
+    let mut with_mtp = synthetic_gguf();
+    with_mtp[16..24].copy_from_slice(&5u64.to_le_bytes());
+    gguf_key_u32(&mut with_mtp, "llama.nextn_predict_layers", 1);
+    let marks = |paths: &[(&str, u64)], header: Vec<u8>| {
+        let (http, _) = fake_http(vec![
+            Ok(tree_with(paths)),
+            Ok(range_response(206, Some("bytes 0-9/99"), header)),
+        ]);
+        let files = HfClient::new(http, None)
+            .list_repo("owner/repo", Some(1))
+            .unwrap();
+        let options = files.mtp_options(&files.quantizations[0]);
+        let marks: Vec<bool> = files.quantizations.iter().map(|q| q.built_in_mtp).collect();
+        (marks, options)
+    };
+    let (by_header, options) = marks(&[("a-Q4_0.gguf", 5), ("b-Q8_0.gguf", 9)], with_mtp.clone());
+    assert_eq!(by_header, [true, true]);
+    assert_eq!(options, [MtpChoice::BuiltIn, MtpChoice::Off]);
+    let (by_name, _) = marks(&[("a-Q4_0-mtp.gguf", 5), ("b-Q4_0.gguf", 5)], with_mtp);
+    assert_eq!(by_name, [true, false]);
+    let (none, options) = marks(&[("a-Q4_0.gguf", 5)], synthetic_gguf());
+    assert_eq!((none, options), (vec![false], vec![MtpChoice::Off]));
+}
+
+#[test]
+fn mtp_file_is_verified_like_the_model_and_switched_on_in_models_ini() {
+    let (model, draft) = (b"modell".as_slice(), b"vorhersage".as_slice());
+    let ini_value = |directory: &TempDir, key: &str| {
+        let content = fs::read_to_string(directory.path().join("models.ini")).unwrap();
+        models_ini::get(&content, "models.ini", "synthetic-model", key).ok()
+    };
+    let run = |mtp: MtpChoice, bodies: Vec<&[u8]>| {
+        let directory = TempDir::new().unwrap();
+        write_registration_files(&directory);
+        let plan = DownloadPlan {
+            mtp,
+            ..plan_with_files(
+                &directory,
+                vec![remote("synthetic-model.gguf", model)],
+                None,
+            )
+        };
+        let responses = bodies
+            .into_iter()
+            .map(|body| Ok(response(200, body.to_vec())));
+        let (http, _) = fake_http(responses.collect());
+        let cancel = AtomicBool::new(false);
+        let result = HfClient::new(http, None).download_model(&plan, &cancel, &mut |_| {});
+        (directory, plan, result)
+    };
+    let file = MtpChoice::File(remote("mtp-synthetic.gguf", draft));
+
+    let (directory, plan, result) = run(file.clone(), vec![model, draft]);
+    assert_eq!(result.expect("Download").verified_files.len(), 2);
+    let path = mtp_entry_path(&plan).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), draft);
+    assert_eq!(
+        ini_value(&directory, "spec-type").as_deref(),
+        Some("draft-mtp")
+    );
+    assert_eq!(
+        ini_value(&directory, "model-draft"),
+        Some(path.display().to_string())
+    );
+
+    let (directory, plan, result) = run(file, vec![model, b"verfaelsch"]);
+    assert_eq!(result.unwrap_err().phase, Phase::Verifying);
+    assert!(!mtp_entry_path(&plan).unwrap().exists());
+    assert_eq!(ini_value(&directory, "model"), None, "nichts eingetragen");
+
+    let (directory, _, result) = run(MtpChoice::BuiltIn, vec![model]);
+    result.expect("Download");
+    assert_eq!(
+        ini_value(&directory, "spec-type").as_deref(),
+        Some("draft-mtp")
+    );
+    assert_eq!(ini_value(&directory, "model-draft"), None);
+
+    let (directory, _, result) = run(MtpChoice::Off, vec![model]);
+    result.expect("Download");
+    assert_eq!(ini_value(&directory, "spec-type"), None);
 }

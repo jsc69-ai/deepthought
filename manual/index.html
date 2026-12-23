@@ -310,7 +310,7 @@ in der <a href="#konfiguration">Konfiguration</a>. Für geschützte oder private
 <ol>
   <li><strong>Suchen:</strong> Suchbegriff eingeben, <kbd>Enter</kbd>. Es erscheinen nur Repositories mit GGUF-Dateien.</li>
   <li><strong>Repository wählen:</strong> mit <kbd>↑</kbd>/<kbd>↓</kbd> und <kbd>Enter</kbd>. Unter der Liste stehen die Angaben zum ausgewählten Treffer.</li>
-  <li><strong>Quantisierung wählen:</strong> Die Liste ist danach sortiert, was am besten auf diesen Rechner passt; der erste Platz ist vorausgewählt. Aufgeteilte Dateien erscheinen als ein Eintrag mit Gesamtgröße. <kbd>m</kbd> wählt optional eine <code>mmproj</code>-Datei (für Bildeingaben).</li>
+  <li><strong>Quantisierung wählen:</strong> Die Liste ist danach sortiert, was am besten auf diesen Rechner passt; der erste Platz ist vorausgewählt. Aufgeteilte Dateien erscheinen als ein Eintrag mit Gesamtgröße. <kbd>m</kbd> wählt optional eine <code>mmproj</code>-Datei (für Bildeingaben), <kbd>t</kbd> schaltet MTP um.</li>
   <li><strong>Prüfen und starten:</strong> Model-ID, Anzeigename, Kontext- und Ausgabelimit lassen sich anpassen (Feld wechseln mit <kbd>Tab</kbd>, leeren mit <kbd>Strg+U</kbd>). Darunter steht, was eingetragen wird. <kbd>Enter</kbd> startet den Download.</li>
   <li><strong>Fertig:</strong> Die Dateien sind geprüft (SHA256) und in <code>models.ini</code> und <code>opencode.jsonc</code> eingetragen. Der Router liest seine Modellliste neu ein, und das neue Modell ist im Hauptfenster ausgewählt.</li>
 </ol>
@@ -350,23 +350,29 @@ in der <a href="#konfiguration">Konfiguration</a>. Für geschützte oder private
 <figure class="figure">
 <pre>
 ┌ HuggingFace Modell-Download (SIMULATION) ────────────────────────────────────────────────────────────────────────────────┐
-│Repository: bartowski/Qwen_Qwen3-8B-GGUF                                                                                  │
-│Dieser Rechner: 11,0 GiB VRAM · 28,2 GiB RAM frei · qwen3 · Kontext bis 32k                                               │
-│&gt; 1  Q5_K_M     5,4 GiB  GPU · Kontext 28k · Qualität sehr gut                                                            │
-│  2  Q5_K_L     5,8 GiB  GPU · Kontext 24k · Qualität sehr gut                                                            │
-│  3  Q5_K_S     5,3 GiB  GPU · Kontext 28k · Qualität sehr gut                                                            │
-│  4  Q6_K_L     6,5 GiB  GPU · Kontext 20k · Qualität nahezu verlustfrei                                                  │
-│  5  Q6_K       6,3 GiB  GPU · Kontext 20k · Qualität nahezu verlustfrei                                                  │
-│     Q4_1       4,9 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
-│     Q4_K_L     5,1 GiB  GPU · Kontext 28k · Qualität gut                                                                 │
-│     Q4_K_M     4,7 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
-│     Q3_K_XL    4,6 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
-│     Q4_K_S     4,5 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
-│     IQ4_NL     4,5 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
-│     Q4_0       4,5 GiB  GPU · Kontext 32k · Qualität gut                                                                 │
-│Auswahl: Qwen_Qwen3-8B-Q5_K_M  ·  1 Datei                                                                                 │
-│Bedarf (geschätzt): Datei 5,4 + Kontext 3,9 + Reserve 1,5 = 10,9 GiB                                                      │
-│mmproj (m wechselt): ohne  ·  keine mmproj-Dateien im Repository                                                          │
+│Repository: unsloth/gemma-4-12b-it-GGUF                                                                                   │
+│Dieser Rechner: 11,0 GiB VRAM · 28,1 GiB RAM frei · gemma4 · Kontext bis 256k                                             │
+│                                                                                                                          │
+│&gt; 1  Q4_1       6,9 GiB  GPU · Kontext 64k · Qualität gut · MTP                                                           │
+│  2  Q4_K_XL    6,9 GiB  GPU · Kontext 64k · Qualität gut · MTP                                                           │
+│  3  Q4_K_M     6,6 GiB  GPU · Kontext 64k · Qualität gut · MTP                                                           │
+│  4  Q4_K_S     6,3 GiB  GPU · Kontext 64k · Qualität gut · MTP                                                           │
+│  5  Q4_0       6,3 GiB  GPU · Kontext 64k · Qualität gut · MTP                                                           │
+│     IQ4_NL     6,3 GiB  GPU · Kontext 64k · Qualität gut · MTP                                                           │
+│     Q5_K_S     7,6 GiB  GPU · Kontext 28k · Qualität gut · MTP                                                           │
+│     IQ4_XS     5,9 GiB  GPU · Kontext 64k · Qualität mäßig · MTP                                                         │
+│     Q3_K_XL    5,6 GiB  GPU · Kontext 64k · Qualität mäßig · MTP                                                         │
+│     Q5_K_M     7,8 GiB  GPU · Kontext 16k · Qualität sehr gut · MTP                                                      │
+│     Q3_K_M     5,3 GiB  GPU · Kontext 64k · Qualität mäßig · MTP                                                         │
+│     Q6_K       9,1 GiB  GPU+RAM, langsam · Kontext 64k · Qualität nahezu verlustfrei · MTP                               │
+│     Q3_K_S     4,8 GiB  GPU · Kontext 64k · Qualität mäßig · MTP                                                         │
+│     Q5_K_XL    8,0 GiB  GPU+RAM, langsam · Kontext 64k · Qualität sehr gut · MTP                                         │
+│     Q6_K_XL   10,0 GiB  GPU+RAM, langsam · Kontext 64k · Qualität nahezu verlustfrei · MTP                               │
+│                                                                                                                          │
+│Auswahl: gemma-4-12b-it-Q4_1  ·  1 Datei                                                                                  │
+│Bedarf (geschätzt): Datei 6,9 + MTP 0,4 + Kontext 1,9 + Reserve 1,5 = 10,8 GiB                                            │
+│mmproj (m wechselt): ohne  ·  verfügbar: mmproj-BF16.gguf, mmproj-F16.gguf, mmproj-F32.gguf                               │
+│MTP (t wechselt): mtp-gemma-4-12b-it.gguf  ·  verfügbar: mtp-gemma-4-12b-it.gguf, mtp-gemma-4-12b-it-Q8_0.gguf, mtp-gemma…│
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘</pre>
   <figcaption>Quantisierungen nach Eignung sortiert, aufgenommen im Simulationsmodus. Die besten fünf sind nummeriert.</figcaption>
 </figure>
@@ -377,13 +383,14 @@ in der <a href="#konfiguration">Konfiguration</a>. Für geschützte oder private
   <tr><td><code>zu groß</code></td><td>Passt auch aufgeteilt nicht.</td></tr>
   <tr><td><code>Kontext</code></td><td>Größter passender Kontext, höchstens 64k. Unter 16k gilt ein Modell nicht mehr als passend für die GPU.</td></tr>
   <tr><td><code>Qualität</code></td><td>Nach Bits je Parameter, von „gering“ bis „nahezu verlustfrei“. Bei „Sonderformat“, etwa eigens für 2 Bit gebauten Modellen, gibt es keinen Vergleichswert.</td></tr>
-  <tr><td><code>MTP</code></td><td>Enthält zusätzliche Schichten, mit denen llama.cpp schneller antworten kann.</td></tr>
+  <tr><td><code>MTP</code></td><td>Eingeschaltet: Das Modell sagt mehrere Token auf einmal voraus und antwortet dadurch oft schneller.</td></tr>
 </table>
 <ul>
   <li>Die Reihenfolge wägt Qualität, Kontext und Tempo ab. Ein schnelles Modell mit etwas geringerer Qualität kann deshalb vor einem langsamen besseren stehen.</li>
-  <li><kbd>m</kbd> schaltet die <code>mmproj</code> um; die Liste wird sofort neu berechnet.</li>
+  <li><kbd>m</kbd> schaltet die <code>mmproj</code> um, <kbd>t</kbd> das MTP; die Liste wird sofort neu berechnet.</li>
+  <li>MTP ist an, sobald ein Modell es bietet. Es steckt entweder in der Modelldatei („eingebaut“) oder in einer eigenen Datei, die dann mit heruntergeladen wird. DeepThought trägt dafür <code>spec-type = draft-mtp</code> und bei eigener Datei <code>model-draft</code> in <code>models.ini</code> ein; ohne diese Einträge nutzt llama.cpp MTP nicht.</li>
   <li>Alles sind Schätzungen, nichts wird gesperrt. Gerechnet wird mit dem gesamten Grafikspeicher und dem gerade freien RAM des Rechners, auf dem DeepThought läuft.</li>
-  <li>DeepThought trägt keine llama-Parameter wie <code>n-cpu-moe</code> oder <code>ctx-size</code> ein. Bei „GPU+RAM“ musst du sie eventuell selbst in <code>models.ini</code> setzen.</li>
+  <li>Abgesehen von MTP trägt DeepThought keine llama-Parameter wie <code>n-cpu-moe</code> oder <code>ctx-size</code> ein. Bei „GPU+RAM“ musst du sie eventuell selbst in <code>models.ini</code> setzen.</li>
 </ul>
 <figure class="figure">
 <pre>
@@ -396,6 +403,7 @@ in der <a href="#konfiguration">Konfiguration</a>. Für geschützte oder private
 │Kontextlimit: [40960▏]                                                      │
 │Ausgabelimit: [4096▏]                                                       │
 │mmproj: [‹ ohne mmproj ›▏]                                                  │
+│MTP: [‹ ohne ›▏]                                                            │
 │mmproj: im Repository nicht vorhanden                                       │
 │                                                                            │
 │Geplante Einträge (Vorschau):                                               │
