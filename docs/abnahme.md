@@ -485,8 +485,9 @@ seinem nächsten Neustart weiterhin.
 
 Automatisiert geprüft (`src/simulation/tests.rs`, `src/tui/simulation/tests.rs`,
 `tests/cli_tests.rs`); die TUI im Simulationsmodus wurde am
-23.12.2026 vom Nutzer getestet (vor dem anschließenden Refactoring der
-Simulation). Das ersetzt keine Abnahme am echten Router.
+23.12.2026 nach dem Umbau der TUI vom Nutzer getestet und freigegeben. Das
+ersetzt keine Abnahme am echten Router; diese steht für den umgebauten Stand
+noch aus.
 
 ## 9. Abschluss
 
