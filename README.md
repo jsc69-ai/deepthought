@@ -622,7 +622,9 @@ abgelehnt (zuerst entladen). Nach der Bestätigung fragt DeepThought den Router
 unmittelbar vor dem Löschen erneut ab und hält dabei die Wechselsperre; ist das
 Modell inzwischen aktiv oder der Zustand unbekannt, wird nichts gelöscht. Nutzt
 eine andere Sektion Dateien aus dem Ordner (auch über Links), wird das Löschen
-abgelehnt. Dateien außerhalb dieses Ordners (etwa lose in
+abgelehnt. Das gilt vorsichtshalber auch, wenn dort ein relativer Pfad mit
+gleichem Dateinamen steht, weil das Arbeitsverzeichnis des Routers unbekannt ist;
+ein absoluter Pfad löst das auf. Dateien außerhalb dieses Ordners (etwa lose in
 `models_dir`) bleiben erhalten, dann werden nur die Einträge entfernt. Der Router
 kennt das Modell bis zu seinem nächsten Neustart weiterhin.
 

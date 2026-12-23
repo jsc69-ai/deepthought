@@ -478,7 +478,7 @@ Dateien mit Größe). Automatisiert geprüft (`src/remove.rs`, `src/tui/delete/t
 Ablehnung geladener Modelle, Einträge vor Dateien mit Rollback, Prüfung auf
 externe Änderungen, keine Löschung bei Links, Unterordnern, fremden Ordnern,
 losen Dateien (dann nur Einträge) oder von anderen Sektionen genutzten Dateien,
-auch wenn diese über Links angegeben sind. Unmittelbar vor dem Löschen wird der
+auch wenn diese über Links oder relative Pfade angegeben sind. Unmittelbar vor dem Löschen wird der
 Router erneut abgefragt.
 Live genutzt am 21.12.2026 (siehe oben). Der Router kennt das Modell bis zu
 seinem nächsten Neustart weiterhin.

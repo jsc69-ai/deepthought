@@ -166,6 +166,25 @@ fn points_into(value: &str, dir: &Path) -> bool {
             .starts_with(dir)
 }
 
+/// Könnte ein relativer Pfad eine Datei des Modellordners meinen? Er gilt ab dem
+/// Arbeitsverzeichnis des Routers, das hier unbekannt ist. Deshalb genügt ein
+/// gleicher Dateiname; im Zweifel wird nicht gelöscht.
+fn may_point_into(value: &str, dir: &Path, files: &[RemovalFile]) -> bool {
+    let path = Path::new(value);
+    if path.is_absolute() {
+        return false;
+    }
+    let same_name = path
+        .file_name()
+        .is_some_and(|name| files.iter().any(|file| file.path.file_name() == Some(name)));
+    // Der Ordnername allein ist kein Dateiverweis (etwa `alias = <Model-ID>`).
+    same_name
+        || dir
+            .parent()
+            .and_then(|root| resolved_path(&root.join(path)))
+            .is_some_and(|resolved| resolved != dir && resolved.starts_with(dir))
+}
+
 /// Baut und prüft den Löschplan. `active` ist wahr, wenn der Router das Modell
 /// geladen hat oder gerade lädt.
 pub fn plan_removal(
@@ -223,13 +242,22 @@ pub fn plan_removal(
                 if entry.section == model_id {
                     continue;
                 }
-                if let Some(value) = &entry.value
-                    && points_into(value, &dir)
-                {
+                let Some(value) = &entry.value else {
+                    continue;
+                };
+                if points_into(value, &dir) {
                     return Err(format!(
                         "Dateien in '{}' werden auch von Sektion '{}' verwendet.",
                         dir.display(),
                         entry.section
+                    ));
+                }
+                if may_point_into(value, &dir, &found) {
+                    return Err(format!(
+                        "Sektion '{}' verweist bei '{}' mit einem relativen Pfad möglicherweise auf Dateien in '{}'; bitte dort einen absoluten Pfad eintragen.",
+                        entry.section,
+                        entry.key,
+                        dir.display()
                     ));
                 }
             }
@@ -560,6 +588,41 @@ mod tests {
             let error = plan_removal("alpha", false, &link, &s.ini, &s.json).unwrap_err();
             assert!(error.contains("'user'"), "{error}");
         }
+    }
+
+    #[test]
+    fn relative_paths_of_other_sections_block_deletion_when_in_doubt() {
+        let s = setup();
+        let base = fs::read_to_string(&s.ini).unwrap();
+        let plan_with = |extra: &str| {
+            fs::write(&s.ini, format!("{base}\n[user]\n{extra}\n")).unwrap();
+            plan_removal("alpha", false, &s.models_dir, &s.ini, &s.json)
+        };
+        for shared in [
+            "model = alpha/alpha.gguf",
+            "model = ./models/alpha/alpha.gguf",
+            "model = ../irgendwo/alpha/alpha.gguf",
+            "model = alpha.gguf",
+            "mmproj = alpha/mmproj.gguf",
+            "model = other/../alpha/fehlt.gguf",
+        ] {
+            let error = plan_with(shared).unwrap_err();
+            assert!(
+                error.contains("'user'") && error.contains("relativen Pfad"),
+                "{shared}: {error}"
+            );
+        }
+        // Andere Dateien und Werte ohne Dateibezug blockieren nicht.
+        for unrelated in [
+            "model = other/other.gguf",
+            "alias = alpha",
+            "temp = 0.7",
+            "jinja =",
+        ] {
+            let plan = plan_with(unrelated).unwrap_or_else(|e| panic!("{unrelated}: {e}"));
+            assert_eq!(plan.files.len(), 2, "{unrelated}");
+        }
+        assert!(s.models_dir.join("alpha/alpha.gguf").exists());
     }
 
     struct FixedStatus(Result<ModelState, BackendError>);
