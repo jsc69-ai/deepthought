@@ -73,6 +73,9 @@ pub(in crate::tui) fn draw_main_view(
         match active.kind {
             OperationKind::Switch => "Wechsel läuft – bitte warten; Terminal nicht schließen.",
             OperationKind::Unload => "Entladen läuft – bitte warten; Terminal nicht schließen.",
+            OperationKind::Reload => {
+                "Modellliste wird neu eingelesen – bitte warten; Terminal nicht schließen."
+            }
         }
     } else if state.deleting.is_some() {
         "Löschen läuft – bitte warten; Terminal nicht schließen."
@@ -102,9 +105,7 @@ pub(in crate::tui) fn draw_main_view(
     };
     draw_footer(frame, layout.footer_area, footer);
 
-    if let Some(active) = &state.active_operation {
-        draw_operation_popup(frame, area, active);
-    } else if let Some(model_id) = &state.deleting {
+    if let Some(model_id) = &state.deleting {
         draw_deleting_popup(frame, area, model_id, state.mode);
     } else if let Some(plan) = &state.delete_confirm {
         draw_delete_popup(frame, area, plan, state.mode);
@@ -113,7 +114,7 @@ pub(in crate::tui) fn draw_main_view(
     } else if let Some(edit) = &state.edit {
         draw_config_edit_popup(frame, area, edit, state.mode);
     } else if let Some(confirm) = &state.config_confirm {
-        draw_config_confirm_popup(frame, area, confirm, state.mode);
+        draw_config_confirm_popup(frame, area, confirm, state);
     }
 }
 
@@ -344,6 +345,7 @@ pub(in crate::tui) fn draw_operation_popup(
         .title(match active.kind {
             OperationKind::Switch => " Modellwechsel ",
             OperationKind::Unload => " Entladen ",
+            OperationKind::Reload => " Modellliste ",
         })
         .border_style(theme::accent());
     frame.render_widget(Clear, popup);

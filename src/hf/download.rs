@@ -540,7 +540,7 @@ impl<H: HfHttp> HfClient<H> {
             mmproj_path,
             verified_files,
             router_hint:
-                "Hinweis: Der Router wurde nicht neu gestartet oder umgeladen; die geänderte models.ini wird ggf. erst nach einem Neustart/Neuladen wirksam."
+                "Hinweis: Der Router kennt das Modell, sobald er seine models.ini neu eingelesen hat."
                     .to_owned(),
         })
     }

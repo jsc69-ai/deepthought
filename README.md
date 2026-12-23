@@ -539,9 +539,9 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
      externe Änderungen werden `models.ini` (`[<ID>]`, `model = <absoluter
      Pfad>`, optional `mmproj = <absoluter Pfad>`) und `opencode.jsonc`
      (`/providers/<opencode_provider>/models/<ID>` (oder `/provider/…`, je nach Datei) mit `name` und `limit.context`/
-     `limit.output`) formatwahrend und atomar ergänzt. Der Router wird weder
-     neu gestartet noch umgeladen; die Ansicht nennt einen Hinweis, dass er
-     gegebenenfalls neu gestartet oder geladen werden muss. Fehler nennen
+     `limit.output`) formatwahrend und atomar ergänzt. Danach liest der Router
+     seine Modellliste automatisch neu ein (siehe unten), und das neue Modell
+     ist im Hauptfenster ausgewählt. Fehler nennen
      Phase und Ursache ohne Token oder Dateiinhalte; Fortschritt zeigt Datei,
      Bytes, Balken und Phase. Abbrechen oder Fehler melden nie Erfolg.
 
@@ -625,8 +625,26 @@ eine andere Sektion Dateien aus dem Ordner (auch über Links), wird das Löschen
 abgelehnt. Das gilt vorsichtshalber auch, wenn dort ein relativer Pfad mit
 gleichem Dateinamen steht, weil das Arbeitsverzeichnis des Routers unbekannt ist;
 ein absoluter Pfad löst das auf. Dateien außerhalb dieses Ordners (etwa lose in
-`models_dir`) bleiben erhalten, dann werden nur die Einträge entfernt. Der Router
-kennt das Modell bis zu seinem nächsten Neustart weiterhin.
+`models_dir`) bleiben erhalten, dann werden nur die Einträge entfernt.
+
+## Modellliste neu einlesen (TUI)
+
+Ein Neustart des Routers ist nach Änderungen an `models.ini` nicht nötig. Die TUI
+lässt ihn die Datei mit `GET /models?reload=1` automatisch neu einlesen, und zwar
+nach einem erfolgreichen Download, nach dem bestätigten Speichern eines
+`models.ini`-Parameters und nach dem Löschen eines Modells. Das Ergebnis steht in
+der Meldung und wird mit einer frischen Statusabfrage bestätigt.
+
+- Neue Modelle erscheinen, gelöschte verschwinden, geänderte Parameter gelten ab
+  dem nächsten Laden.
+- Ein geladenes Modell bleibt geladen, außer seine eigenen oder die globalen
+  Einträge (`[*]`) haben sich geändert: Dann entlädt es der Router und lädt es
+  nicht von selbst wieder. Der Speichern-Dialog weist vorher darauf hin.
+- Scheitert das Einlesen (Router nicht erreichbar, Wechselsperre belegt, ungültiger
+  Eintrag in `models.ini`), bleibt die Änderung gespeichert. Die Meldung nennt den
+  Grund; `r` versucht es erneut.
+- `r` allein, Änderungen an `opencode.jsonc`, Änderungen außerhalb der TUI und
+  `deepthought models set/unset` lösen kein Neueinlesen aus.
 
 ## Tests
 

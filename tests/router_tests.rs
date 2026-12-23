@@ -148,6 +148,24 @@ fn base_url_path_prefix_is_preserved() {
 }
 
 #[test]
+fn reload_models_uses_the_reload_query_and_parses_like_a_snapshot() {
+    let model = r#"{"id":"neu","aliases":[],"status":{"value":"unloaded","args":[]}}"#;
+    let stub = StubServer::start(vec![
+        StubResponse::json(200, models_json(model)),
+        StubResponse::json(200, models_json(model)),
+    ]);
+    let client = router(&stub.base_url(), Duration::from_secs(1));
+
+    let snapshot = client.reload_models().expect("Neueinlesen");
+    assert_eq!(snapshot.models[0].id, "neu");
+    client.fetch_snapshot().expect("Bestand");
+    let requests = stub.requests();
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].path, "/models?reload=1");
+    assert_eq!(requests[1].path, "/models");
+}
+
+#[test]
 fn http_error_uses_router_message_without_exposing_key() {
     let stub = StubServer::start(vec![StubResponse::json(
         500,

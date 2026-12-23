@@ -163,21 +163,13 @@ impl HttpRouter {
         Ok((body, process_start_monotonic_us))
     }
 
-    /// Liest die Antwort und entfernt den API-Key vorsorglich aus Fehlermeldungen.
-    fn read_success_body(&self, response: Response) -> Result<String, BackendError> {
-        match read_success_body(response) {
-            Err(BackendError::Http { status, message }) => Err(BackendError::Http {
-                status,
-                message: message.map(|message| message.replace(&self.api_key, "[redacted]")),
-            }),
-            other => other,
+    /// Liest den Bestand. Mit `reload` liest der Router vorher seine `models.ini`
+    /// neu ein und kann dabei geänderte aktive Modelle entladen.
+    fn get_models(&self, reload: bool) -> Result<Snapshot, BackendError> {
+        let mut url = self.endpoint("/models")?;
+        if reload {
+            url.set_query(Some("reload=1"));
         }
-    }
-}
-
-impl RouterBackend for HttpRouter {
-    fn fetch_snapshot(&self) -> Result<Snapshot, BackendError> {
-        let url = self.endpoint("/models")?;
         let response = self
             .client
             .get(url)
@@ -212,6 +204,27 @@ impl RouterBackend for HttpRouter {
             });
         }
         Ok(Snapshot::new(models))
+    }
+
+    /// Liest die Antwort und entfernt den API-Key vorsorglich aus Fehlermeldungen.
+    fn read_success_body(&self, response: Response) -> Result<String, BackendError> {
+        match read_success_body(response) {
+            Err(BackendError::Http { status, message }) => Err(BackendError::Http {
+                status,
+                message: message.map(|message| message.replace(&self.api_key, "[redacted]")),
+            }),
+            other => other,
+        }
+    }
+}
+
+impl RouterBackend for HttpRouter {
+    fn fetch_snapshot(&self) -> Result<Snapshot, BackendError> {
+        self.get_models(false)
+    }
+
+    fn reload_models(&self) -> Result<Snapshot, BackendError> {
+        self.get_models(true)
     }
 
     fn load_model(&self, model_id: &str) -> Result<(), BackendError> {

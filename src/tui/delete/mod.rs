@@ -18,8 +18,9 @@ where
     B: RouterBackend + Send + Sync + 'static,
 {
     spawn_worker("delete", "Löschen", move || {
-        let _lock = lock;
         let result = remove::execute_removal_if_inactive(&*backend, &plan);
+        // Vor der Meldung freigeben: Das folgende Neueinlesen braucht die Sperre.
+        drop(lock);
         let _ = sender.send(WorkerEvent::DeleteFinished {
             model_id: plan.model_id,
             result,
@@ -109,10 +110,7 @@ impl TuiState {
                         format_bytes(outcome.freed_bytes)
                     ));
                 }
-                let mut text = format!(
-                    "{}. Der Router kennt das Modell bis zum nächsten Neustart weiterhin.",
-                    parts.join(" · ")
-                );
+                let mut text = format!("{}.", parts.join(" · "));
                 for warning in &outcome.warnings {
                     text.push_str(&format!(" Warnung: {warning}"));
                 }
@@ -122,6 +120,9 @@ impl TuiState {
                 } else {
                     Notice::error(text)
                 });
+                if outcome.removed_ini_section {
+                    self.request_reload(Some(ReloadExpectation::Removed(model_id.to_owned())));
+                }
             }
             Err(failure) => {
                 self.config.reload();

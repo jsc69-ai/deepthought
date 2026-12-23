@@ -106,6 +106,10 @@ pub(in crate::tui) fn draw(frame: &mut Frame, state: &mut TuiState, router_url: 
 
     state.last_area = area;
     state.active_screen().draw(frame, area, state, router_url);
+    // Über jeder Ansicht: das Neueinlesen folgt auch auf einen Download.
+    if let Some(active) = &state.active_operation {
+        draw_operation_popup(frame, area, active);
+    }
 }
 
 impl TuiState {

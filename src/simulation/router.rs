@@ -105,6 +105,11 @@ impl RouterBackend for SimulatedRouter {
         Ok(Snapshot::new(models))
     }
 
+    /// Der simulierte Bestand ist fest; Dateiänderungen wirken sich nicht aus.
+    fn reload_models(&self) -> Result<Snapshot, BackendError> {
+        self.fetch_snapshot()
+    }
+
     fn load_model(&self, model_id: &str) -> Result<(), BackendError> {
         let mut state = self.lock();
         let model = state.find_mut(model_id)?;

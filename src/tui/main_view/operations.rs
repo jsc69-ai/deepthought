@@ -1,4 +1,5 @@
-//! Laden, Wechseln und Entladen: Bestätigung, Worker und Ergebnis.
+//! Laden, Wechseln, Entladen und Neueinlesen der Modellliste: Bestätigung,
+//! Worker und Ergebnis.
 
 use super::*;
 
@@ -6,6 +7,20 @@ use super::*;
 pub(in crate::tui) enum OperationKind {
     Switch,
     Unload,
+    /// Der Router liest seine `models.ini` neu ein; startet ohne eigenen Dialog,
+    /// weil die auslösende Änderung bereits bestätigt wurde.
+    Reload,
+}
+
+/// Anzeigename des Ziels beim Neueinlesen.
+pub(in crate::tui) const RELOAD_TARGET: &str = "models.ini";
+
+/// Ausstehendes Neueinlesen der Modellliste.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::tui) struct ReloadRequest {
+    pub(in crate::tui) expected: Option<ReloadExpectation>,
+    /// Sofort starten; nach einem Fehlschlag erst wieder mit `r`.
+    pub(in crate::tui) due: bool,
 }
 
 impl OperationKind {
@@ -13,6 +28,7 @@ impl OperationKind {
         match self {
             Self::Switch => "Modellwechsel",
             Self::Unload => "Entladen",
+            Self::Reload => "Neueinlesen",
         }
     }
 
@@ -20,6 +36,7 @@ impl OperationKind {
         match self {
             Self::Switch => "y/Enter: Wechsel starten",
             Self::Unload => "y/Enter: Entladen starten",
+            Self::Reload => "y/Enter: Neu einlesen",
         }
     }
 }
@@ -77,6 +94,7 @@ impl ConfirmDialog {
                     "Das geladene Modell wird entladen und der Endzustand bestätigt.".to_owned()
                 }
             }
+            OperationKind::Reload => "Der Router liest seine Modellliste neu ein.".to_owned(),
         }
     }
 }
@@ -92,14 +110,17 @@ pub(in crate::tui) struct ActiveOperation {
 pub(in crate::tui) enum OperationResult {
     Switch(Result<SwitchOutcome, SwitchFailure>),
     Unload(Result<UnloadOutcome, SwitchFailure>),
+    Reload(Result<ReloadOutcome, SwitchFailure>),
 }
 
+/// `expected` gilt nur für [`OperationKind::Reload`].
 pub(in crate::tui) fn spawn_operation<B>(
     kind: OperationKind,
     backend: Arc<B>,
     sender: Sender<WorkerEvent>,
     switch_options: SwitchOptions,
     target: String,
+    expected: Option<ReloadExpectation>,
     lock: Option<SwitchLock>,
 ) -> Result<(), String>
 where
@@ -108,9 +129,9 @@ where
     let name = match kind {
         OperationKind::Switch => "switch",
         OperationKind::Unload => "unload",
+        OperationKind::Reload => "reload",
     };
     spawn_worker(name, kind.noun(), move || {
-        let _lock = lock;
         let clock = SystemClock::new();
         let manager = Manager::new(&*backend, &clock, switch_options);
         let on_phase = |phase| {
@@ -127,7 +148,12 @@ where
             OperationKind::Unload => {
                 OperationResult::Unload(manager.unload_observed(&target, on_phase))
             }
+            OperationKind::Reload => {
+                OperationResult::Reload(manager.reload_observed(expected.as_ref(), on_phase))
+            }
         };
+        // Vor der Meldung freigeben, damit ein Folgevorgang die Sperre bekommt.
+        drop(lock);
         let _ = sender.send(WorkerEvent::OperationFinished {
             kind,
             target,
@@ -147,7 +173,10 @@ impl TuiState {
         self.telemetry_refreshing = false;
         self.telemetry_seq = self.telemetry_seq.wrapping_add(1);
         self.confirm = None;
-        self.notice = None;
+        // Das Neueinlesen ergänzt die Meldung der Änderung, die es ausgelöst hat.
+        if kind != OperationKind::Reload {
+            self.notice = None;
+        }
         self.active_operation = Some(ActiveOperation {
             kind,
             target,
@@ -241,7 +270,80 @@ impl TuiState {
                 }
                 Err(failure) => self.apply_failure(failure),
             },
+            OperationResult::Reload(result) => self.apply_reload_result(result),
         }
+    }
+
+    /// Merkt das Neueinlesen vor; die Ereignisschleife startet es.
+    pub(in crate::tui) fn request_reload(&mut self, expected: Option<ReloadExpectation>) {
+        // Eine noch offene Erwartung bleibt, wenn die neue Änderung keine hat.
+        let expected = expected.or_else(|| self.reload.take().and_then(|open| open.expected));
+        self.reload = Some(ReloadRequest {
+            expected: expected.filter(|_| self.mode == RunMode::Live),
+            due: true,
+        });
+    }
+
+    /// Holt ein gescheitertes Neueinlesen nach; `false`, wenn keines offen ist.
+    pub(in crate::tui) fn retry_reload(&mut self) -> bool {
+        if let Some(request) = &mut self.reload {
+            request.due = true;
+        }
+        self.reload.is_some()
+    }
+
+    fn apply_reload_result(&mut self, result: Result<ReloadOutcome, SwitchFailure>) {
+        match result {
+            Ok(ReloadOutcome { snapshot, unloaded }) => {
+                let request = self.reload.take();
+                self.accept_snapshot(snapshot);
+                if let Some(ReloadExpectation::Listed(id)) =
+                    request.and_then(|request| request.expected)
+                {
+                    self.select_id(&id);
+                }
+                let mut text = self.mode.reload_done_notice().to_owned();
+                if !unloaded.is_empty() {
+                    text.push_str(&format!(
+                        " Dabei vom Router entladen: {}.",
+                        unloaded.join(", ")
+                    ));
+                }
+                self.add_reload_notice(NoticeKind::Success, &text);
+            }
+            Err(failure) => {
+                if let Some(snapshot) = failure.last_confirmed {
+                    self.accept_snapshot(snapshot);
+                }
+                self.fail_reload(&failure.detail);
+            }
+        }
+    }
+
+    /// Das Neueinlesen ist gescheitert; der Bedarf bleibt für `r` vorgemerkt.
+    pub(in crate::tui) fn fail_reload(&mut self, reason: &str) {
+        if let Some(request) = &mut self.reload {
+            request.due = false;
+        }
+        self.add_reload_notice(
+            NoticeKind::Error,
+            &format!(
+                "Modellliste des Routers nicht neu eingelesen (r versucht es erneut): {}",
+                sanitize_cell(reason)
+            ),
+        );
+    }
+
+    /// Ergänzt die Meldung der auslösenden Änderung und das Download-Ergebnis.
+    fn add_reload_notice(&mut self, kind: NoticeKind, text: &str) {
+        if let Some(Ok(outcome)) = &mut self.download.outcome {
+            outcome.router_hint = text.to_owned();
+        }
+        let text = match &self.notice {
+            Some(notice) => format!("{} {text}", notice.text),
+            None => text.to_owned(),
+        };
+        self.notice = Some(Notice { kind, text });
     }
 
     pub(in crate::tui) fn apply_failure(&mut self, failure: SwitchFailure) {

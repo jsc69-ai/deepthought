@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use common::{Call, FakeClock, FakeRouter, entry, failed_entry, simple_snap, snap, with_alias};
 use deepthought::app::{
-    BackendError, Clock, FailureKind, Manager, ModelState, Phase, SwitchFailure, SwitchOptions,
-    SwitchOutcome, UnloadOutcome,
+    BackendError, Clock, FailureKind, Manager, ModelState, Phase, ReloadExpectation, ReloadOutcome,
+    Snapshot, SwitchFailure, SwitchOptions, SwitchOutcome, UnloadOutcome,
 };
 
 fn options() -> SwitchOptions {
@@ -873,5 +873,97 @@ fn unload_observed_reports_preflight_only_for_not_loaded_model() {
 
     assert!(matches!(outcome, UnloadOutcome::NotLoaded { .. }));
     assert_eq!(*phases.borrow(), vec![Phase::Preflight]);
+    assert!(router.state_calls().is_empty());
+}
+
+fn run_reload(
+    router: &FakeRouter,
+    expected: Option<&ReloadExpectation>,
+) -> Result<ReloadOutcome, SwitchFailure> {
+    let clock = FakeClock::new();
+    Manager::new(router, &clock, options()).reload_observed(expected, |_| {})
+}
+
+fn loaded_a(others: &[&str]) -> Snapshot {
+    let mut entries = vec![("a", ModelState::Loaded)];
+    entries.extend(others.iter().map(|id| (*id, ModelState::Unloaded)));
+    simple_snap(&entries)
+}
+
+#[test]
+fn reload_confirms_new_and_removed_models_with_a_fresh_status() {
+    let listed = ReloadExpectation::Listed("neu".to_owned());
+    let router = FakeRouter::new()
+        .fetch(loaded_a(&[]))
+        .reload(Ok(loaded_a(&["neu"])))
+        .fetch(loaded_a(&["neu"]));
+    let outcome = run_reload(&router, Some(&listed)).expect("bestätigt");
+    assert!(outcome.unloaded.is_empty());
+    assert!(outcome.snapshot.model("neu").is_some());
+    assert_eq!(router.calls(), vec![Call::Fetch, Call::Reload, Call::Fetch]);
+
+    // Falscher Bestand trotz Erfolgsantwort ist kein Erfolg.
+    for (expected, others) in [
+        (listed, &[][..]),
+        (ReloadExpectation::Removed("alt".to_owned()), &["alt"][..]),
+    ] {
+        let router = FakeRouter::new()
+            .fetch(loaded_a(others))
+            .reload(Ok(loaded_a(others)))
+            .fetch(loaded_a(others));
+        let failure = run_reload(&router, Some(&expected)).expect_err("unbestätigt");
+        assert_eq!(failure.phase, Phase::ReloadConfirm);
+        assert_eq!(failure.kind, FailureKind::Unconfirmed);
+    }
+}
+
+#[test]
+fn reload_reports_models_the_router_unloaded() {
+    let router = FakeRouter::new()
+        .fetch(loaded_a(&[]))
+        .reload(Ok(simple_snap(&[("a", ModelState::Unloaded)])))
+        .fetch(simple_snap(&[("a", ModelState::Unloaded)]));
+    let outcome = run_reload(&router, None).expect("bestätigt");
+    assert_eq!(outcome.unloaded, vec!["a".to_owned()]);
+}
+
+#[test]
+fn reload_timeout_only_observes_and_never_repeats() {
+    let router = FakeRouter::new()
+        .fetch(loaded_a(&[]))
+        .reload(Err(timeout_error()))
+        .fetch(loaded_a(&[]))
+        .fetch_error(transport_error("kurz weg"))
+        .fetch(simple_snap(&[("a", ModelState::Unloaded)]));
+    let outcome = run_reload(&router, None).expect("nach Beobachtung bestätigt");
+    assert_eq!(outcome.unloaded, vec!["a".to_owned()]);
+    assert_eq!(router.state_calls(), vec![Call::Reload]);
+
+    let router = FakeRouter::new()
+        .fallback_fetch(loaded_a(&[]))
+        .reload(Err(timeout_error()));
+    let failure = run_reload(&router, None).expect_err("nie bestätigt");
+    assert_eq!(failure.phase, Phase::ReloadConfirm);
+    assert!(failure.detail.contains("Zeitüberschreitung"));
+    assert_eq!(router.state_calls(), vec![Call::Reload]);
+}
+
+#[test]
+fn reload_errors_keep_the_last_state_and_an_unreachable_router_changes_nothing() {
+    let router = FakeRouter::new()
+        .fetch(loaded_a(&[]))
+        .reload(Err(BackendError::Http {
+            status: 500,
+            message: Some("ini kaputt".to_owned()),
+        }))
+        .fetch(loaded_a(&[]));
+    let failure = run_reload(&router, None).expect_err("Routerfehler");
+    assert_eq!(failure.phase, Phase::ReloadRequest);
+    assert!(failure.detail.contains("ini kaputt"));
+    assert!(failure.last_confirmed.is_some());
+
+    let router = FakeRouter::new().fetch_error(transport_error("weg"));
+    let failure = run_reload(&router, None).expect_err("nicht erreichbar");
+    assert_eq!(failure.phase, Phase::Preflight);
     assert!(router.state_calls().is_empty());
 }

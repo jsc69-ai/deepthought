@@ -105,6 +105,10 @@ fn config_edit_requires_confirmation_and_writes_only_after_it() {
     }
     assert_eq!(state.handle_key(key(KeyCode::Enter)), UiAction::None);
     assert!(state.config_confirm.is_some());
+    // alpha ist geladen: Der Dialog sagt das Entladen an, auch bei Mindestgröße.
+    let text = render(&mut state, MIN_WIDTH, MIN_HEIGHT);
+    assert!(text.contains("alpha ist aktiv und wird"), "{text}");
+    assert!(text.contains(CONFIG_CONFIRM_LABEL), "{text}");
     assert_eq!(
         fs::read_to_string(&models_path).unwrap(),
         "[alpha]\nc = 4096\n",
@@ -115,7 +119,15 @@ fn config_edit_requires_confirmation_and_writes_only_after_it() {
     let UiAction::SaveConfig(edit) = action else {
         panic!("Speichern erwartet, erhalten: {action:?}");
     };
+    let unchanged = ConfigEditDialog {
+        input: "4096".to_owned(),
+        ..edit.clone()
+    };
+    assert!(state.unload_warning(&unchanged).is_none());
+    state.save_config_edit(unchanged);
+    assert!(state.reload.is_none(), "ohne Änderung kein Neueinlesen");
     state.save_config_edit(edit);
+    assert!(state.reload.as_ref().is_some_and(|request| request.due));
     assert_eq!(
         fs::read_to_string(&models_path).unwrap(),
         "[alpha]\nc = 8192\n"

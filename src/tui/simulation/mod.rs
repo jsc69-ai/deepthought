@@ -69,12 +69,22 @@ impl RunMode {
 
     pub(super) fn download_done_notice(self, model_id: &str, model_path: &str) -> String {
         match self {
-            Self::Live => format!(
-                "Download verifiziert und registriert: {model_id} ({model_path}). Router ggf. neu starten oder neu laden."
-            ),
+            Self::Live => {
+                format!("Download verifiziert und registriert: {model_id} ({model_path}).")
+            }
             Self::Simulation => format!(
                 "SIMULATION: Download von {model_id} simuliert ({model_path}); keine Datei geschrieben, nichts registriert."
             ),
+        }
+    }
+
+    /// Meldung nach dem Neueinlesen der Modellliste.
+    pub(super) fn reload_done_notice(self) -> &'static str {
+        match self {
+            Self::Live => "Modellliste des Routers neu eingelesen.",
+            Self::Simulation => {
+                "SIMULATION: Neueinlesen der Modellliste nur simuliert; der Bestand bleibt gleich."
+            }
         }
     }
 

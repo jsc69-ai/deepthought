@@ -179,7 +179,7 @@ pub(in crate::tui) fn draw_config_confirm_popup(
     frame: &mut Frame,
     area: Rect,
     dialog: &ConfigEditDialog,
-    mode: RunMode,
+    state: &TuiState,
 ) {
     let popup = config_confirm_popup_area(area);
     let new_value = if dialog.input.is_empty() {
@@ -187,7 +187,7 @@ pub(in crate::tui) fn draw_config_confirm_popup(
     } else {
         sanitize_cell(&dialog.input)
     };
-    let content = vec![
+    let mut content = vec![
         labeled_line("Datei: ", dialog.kind.label().to_owned(), theme::bold()),
         labeled_line(
             "Eintrag: ",
@@ -201,10 +201,13 @@ pub(in crate::tui) fn draw_config_confirm_popup(
             "Schreiben? Die Datei wird atomar ersetzt; Kommentare und Rechte bleiben erhalten.",
         ),
     ];
+    if let Some(warning) = state.unload_warning(dialog) {
+        content.push(styled_line(sanitize_cell(&warning), theme::warning()));
+    }
     draw_dialog_popup(
         frame,
         popup,
-        &mode.title("Bestätigung"),
+        &state.mode.title("Bestätigung"),
         content,
         CONFIG_CONFIRM_LABEL,
         CONFIG_CONFIRM_CANCEL_LABEL,

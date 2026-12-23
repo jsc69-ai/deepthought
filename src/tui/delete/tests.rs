@@ -70,6 +70,13 @@ fn delete_dialog_lists_targets_and_confirm_removes_entries_and_files() {
     assert!(json.contains("\"keep\"") && !json.contains("\"gone\""));
     let notice = state.notice.as_ref().expect("Meldung");
     assert!(notice.text.contains("entfernt"), "Meldung: {}", notice.text);
+    assert_eq!(
+        state.reload,
+        Some(ReloadRequest {
+            expected: Some(ReloadExpectation::Removed("gone".to_owned())),
+            due: true,
+        })
+    );
     assert!(
         !state
             .config
@@ -120,6 +127,7 @@ fn delete_is_refused_if_the_model_was_loaded_while_the_dialog_was_open() {
     run_delete(&mut state, action, backend);
     let notice = state.notice.as_ref().expect("Meldung");
     assert_eq!(notice.kind, NoticeKind::Error);
+    assert!(state.reload.is_none());
     assert!(
         notice.text.contains("inzwischen geladen"),
         "{}",

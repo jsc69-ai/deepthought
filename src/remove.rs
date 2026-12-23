@@ -640,6 +640,10 @@ mod tests {
             })
         }
 
+        fn reload_models(&self) -> Result<Snapshot, BackendError> {
+            unreachable!("Löschen liest nicht selbst neu ein")
+        }
+
         fn load_model(&self, _model_id: &str) -> Result<(), BackendError> {
             unreachable!("Löschen lädt nie")
         }

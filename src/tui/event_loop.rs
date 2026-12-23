@@ -94,6 +94,10 @@ where
     }
 
     fn run_due_tasks(&mut self, state: &mut TuiState) {
+        if state.reload.as_ref().is_some_and(|request| request.due) && !state.input_blocked() {
+            self.start_reload(state);
+        }
+
         let now = Instant::now();
         if state.auto_refresh_allowed() && now >= self.next_auto_refresh {
             self.schedule_refresh();
@@ -162,6 +166,10 @@ where
             UiAction::None | UiAction::Quit => {}
             UiAction::Refresh => {
                 state.reload_config();
+                // Ein offenes Neueinlesen liefert den Bestand gleich mit.
+                if state.retry_reload() {
+                    return;
+                }
                 self.schedule_refresh();
                 self.refresh(state);
             }
@@ -253,11 +261,34 @@ where
             self.sender.clone(),
             self.options.switch,
             target.clone(),
+            None,
             lock,
         );
         match spawned {
             Ok(()) => state.begin_operation(kind, target),
             Err(message) => state.set_notice_error(message),
+        }
+    }
+
+    fn start_reload(&self, state: &mut TuiState) {
+        let expected = state
+            .reload
+            .as_ref()
+            .and_then(|request| request.expected.clone());
+        let spawned = self.acquire_lock().and_then(|lock| {
+            spawn_operation(
+                OperationKind::Reload,
+                Arc::clone(&self.backend),
+                self.sender.clone(),
+                self.options.switch,
+                RELOAD_TARGET.to_owned(),
+                expected,
+                lock,
+            )
+        });
+        match spawned {
+            Ok(()) => state.begin_operation(OperationKind::Reload, RELOAD_TARGET.to_owned()),
+            Err(message) => state.fail_reload(&message),
         }
     }
 
@@ -284,5 +315,56 @@ where
             }
             Err(message) => state.download.form_error = Some(message),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::tests::*;
+
+    /// Führt fällige Aufgaben aus und übernimmt das Ergebnis des Neueinlesens.
+    fn run_reload(
+        runtime: &mut Runtime<ScriptedBackend>,
+        receiver: &mpsc::Receiver<WorkerEvent>,
+        state: &mut TuiState,
+    ) {
+        runtime.run_due_tasks(state);
+        assert!(state.input_blocked(), "Neueinlesen sollte laufen");
+        while state.input_blocked() {
+            let event = receiver
+                .recv_timeout(Duration::from_secs(5))
+                .expect("Ergebnis des Neueinlesens");
+            state.handle_worker_event(event);
+        }
+    }
+
+    #[test]
+    fn due_reload_runs_once_and_refresh_retries_only_an_open_one() {
+        // Simulation: ohne die echte, prozessübergreifende Wechselsperre.
+        let options = TuiOptions {
+            mode: RunMode::Simulation,
+            ..TuiOptions::default()
+        };
+        let backend = Arc::new(ScriptedBackend::new(vec![snapshot_ab()]));
+        let (mut runtime, receiver) = Runtime::new(backend, options);
+        let mut state = state_with(snapshot_ab());
+        state.mode = RunMode::Simulation;
+
+        state.request_reload(None);
+        run_reload(&mut runtime, &receiver, &mut state);
+        assert!(state.reload.is_none());
+        let notice = state.notice.as_ref().expect("Meldung");
+        assert!(notice.text.starts_with("SIMULATION"), "{}", notice.text);
+        runtime.run_due_tasks(&mut state);
+        assert!(!state.input_blocked(), "kein zweites Neueinlesen");
+
+        state.request_reload(None);
+        state.fail_reload("Sperre belegt");
+        runtime.run_due_tasks(&mut state);
+        assert!(!state.input_blocked(), "nach Fehlschlag erst mit r");
+        runtime.perform(&mut state, UiAction::Refresh);
+        run_reload(&mut runtime, &receiver, &mut state);
+        assert!(state.reload.is_none());
     }
 }

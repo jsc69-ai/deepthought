@@ -105,6 +105,7 @@ impl TuiState {
                 self.notice = Some(Notice::success(
                     self.mode.download_done_notice(&model_id, &model_path),
                 ));
+                self.request_reload(Some(ReloadExpectation::Listed(model_id)));
             }
             Err(error) => {
                 let text = error.to_string();

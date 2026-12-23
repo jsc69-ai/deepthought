@@ -162,6 +162,9 @@ pub trait RouterBackend {
     fn fetch_snapshot(&self) -> Result<Snapshot, BackendError>;
     fn load_model(&self, model_id: &str) -> Result<(), BackendError>;
     fn unload_model(&self, model_id: &str) -> Result<(), BackendError>;
+    /// Lässt den Router seine `models.ini` neu einlesen. Aktive Modelle, deren
+    /// Einträge sich geändert haben, entlädt der Router dabei.
+    fn reload_models(&self) -> Result<Snapshot, BackendError>;
 }
 
 /// Abstraktion über monotone Zeit und Warten für deterministische Tests.
@@ -221,6 +224,8 @@ pub enum Phase {
     UnloadConfirm,
     LoadRequest,
     LoadConfirm,
+    ReloadRequest,
+    ReloadConfirm,
 }
 
 impl Phase {
@@ -231,6 +236,8 @@ impl Phase {
             Self::UnloadConfirm => "Entladen bestätigen",
             Self::LoadRequest => "Laden anfordern",
             Self::LoadConfirm => "Laden bestätigen",
+            Self::ReloadRequest => "Neueinlesen anfordern",
+            Self::ReloadConfirm => "Neueinlesen bestätigen",
         }
     }
 }
@@ -277,6 +284,36 @@ pub enum SwitchOutcome {
 pub enum UnloadOutcome {
     Unloaded { target: String, snapshot: Snapshot },
     NotLoaded { target: String, snapshot: Snapshot },
+}
+
+/// Was nach dem Neueinlesen im Bestand zu sehen sein muss.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReloadExpectation {
+    /// Das Modell ist neu und muss erscheinen.
+    Listed(String),
+    /// Das Modell wurde entfernt und darf nicht mehr erscheinen.
+    Removed(String),
+}
+
+impl ReloadExpectation {
+    fn mismatch(&self, snapshot: &Snapshot) -> Option<String> {
+        match self {
+            Self::Listed(id) if snapshot.model(id).is_none() => {
+                Some(format!("Modell '{id}' fehlt weiterhin im Router-Bestand"))
+            }
+            Self::Removed(id) if snapshot.model(id).is_some() => {
+                Some(format!("Modell '{id}' steht weiterhin im Router-Bestand"))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReloadOutcome {
+    pub snapshot: Snapshot,
+    /// Modelle, die vorher aktiv waren und es danach nicht mehr sind.
+    pub unloaded: Vec<String>,
 }
 
 struct ConfirmFailure {
@@ -642,6 +679,112 @@ impl<'a, B: RouterBackend + ?Sized, C: Clock + ?Sized> Manager<'a, B, C> {
         Ok(())
     }
 
+    /// Lässt den Router seine Modellliste neu einlesen und bestätigt das Ergebnis
+    /// mit einer frischen Abfrage. Jede beginnende [`Phase`] geht an `on_phase`.
+    ///
+    /// Der Router antwortet erst, wenn geänderte aktive Modelle entladen sind.
+    /// Nach einer Zeitüberschreitung wird deshalb nur beobachtet, nie wiederholt.
+    pub fn reload_observed<F>(
+        &self,
+        expected: Option<&ReloadExpectation>,
+        mut on_phase: F,
+    ) -> Result<ReloadOutcome, SwitchFailure>
+    where
+        F: FnMut(Phase),
+    {
+        on_phase(Phase::Preflight);
+        let before = self.backend.fetch_snapshot().map_err(|error| {
+            failure(
+                Phase::Preflight,
+                FailureKind::StatusUnavailable,
+                format!("Statusabfrage fehlgeschlagen: {error}"),
+                None,
+            )
+        })?;
+
+        on_phase(Phase::ReloadRequest);
+        let timed_out = match self.backend.reload_models() {
+            Ok(_) => None,
+            Err(BackendError::Timeout(detail)) => Some(format!(
+                "Neueinlesen lief in eine Zeitüberschreitung ({detail})"
+            )),
+            Err(error) => {
+                let mut last_confirmed = Some(before);
+                self.refreshed_snapshot(&mut last_confirmed);
+                return Err(failure(
+                    Phase::ReloadRequest,
+                    FailureKind::RequestFailed,
+                    error.to_string(),
+                    last_confirmed,
+                ));
+            }
+        };
+
+        on_phase(Phase::ReloadConfirm);
+        self.confirm_reloaded(&before, expected, timed_out.as_deref())
+            .map_err(|confirm| {
+                failure(
+                    Phase::ReloadConfirm,
+                    FailureKind::Unconfirmed,
+                    confirm.detail,
+                    confirm.last_confirmed.or(Some(before)),
+                )
+            })
+    }
+
+    /// `timed_out` beschreibt eine Zeitüberschreitung der Anfrage; nur dann wird
+    /// auf das Ergebnis gewartet, sonst muss es sofort stimmen.
+    fn confirm_reloaded(
+        &self,
+        before: &Snapshot,
+        expected: Option<&ReloadExpectation>,
+        timed_out: Option<&str>,
+    ) -> Result<ReloadOutcome, ConfirmFailure> {
+        let start = self.clock.now();
+        let mut last_success = None;
+        loop {
+            let (mismatch, last_read_error) = match self.backend.fetch_snapshot() {
+                Ok(snapshot) => {
+                    let unloaded = no_longer_active(before, &snapshot);
+                    let mismatch = match expected {
+                        Some(expected) => expected.mismatch(&snapshot),
+                        // Ohne Erwartung zeigt nach einer Zeitüberschreitung nur
+                        // ein entladenes Modell, dass der Router fertig wurde.
+                        None if timed_out.is_some() && unloaded.is_empty() => {
+                            Some("keine Änderung am Bestand beobachtet".to_owned())
+                        }
+                        None => None,
+                    };
+                    let Some(mismatch) = mismatch else {
+                        return Ok(ReloadOutcome { snapshot, unloaded });
+                    };
+                    last_success = Some(snapshot);
+                    if timed_out.is_none() {
+                        return Err(ConfirmFailure {
+                            detail: mismatch,
+                            last_confirmed: last_success,
+                        });
+                    }
+                    (mismatch, None)
+                }
+                Err(error) => (String::new(), Some(error.to_string())),
+            };
+            if let Some(detail) = self.check_timeout(
+                start,
+                timed_out,
+                last_read_error.as_deref(),
+                &mismatch,
+                "Modellliste neu eingelesen",
+            ) {
+                return Err(ConfirmFailure {
+                    detail,
+                    last_confirmed: last_success,
+                });
+            }
+            self.wait_step(start);
+        }
+    }
+
     /// Holt nach einem Anfragefehler einmal den Status, ohne die Aktion zu wiederholen.
     fn refreshed_snapshot(&self, last_confirmed: &mut Option<Snapshot>) -> bool {
         match self.backend.fetch_snapshot() {
@@ -858,6 +1001,19 @@ fn failure(
         detail,
         last_confirmed,
     }
+}
+
+fn no_longer_active(before: &Snapshot, after: &Snapshot) -> Vec<String> {
+    before
+        .active_models()
+        .into_iter()
+        .filter(|model| {
+            after
+                .model(&model.id)
+                .is_none_or(|now| !now.state.is_active())
+        })
+        .map(|model| model.id.clone())
+        .collect()
 }
 
 fn with_context(context: Option<&str>, message: &str) -> String {

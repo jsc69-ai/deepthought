@@ -208,8 +208,7 @@ fn download_progress_cancel_and_finish_render_truthfully() {
         model_path: directory.path().join("models/my-model/model.gguf"),
         mmproj_path: None,
         verified_files: vec![directory.path().join("models/my-model/model.gguf")],
-        router_hint: "Router ggf. neu starten oder neu laden; DeepThought startet ihn nicht neu."
-            .to_owned(),
+        router_hint: "Hinweis zum Router".to_owned(),
     };
     state.download.cancel = None;
     state.download.phase = DownloadUiPhase::Downloading;
@@ -226,15 +225,22 @@ fn download_progress_cancel_and_finish_render_truthfully() {
             .text
             .contains("Download verifiziert und registriert: my-model")
     }));
+    assert_eq!(
+        state.reload.as_ref().and_then(|r| r.expected.clone()),
+        Some(ReloadExpectation::Listed("my-model".to_owned()))
+    );
     let text = render(&mut state, 120, 30);
     assert!(text.contains("Download erfolgreich und SHA256-verifiziert"));
     assert!(text.contains("Modell-ID: my-model"));
-    assert!(text.contains("Router ggf. neu starten"));
+    assert!(text.contains("Hinweis zum Router"));
     assert_eq!(
         fs::read_to_string(&config_models_path).expect("models.ini lesen"),
         before,
         "TUI-Registrierung selbst erfolgt im Worker; Event darf Dateien nicht anfassen"
     );
+    // Das Ergebnis des Neueinlesens ersetzt den Hinweis in der Download-Ansicht.
+    state.fail_reload("Sperre belegt");
+    assert!(render(&mut state, 120, 30).contains("Sperre belegt"));
 }
 
 #[test]

@@ -66,12 +66,15 @@ impl TuiState {
 
     pub(in crate::tui) fn save_config_edit(&mut self, edit: ConfigEditDialog) {
         match self.try_save_config_edit(&edit) {
-            Ok(message) => {
+            Ok((message, changed)) => {
                 self.edit = None;
                 self.config_confirm = None;
                 self.config.reload();
                 self.sync_param_selections();
                 self.notice = Some(Notice::success(self.mode.file_change_notice(message)));
+                if changed && edit.kind == ConfigFileKind::ModelsIni {
+                    self.request_reload(None);
+                }
             }
             Err(message) => {
                 let mut edit = edit;
@@ -85,10 +88,34 @@ impl TuiState {
         }
     }
 
+    /// Hinweis, wenn der Router nach dem Speichern das aktive Modell entlädt:
+    /// Er vergleicht beim Neueinlesen dessen Einträge mit den laufenden.
+    pub(in crate::tui) fn unload_warning(&self, edit: &ConfigEditDialog) -> Option<String> {
+        let ConfigEntry::Models(entry) = &edit.entry else {
+            return None;
+        };
+        if self.mode != RunMode::Live || edit.entry.raw_value() == Some(edit.input.as_str()) {
+            return None;
+        }
+        let active = self.snapshot.as_ref()?.active_models();
+        if entry.section == "*" {
+            let model = active.first()?;
+            return Some(format!(
+                "Achtung: {} ist aktiv und kann dadurch entladen werden.",
+                model.id
+            ));
+        }
+        active
+            .iter()
+            .find(|model| model.id == entry.section)
+            .map(|model| format!("Achtung: {} ist aktiv und wird dadurch entladen.", model.id))
+    }
+
+    /// Liefert die Meldung und ob die Datei wirklich geändert wurde.
     pub(in crate::tui) fn try_save_config_edit(
         &self,
         edit: &ConfigEditDialog,
-    ) -> Result<String, String> {
+    ) -> Result<(String, bool), String> {
         let label = edit.kind.label();
         let file = self.config.file(edit.kind);
         let path = file
@@ -125,11 +152,12 @@ impl TuiState {
         let changed = write_text_preserving_format(path, label, stored, &updated)
             .map_err(|error| error.to_string())?;
         let target = edit.entry.label();
-        if changed {
-            Ok(format!("{label}: {target} gespeichert."))
+        let outcome = if changed {
+            "gespeichert"
         } else {
-            Ok(format!("{label}: {target} unverändert."))
-        }
+            "unverändert"
+        };
+        Ok((format!("{label}: {target} {outcome}."), changed))
     }
 
     pub(in crate::tui) fn handle_edit_key(&mut self, key: &KeyEvent, ctrl_c: bool) -> UiAction {

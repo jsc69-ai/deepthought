@@ -806,7 +806,7 @@ fn download_resumes_part_reuses_verified_file_and_registers_format_preserving() 
         Some(absolute_model_dir(&plan).join("mmproj-synthetic-f16.gguf"))
     );
     assert_eq!(outcome.verified_files.len(), 3);
-    assert!(outcome.router_hint.contains("nicht neu gestartet"));
+    assert!(outcome.router_hint.contains("neu eingelesen"));
     assert!(
         progress_events
             .iter()

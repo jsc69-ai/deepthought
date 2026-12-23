@@ -366,6 +366,10 @@ impl RouterBackend for FakeBackend {
         Ok(self.snapshot.clone())
     }
 
+    fn reload_models(&self) -> Result<Snapshot, BackendError> {
+        panic!("Telemetrie darf nicht neu einlesen")
+    }
+
     fn load_model(&self, _model_id: &str) -> Result<(), BackendError> {
         panic!("Telemetrie darf nicht laden")
     }

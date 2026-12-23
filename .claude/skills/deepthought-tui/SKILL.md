@@ -62,6 +62,8 @@ Taste/Maus → `TuiState` ändert Zustand und liefert `UiAction` → `event_loop
 - Scheitert der Thread-Start, muss der Zustand aus „läuft“ zurück (Fehlermeldung anzeigen).
 - Modellwechsel und Entladen laufen nur über `Manager` mit `SwitchLock`, nach Bestätigungsdialog. Löschen hält dieselbe Sperre (`spawn_delete`). Solange `input_blocked` gilt (`active_operation` oder `deleting`), werden Eingaben ignoriert.
 
+- Nach jeder Änderung an `models.ini` `request_reload` aufrufen; den Rest erledigen Ereignisschleife und `apply_reload_result`. Worker geben die Sperre frei, bevor sie ihr Ergebnis senden, sonst scheitert der Folgevorgang.
+
 ## Neue Vollbild-Ansicht
 
 1. Variante in `ActiveView` (`types.rs`).

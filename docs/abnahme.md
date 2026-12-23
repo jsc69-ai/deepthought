@@ -440,7 +440,7 @@ synthetischen HTTP-Antworten in `src/hf.rs` und Temporärdateien ab:
   `limit.context`/`limit.output`. Kommentare, Format und Rechte bleiben
   erhalten; externe Änderungen brechen ohne Überschreiben ab, ein
   Schreibfehler der zweiten Datei versucht den Rollback der ersten. Der Router
-  wird nicht neu gestartet oder umgeladen; die Ansicht nennt nur einen Hinweis.
+  wird nicht neu gestartet; die TUI lässt ihn seine Modellliste neu einlesen.
 - TUI-Zustände und Meldungen: Suche, kompakte einzeilige Trefferliste mit
   Detailzeilen für die Auswahl und Kürzung bei Platzmangel, Quantisierungsauswahl,
   Bestätigung, Fortschritt (Datei/Bytes/Balken/Phase), Abbruchhinweis,
@@ -463,8 +463,9 @@ Ablauf für weitere Prüfungen, nur nach ausdrücklicher Freigabe:
    `Enter` starten; Fortschritt beobachten.
 3. Erfolg nur bei „Download erfolgreich und SHA256-verifiziert“, danach
    `<models_dir>/<ID>/...` und die formatwahrenden Einträge in den
-   Test-Kopien von `models.ini`/`opencode.jsonc` prüfen; Router bleibt
-   unverändert, Hinweis auf ggf. nötigen Neustart/Reload erscheint.
+   Test-Kopien von `models.ini`/`opencode.jsonc` prüfen. Der Router
+   liest seine eigene `models.ini` neu ein, nicht die Test-Kopie; die Meldung,
+   dass das Modell im Bestand fehlt, ist hier also richtig.
 4. Abbruch mit `Esc`/`q` während des Downloads prüfen: `.part` bleibt für
    Resume erhalten, kein Erfolg; erneuter Lauf setzt per Range fort.
 5. Keine produktiven `models.ini`/`opencode.jsonc` oder `models_dir`-Inhalte
@@ -480,8 +481,18 @@ externe Änderungen, keine Löschung bei Links, Unterordnern, fremden Ordnern,
 losen Dateien (dann nur Einträge) oder von anderen Sektionen genutzten Dateien,
 auch wenn diese über Links oder relative Pfade angegeben sind. Unmittelbar vor dem Löschen wird der
 Router erneut abgefragt.
-Live genutzt am 21.12.2026 (siehe oben). Der Router kennt das Modell bis zu
-seinem nächsten Neustart weiterhin.
+Live genutzt am 21.12.2026 (siehe oben).
+
+### Modellliste neu einlesen (23.12.2026)
+
+Automatisiert geprüft (`tests/app_tests.rs`, `tests/router_tests.rs`,
+`src/tui/event_loop.rs` und die Tests je TUI-Modul). Zusätzlich in der TUI gegen
+eine getrennte Router-Instanz b12977 auf `127.0.0.1` mit Test-`models.ini`: neuer
+Eintrag erscheint, gelöschter verschwindet, unbeteiligtes geladenes Modell bleibt,
+geändertes geladenes Modell wird mit vorheriger Warnung entladen, ungültiger
+Eintrag wird gemeldet und mit `r` nachgeholt. Am Produktivrouter wurde nur das
+Neueinlesen der unveränderten `models.ini` geprüft; der Bestand blieb gleich.
+Der Nutzer hat den Stand am 23.12.2026 getestet und freigegeben.
 
 ### Korrekturen vom 23.12.2026 (noch nicht live geprüft)
 

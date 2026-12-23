@@ -20,6 +20,8 @@ pub(in crate::tui) struct TuiState {
     pub(in crate::tui) active_operation: Option<ActiveOperation>,
     /// Model-ID, solange ein Löschvorgang läuft.
     pub(in crate::tui) deleting: Option<String>,
+    /// Vorgemerktes Neueinlesen der Modellliste.
+    pub(in crate::tui) reload: Option<ReloadRequest>,
     pub(in crate::tui) notice: Option<Notice>,
     pub(in crate::tui) last_updated: Option<Instant>,
     pub(in crate::tui) config: ConfigState,
@@ -61,6 +63,7 @@ impl TuiState {
             delete_confirm: None,
             active_operation: None,
             deleting: None,
+            reload: None,
             notice: None,
             last_updated: None,
             config: ConfigState::new(),
@@ -140,7 +143,7 @@ impl TuiState {
             && !self.dialog_open()
     }
 
-    /// Wechsel, Entladen oder Löschen läuft: keine Eingaben, kein Beenden.
+    /// Wechsel, Entladen, Neueinlesen oder Löschen läuft: keine Eingaben, kein Beenden.
     pub(in crate::tui) fn input_blocked(&self) -> bool {
         self.active_operation.is_some() || self.deleting.is_some()
     }

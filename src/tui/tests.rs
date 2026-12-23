@@ -157,6 +157,10 @@ impl RouterBackend for ScriptedBackend {
         }
     }
 
+    fn reload_models(&self) -> Result<Snapshot, BackendError> {
+        self.fetch_snapshot()
+    }
+
     fn load_model(&self, _model_id: &str) -> Result<(), BackendError> {
         Ok(())
     }

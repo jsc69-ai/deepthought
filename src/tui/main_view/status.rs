@@ -73,22 +73,25 @@ impl TuiState {
         }
         self.refreshing = false;
         match result {
-            Ok(snapshot) if snapshot.has_unknown_states() => {
-                let unknown = describe_unknown(&snapshot);
-                self.apply_snapshot(snapshot);
-                self.status_error = Some(format!(
-                    "Router meldet unbekannte Modellzustände: {unknown}"
-                ));
-            }
-            Ok(snapshot) => {
-                self.apply_snapshot(snapshot);
-                self.status_error = None;
-                self.last_updated = Some(Instant::now());
-            }
+            Ok(snapshot) => self.accept_snapshot(snapshot),
             Err(error) => {
                 self.status_error = Some(error.to_string());
             }
         }
+    }
+
+    /// Übernimmt einen frisch abgefragten Bestand samt Statusanzeige.
+    pub(in crate::tui) fn accept_snapshot(&mut self, snapshot: Snapshot) {
+        if snapshot.has_unknown_states() {
+            self.status_error = Some(format!(
+                "Router meldet unbekannte Modellzustände: {}",
+                describe_unknown(&snapshot)
+            ));
+        } else {
+            self.status_error = None;
+            self.last_updated = Some(Instant::now());
+        }
+        self.apply_snapshot(snapshot);
     }
 
     pub(in crate::tui) fn status_text(&self) -> String {

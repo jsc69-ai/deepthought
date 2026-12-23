@@ -15,8 +15,7 @@ const VERIFY_DURATION: Duration = Duration::from_millis(500);
 const REGISTER_DURATION: Duration = Duration::from_millis(300);
 
 /// Hinweis für die Ergebnisansicht und Meldungen.
-const SIMULATION_ROUTER_HINT: &str =
-    "SIMULATION: Router nicht geändert; im echten Modus würde hier ein Neuladen empfohlen.";
+const SIMULATION_ROUTER_HINT: &str = "SIMULATION: Router nicht geändert; im echten Betrieb liest er jetzt seine Modellliste neu ein.";
 
 /// Startet die Simulation in einem Hintergrundthread und meldet Fortschritt und Ergebnis
 /// über denselben Kanal wie ein echter Download.

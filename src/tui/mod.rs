@@ -30,8 +30,9 @@ use ratatui::widgets::{
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::app::{
-    BackendError, Manager, ModelEntry, ModelState, Phase, RouterBackend, Snapshot, SwitchFailure,
-    SwitchOptions, SwitchOutcome, SystemClock, UnloadOutcome,
+    BackendError, Manager, ModelEntry, ModelState, Phase, ReloadExpectation, ReloadOutcome,
+    RouterBackend, Snapshot, SwitchFailure, SwitchOptions, SwitchOutcome, SystemClock,
+    UnloadOutcome,
 };
 use crate::cli::{describe_unknown, summarize_snapshot};
 use crate::edit::{read_text, write_text_preserving_format};

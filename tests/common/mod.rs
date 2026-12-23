@@ -77,6 +77,7 @@ pub enum Call {
     Fetch,
     Load(String),
     Unload(String),
+    Reload,
 }
 
 type FetchResult = Result<Snapshot, BackendError>;
@@ -88,6 +89,7 @@ pub struct FakeRouter {
     fallback_fetch: RefCell<Option<FetchResult>>,
     loads: RefCell<VecDeque<ActionResult>>,
     unloads: RefCell<VecDeque<ActionResult>>,
+    reloads: RefCell<VecDeque<FetchResult>>,
     calls: RefCell<Vec<Call>>,
 }
 
@@ -98,6 +100,7 @@ impl FakeRouter {
             fallback_fetch: RefCell::new(None),
             loads: RefCell::new(VecDeque::new()),
             unloads: RefCell::new(VecDeque::new()),
+            reloads: RefCell::new(VecDeque::new()),
             calls: RefCell::new(Vec::new()),
         }
     }
@@ -142,6 +145,11 @@ impl FakeRouter {
         self
     }
 
+    pub fn reload(self, result: FetchResult) -> Self {
+        self.reloads.borrow_mut().push_back(result);
+        self
+    }
+
     pub fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
     }
@@ -174,6 +182,14 @@ impl RouterBackend for FakeRouter {
             .borrow()
             .clone()
             .expect("FakeRouter: unerwartete zusätzliche Statusabfrage ohne Skript")
+    }
+
+    fn reload_models(&self) -> Result<Snapshot, BackendError> {
+        self.calls.borrow_mut().push(Call::Reload);
+        self.reloads
+            .borrow_mut()
+            .pop_front()
+            .expect("FakeRouter: unerwartetes Neueinlesen ohne Skript")
     }
 
     fn load_model(&self, model_id: &str) -> Result<(), BackendError> {

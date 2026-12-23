@@ -661,6 +661,7 @@ fn switch_worker_uses_manager_phases_and_releases_lock_afterwards() {
         sender,
         options,
         "beta".to_owned(),
+        None,
         Some(lock),
     )
     .expect("Switch-Worker");
@@ -734,6 +735,7 @@ fn unload_worker_uses_manager_phases_and_releases_lock_afterwards() {
         sender,
         options,
         "alpha".to_owned(),
+        None,
         Some(lock),
     )
     .expect("Unload-Worker");
@@ -1130,4 +1132,68 @@ fn notices_are_coloured_by_kind() {
         assert_eq!(cell.symbol(), "M");
         assert_eq!(cell.style().fg, Some(expected));
     }
+}
+
+fn reload_finished(result: Result<ReloadOutcome, SwitchFailure>) -> WorkerEvent {
+    WorkerEvent::OperationFinished {
+        kind: OperationKind::Reload,
+        target: RELOAD_TARGET.to_owned(),
+        result: OperationResult::Reload(result),
+    }
+}
+
+#[test]
+fn reload_extends_the_notice_and_selects_the_new_model() {
+    let mut state = state_with(snapshot_ab());
+    state.notice = Some(Notice::success("Download fertig."));
+    state.request_reload(Some(ReloadExpectation::Listed("neu".to_owned())));
+    assert!(state.reload.as_ref().is_some_and(|request| request.due));
+    state.begin_operation(OperationKind::Reload, RELOAD_TARGET.to_owned());
+    assert_eq!(state.handle_key(key(KeyCode::Char('q'))), UiAction::None);
+    assert!(render(&mut state, 100, 30).contains("Neueinlesen läuft: models.ini"));
+
+    state.handle_worker_event(reload_finished(Ok(ReloadOutcome {
+        snapshot: Snapshot::new(vec![
+            entry("alpha", ModelState::Unloaded),
+            entry("neu", ModelState::Unloaded),
+        ]),
+        unloaded: vec!["alpha".to_owned()],
+    })));
+    assert!(state.reload.is_none() && !state.input_blocked());
+    assert_eq!(state.selected_model_id(), Some("neu"));
+    let notice = state.notice.as_ref().expect("Meldung");
+    assert_eq!(notice.kind, NoticeKind::Success);
+    assert!(notice.text.starts_with("Download fertig. Modellliste"));
+    assert!(notice.text.contains("entladen: alpha"), "{}", notice.text);
+}
+
+#[test]
+fn failed_reload_keeps_the_first_message_and_waits_for_refresh_key() {
+    let mut state = state_with(snapshot_ab());
+    assert!(!state.retry_reload());
+    state.notice = Some(Notice::success("Gespeichert."));
+    state.request_reload(Some(ReloadExpectation::Removed("weg".to_owned())));
+    state.begin_operation(OperationKind::Reload, RELOAD_TARGET.to_owned());
+    state.handle_worker_event(reload_finished(Err(SwitchFailure {
+        phase: Phase::ReloadRequest,
+        kind: crate::app::FailureKind::RequestFailed,
+        detail: "HTTP 500: kaputt".to_owned(),
+        last_confirmed: Some(snapshot_ab()),
+    })));
+    let notice = state.notice.as_ref().expect("Meldung");
+    assert_eq!(notice.kind, NoticeKind::Error);
+    assert!(notice.text.starts_with("Gespeichert. "));
+    assert!(notice.text.contains("HTTP 500: kaputt") && notice.text.contains("r versucht"));
+    assert!(state.status_error.is_none());
+    assert!(state.reload.as_ref().is_some_and(|request| !request.due));
+
+    // Eine weitere Änderung ohne eigene Erwartung behält die offene.
+    state.request_reload(None);
+    assert_eq!(
+        state.reload,
+        Some(ReloadRequest {
+            expected: Some(ReloadExpectation::Removed("weg".to_owned())),
+            due: true,
+        })
+    );
 }
