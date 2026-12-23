@@ -162,6 +162,8 @@ pub(super) fn delete_popup_lines(plan: &RemovalPlan) -> Vec<Line<'static>> {
             sanitize_cell(&plan.model_id),
             theme::error_bold(),
         ),
+        // Oben, damit die Warnung auch bei wenig Höhe sichtbar bleibt.
+        styled_line("Das kann nicht rückgängig gemacht werden.", theme::bold()),
         Line::from(""),
     ];
     if plan.remove_ini_section {
@@ -205,11 +207,6 @@ pub(super) fn delete_popup_lines(plan: &RemovalPlan) -> Vec<Line<'static>> {
     for note in &plan.notes {
         lines.push(styled_line(sanitize_cell(note), theme::warning()));
     }
-    lines.push(Line::from(""));
-    lines.push(styled_line(
-        "Das kann nicht rückgängig gemacht werden.",
-        theme::bold(),
-    ));
     lines
 }
 

@@ -35,6 +35,7 @@ Neuen Code in den Ordner der Funktion legen. Aufgeteilt wird nach Aufgaben, nie 
 | --- | --- |
 | Stil mit fester Bedeutung | `theme::muted`, `accent_bold`, `warning`, `error_bold`, `highlight`, `button`, … |
 | Zeile, „Beschriftung: Wert“, Fehlerzeile | `styled_line`, `labeled_line`, `push_error` |
+| Tastenhinweise umbrechen, Zeilenbedarf eines Texts | `wrap_hints`, `estimate_wrapped_lines` |
 | Kopf- und Fußzeile, Terminal zu klein | `draw_view_header`, `draw_footer`, `draw_too_small` |
 | Dialog mit zwei Schaltflächen | `draw_dialog_popup`, `popup_area`, `popup_button_rects` |
 | Zeilen untereinander in einer Fläche | `RowStack` |

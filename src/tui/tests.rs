@@ -304,6 +304,59 @@ fn row_stack_hands_out_rows_until_the_area_is_full() {
 }
 
 #[test]
+fn wrapped_line_estimate_matches_the_rendered_paragraph() {
+    let path = format!(
+        "• Ordner /tmp/{}/modell (2 Datei(en), 84 B)",
+        "x".repeat(70)
+    );
+    for text in [
+        "kurz",
+        "Das kann nicht rückgängig gemacht werden.",
+        "eins  ·  zwei   drei Donaudampfschifffahrtsgesellschaft vier",
+        path.as_str(),
+    ] {
+        for width in 5..100u16 {
+            let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
+            let frame = terminal
+                .draw(|frame| {
+                    frame.render_widget(
+                        Paragraph::new(text).wrap(Wrap { trim: true }),
+                        frame.area(),
+                    );
+                })
+                .unwrap();
+            let used = (0..40)
+                .filter(|&y| (0..width).any(|x| frame.buffer[(x, y)].symbol() != " "))
+                .count();
+            assert_eq!(
+                estimate_wrapped_lines(text, width as usize),
+                used,
+                "Breite {width}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn footer_shows_every_hint_and_keeps_its_height_when_focus_changes() {
+    for (width, height) in [(60, 24), (80, 24), (124, 34), (160, 40)] {
+        let mut state = state_with(snapshot_ab());
+        let text = render(&mut state, width, height);
+        for hint in MODELS_HINTS.split("   ") {
+            assert!(text.contains(hint), "{hint} fehlt bei {width}x{height}");
+        }
+        let before = UiLayout::compute(state.last_area, &state);
+        state.handle_key(key(KeyCode::Tab));
+        assert_eq!(UiLayout::compute(state.last_area, &state), before);
+    }
+    // Mindestgröße: eine Zeile, die Bereiche darüber behalten ihre Höhe.
+    let mut state = state_with(snapshot_ab());
+    render(&mut state, MIN_WIDTH, MIN_HEIGHT);
+    let layout = UiLayout::compute(state.last_area, &state);
+    assert_eq!(layout.footer_area.height, 1);
+}
+
+#[test]
 fn moved_selection_stays_inside_the_list() {
     assert_eq!(moved_selection(KeyCode::Up, 0, 3), Some(0));
     assert_eq!(moved_selection(KeyCode::Char('j'), 2, 3), Some(2));

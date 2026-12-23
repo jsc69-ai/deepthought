@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Hinweise zur Modellliste; der längste Text der Fußzeile bestimmt deren Höhe.
+pub(in crate::tui) const MODELS_HINTS: &str = "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden";
+
 pub(in crate::tui) fn draw_main_view(
     frame: &mut Frame,
     area: Rect,
@@ -89,9 +92,7 @@ pub(in crate::tui) fn draw_main_view(
         "Klick auf Schaltfläche oder y/Enter: Schreiben   n/Esc: Abbrechen"
     } else {
         match state.focus {
-            Focus::Models => {
-                "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
-            }
+            Focus::Models => MODELS_HINTS,
             Focus::LoadButton => {
                 "Enter/Klick: Laden/Wechseln   ↓: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
             }
@@ -103,6 +104,7 @@ pub(in crate::tui) fn draw_main_view(
             }
         }
     };
+    let footer = wrap_hints(footer, layout.footer_area.width as usize).join("\n");
     draw_footer(frame, layout.footer_area, footer);
 
     if let Some(model_id) = &state.deleting {

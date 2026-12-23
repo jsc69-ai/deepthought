@@ -151,15 +151,52 @@ pub(in crate::tui) fn draw_table_scrollbar(
     frame.render_stateful_widget(scrollbar, scrollbar_area, &mut scrollbar_state);
 }
 
+/// Zeilen, die `text` mit Umbruch an Wortgrenzen braucht. Wörter, die länger als
+/// eine Zeile sind (etwa Pfade), beginnen neu und werden hart getrennt.
 pub(in crate::tui) fn estimate_wrapped_lines(text: &str, width: usize) -> usize {
     let width = width.max(1);
     text.lines()
         .map(|line| {
-            let chars = line.chars().count();
-            if chars == 0 { 1 } else { chars.div_ceil(width) }
+            let (mut lines, mut used, mut gap) = (1, 0, 0);
+            for word in line.split(' ') {
+                let length = word.chars().count();
+                if length > 0 {
+                    if used > 0 && used + gap + length > width {
+                        lines += 1;
+                        used = 0;
+                    }
+                    let end = if used > 0 {
+                        used + gap + length
+                    } else {
+                        length
+                    };
+                    lines += (end - 1) / width;
+                    used = (end - 1) % width + 1;
+                    gap = 0;
+                }
+                gap += 1;
+            }
+            lines
         })
         .sum::<usize>()
         .max(1)
+}
+
+/// Verteilt Tastenhinweise (durch drei Leerzeichen getrennt) auf so viele Zeilen
+/// wie nötig; umgebrochen wird nur zwischen zwei Hinweisen.
+pub(in crate::tui) fn wrap_hints(hints: &str, width: usize) -> Vec<String> {
+    const GAP: &str = "   ";
+    let mut lines: Vec<String> = Vec::new();
+    for hint in hints.split(GAP) {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + GAP.len() + hint.chars().count() <= width => {
+                line.push_str(GAP);
+                line.push_str(hint);
+            }
+            _ => lines.push(hint.to_owned()),
+        }
+    }
+    lines
 }
 
 pub(in crate::tui) fn format_bytes(bytes: u64) -> String {

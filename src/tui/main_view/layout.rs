@@ -24,7 +24,14 @@ impl UiLayout {
             .unwrap_or("Bereit.");
         let inner_width = area.width.saturating_sub(2).max(1) as usize;
         let estimated_lines = estimate_wrapped_lines(notice_text, inner_width) + 1;
-        let max_notice_height = area.height.saturating_sub(1 + 4 + 13 + 1).clamp(3, 10);
+        // Immer nach dem längsten Hinweistext, damit nichts springt, wenn der
+        // Fokus wechselt; bei Mindesthöhe bleibt es bei einer Zeile.
+        let footer_height = (wrap_hints(MODELS_HINTS, area.width as usize).len() as u16)
+            .min(area.height.saturating_sub(MIN_HEIGHT) + 1);
+        let max_notice_height = area
+            .height
+            .saturating_sub(1 + 4 + 13 + footer_height)
+            .clamp(3, 10);
         let notice_height = (estimated_lines as u16 + 2).clamp(3, max_notice_height);
 
         let [
@@ -38,7 +45,7 @@ impl UiLayout {
             Constraint::Length(4),
             Constraint::Min(13),
             Constraint::Length(notice_height),
-            Constraint::Length(1),
+            Constraint::Length(footer_height),
         ])
         .areas(area);
         let [left_area, right_area] =

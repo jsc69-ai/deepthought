@@ -218,7 +218,7 @@ Laden oder Entladen wird nicht wiederholt.
 │                                                ││  Parameter                    Wert                                     │
 │                                                ││&gt; [*] n-gpu-layers             99                                       │
 │                                                ││  [*] flash-attn               on                                       │
-│                                                ││  model                        /tmp/deepthought-simulation-28099-1798032│
+│                                                ││  model                        /tmp/deepthought-simulation-31039-1798032│
 │                                                ││  ctx-size                     16384                                    │
 │                                                ││  temp                         0.7                                      │
 │                                                ││                                                                        │
@@ -237,8 +237,9 @@ Laden oder Entladen wird nicht wiederholt.
 │Modellwechsel bestätigt: sim-qwen3-8b ist geladen (vorher: kein Modell geladen).                                          │
 │                                                                                                                          │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie</pre>
-  <figcaption>Hauptfenster, aufgenommen im Simulationsmodus. Links die Modellliste mit Aktionen, rechts Infos und Parameter zum ausgewählten Modell. Ist das Terminal schmaler als die Fußzeile, fehlen deren letzte Hinweise (hier <code>d: Download</code> und <code>q: Beenden</code>); die Tasten funktionieren trotzdem.</figcaption>
+↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie
+d: Download   q: Beenden</pre>
+  <figcaption>Hauptfenster, aufgenommen im Simulationsmodus. Links die Modellliste mit Aktionen, rechts Infos und Parameter zum ausgewählten Modell.</figcaption>
 </figure>
 
 <h3>Bereiche</h3>
@@ -355,15 +356,15 @@ gelöscht wird: der Abschnitt in <code>models.ini</code>, die Einträge in <code
 <pre>
 ┌ Löschen bestätigen (SIMULATION) ───────────────────────────────────────────┐
 │Modell löschen: sim-llama-70b                                               │
+│Das kann nicht rückgängig gemacht werden.                                   │
 │                                                                            │
 │• models.ini: Sektion [sim-llama-70b]                                       │
 │• opencode.jsonc: /provider/DeepThought/models/sim-llama-70b                │
 │• Ordner                                                                    │
-│/tmp/deepthought-simulation-28099-1798032656741162460/models/sim-llama-70b  │
+│/tmp/deepthought-simulation-31039-1798032890737505149/models/sim-llama-70b  │
 │(2 Datei(en), 84 B)                                                         │
 │sim-llama-70b-Q4_K_M-00001-of-00002.gguf · 42 B                             │
 │sim-llama-70b-Q4_K_M-00002-of-00002.gguf · 42 B                             │
-│                                                                            │
 │[ y: Löschen ]  [ n/Esc: Abbrechen ]                                        │
 └────────────────────────────────────────────────────────────────────────────┘</pre>
   <figcaption>Löschdialog, aufgenommen im Simulationsmodus.</figcaption>

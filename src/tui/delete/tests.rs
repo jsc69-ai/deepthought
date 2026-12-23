@@ -43,6 +43,11 @@ fn delete_dialog_lists_targets_and_confirm_removes_entries_and_files() {
     assert!(text.contains("models.ini: Sektion [gone]"));
     assert!(text.contains("/providers/DT/models/gone"));
     assert!(text.contains("gone.gguf"));
+    for (width, height) in [(MIN_WIDTH, MIN_HEIGHT), (124, 34)] {
+        let text = render(&mut state, width, height);
+        assert!(text.contains("nicht rückgängig"), "{width}x{height}");
+        assert!(text.contains(DELETE_CONFIRM_LABEL), "{width}x{height}");
+    }
 
     // Abbrechen ändert nichts.
     assert_eq!(state.handle_key(key(KeyCode::Char('n'))), UiAction::None);
