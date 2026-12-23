@@ -1,8 +1,8 @@
-//! Layoutberechnung und Hit-Testing.
+//! Allgemeine Geometrie und Hit-Testing.
 
 use super::*;
 
-pub(super) fn rect_contains(rect: Rect, column: u16, row: u16) -> bool {
+pub(in crate::tui) fn rect_contains(rect: Rect, column: u16, row: u16) -> bool {
     rect.width > 0
         && rect.height > 0
         && column >= rect.x
@@ -11,7 +11,12 @@ pub(super) fn rect_contains(rect: Rect, column: u16, row: u16) -> bool {
         && row < rect.y.saturating_add(rect.height)
 }
 
-pub(super) fn table_row_at(area: Rect, offset: usize, column: u16, row: u16) -> Option<usize> {
+pub(in crate::tui) fn table_row_at(
+    area: Rect,
+    offset: usize,
+    column: u16,
+    row: u16,
+) -> Option<usize> {
     let inner_left = area.x.saturating_add(1);
     let inner_right = area.x.saturating_add(area.width).saturating_sub(1);
     let first_row = area.y.saturating_add(2);
@@ -23,91 +28,7 @@ pub(super) fn table_row_at(area: Rect, offset: usize, column: u16, row: u16) -> 
     Some(offset.saturating_add((row - first_row) as usize))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct UiLayout {
-    pub(super) header_area: Rect,
-    pub(super) status_area: Rect,
-    pub(super) models_area: Rect,
-    pub(super) actions_area: Rect,
-    pub(super) info_area: Rect,
-    pub(super) llama_area: Rect,
-    pub(super) opencode_area: Rect,
-    pub(super) notice_area: Rect,
-    pub(super) footer_area: Rect,
-}
-
-impl UiLayout {
-    pub(super) fn compute(area: Rect, state: &TuiState) -> Self {
-        let notice_text = state
-            .notice
-            .as_ref()
-            .map(|notice| notice.text.as_str())
-            .unwrap_or("Bereit.");
-        let inner_width = area.width.saturating_sub(2).max(1) as usize;
-        let estimated_lines = estimate_wrapped_lines(notice_text, inner_width) + 1;
-        let max_notice_height = area.height.saturating_sub(1 + 4 + 13 + 1).clamp(3, 10);
-        let notice_height = (estimated_lines as u16 + 2).clamp(3, max_notice_height);
-
-        let [
-            header_area,
-            status_area,
-            main_area,
-            notice_area,
-            footer_area,
-        ] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(4),
-            Constraint::Min(13),
-            Constraint::Length(notice_height),
-            Constraint::Length(1),
-        ])
-        .areas(area);
-        let [left_area, right_area] =
-            Layout::horizontal([Constraint::Percentage(40), Constraint::Percentage(60)])
-                .areas(main_area);
-        let [models_area, actions_area] =
-            Layout::vertical([Constraint::Min(5), Constraint::Length(5)]).areas(left_area);
-        let [info_area, llama_area, opencode_area] = Layout::vertical([
-            Constraint::Length(5),
-            Constraint::Min(4),
-            Constraint::Min(4),
-        ])
-        .areas(right_area);
-        Self {
-            header_area,
-            status_area,
-            models_area,
-            actions_area,
-            info_area,
-            llama_area,
-            opencode_area,
-            notice_area,
-            footer_area,
-        }
-    }
-}
-
-pub(super) fn action_button_rects(actions_area: Rect) -> (Rect, Rect) {
-    let x = actions_area.x.saturating_add(1);
-    let width = actions_area.width.saturating_sub(2);
-    let y = actions_area.y.saturating_add(1);
-    (
-        Rect::new(x, y, width, 1),
-        Rect::new(x, y.saturating_add(1), width, 1),
-    )
-}
-
-/// Schaltfläche „Löschen“ (dritte Zeile des Aktionsbereichs).
-pub(super) fn delete_button_rect(actions_area: Rect) -> Rect {
-    Rect::new(
-        actions_area.x.saturating_add(1),
-        actions_area.y.saturating_add(3),
-        actions_area.width.saturating_sub(2),
-        1,
-    )
-}
-
-pub(super) fn popup_inner(popup: Rect) -> Rect {
+pub(in crate::tui) fn popup_inner(popup: Rect) -> Rect {
     Rect::new(
         popup.x.saturating_add(1),
         popup.y.saturating_add(1),
@@ -116,19 +37,13 @@ pub(super) fn popup_inner(popup: Rect) -> Rect {
     )
 }
 
-pub(super) fn confirm_popup_area(area: Rect) -> Rect {
-    popup_area(area, 11)
+pub(in crate::tui) fn popup_area(area: Rect, desired_height: u16) -> Rect {
+    let width = area.width.saturating_sub(6).clamp(30, 78).min(area.width);
+    let height = desired_height.min(area.height);
+    area.centered(Constraint::Length(width), Constraint::Length(height))
 }
 
-pub(super) fn edit_popup_area(area: Rect) -> Rect {
-    popup_area(area, 11)
-}
-
-pub(super) fn config_confirm_popup_area(area: Rect) -> Rect {
-    popup_area(area, 12)
-}
-
-pub(super) fn popup_button_rects(
+pub(in crate::tui) fn popup_button_rects(
     popup: Rect,
     confirm_label: &str,
     cancel_label: &str,
@@ -146,4 +61,36 @@ pub(super) fn popup_button_rects(
         Rect::new(inner.x, y, confirm_width, 1),
         Rect::new(cancel_x, y, cancel_width, 1),
     )
+}
+
+/// Vergibt die Zeilen einer Fläche von oben nach unten.
+pub(in crate::tui) struct RowStack {
+    area: Rect,
+    used: u16,
+}
+
+impl RowStack {
+    pub(in crate::tui) fn new(area: Rect) -> Self {
+        Self { area, used: 0 }
+    }
+
+    /// Die nächsten `height` Zeilen; `None`, wenn sie nicht mehr ganz passen.
+    pub(in crate::tui) fn take(&mut self, height: u16) -> Option<Rect> {
+        if height == 0 || height > self.area.height - self.used {
+            return None;
+        }
+        let row = Rect::new(
+            self.area.x,
+            self.area.y + self.used,
+            self.area.width,
+            height,
+        );
+        self.used += height;
+        Some(row)
+    }
+
+    /// Alles, was noch frei ist.
+    pub(in crate::tui) fn rest(&mut self) -> Option<Rect> {
+        self.take(self.area.height - self.used)
+    }
 }

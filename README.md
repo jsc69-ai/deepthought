@@ -160,9 +160,9 @@ deepthought config
 deepthought status
 ```
 
-### Dummy-Modus (zum Ausprobieren)
+### Simulationsmodus (zum Ausprobieren)
 
-`--dummy` startet ohne Konfigurationsdatei, ohne API-Key und ohne Netzwerk.
+`--simulation` startet ohne Konfigurationsdatei, ohne API-Key und ohne Netzwerk.
 Modelle, Lade-/Entladevorgänge und Telemetrie werden im Speicher simuliert
 (Ladevorgänge dauern etwa 1,5 s). Der Zustand gilt nur für den laufenden
 Prozess und wird nicht gespeichert. Die HuggingFace-Suche und das Abrufen der
@@ -170,13 +170,21 @@ Repository-Dateiliste in der TUI sind echt (öffentlicher Zugriff ohne Token).
 Ein Download wird nur simuliert: Er zählt in etwa vier Sekunden auf 100 %,
 prüft nichts, schreibt keine Datei und ändert weder `models.ini` noch
 `opencode.jsonc`. Alle Meldungen kennzeichnen ihn als SIMULATION. `config`,
-`models` und `opencode` sind im Dummy-Modus nicht verfügbar. Die Host-Telemetrie
-(CPU/RAM aus `/proc`) bleibt echt.
+`models` und `opencode` sind im Simulationsmodus nicht verfügbar. Die Host-Telemetrie
+(`/proc`, `nvidia-smi`) bleibt echt.
+
+Die TUI legt im Simulationsmodus ein Wegwerf-Verzeichnis
+(`deepthought-simulation-…` im temporären Systemverzeichnis) mit Beispiel-`models.ini`,
+-`opencode.jsonc` und Platzhalterdateien an. Parameter ansehen, bearbeiten und
+Modelle löschen funktioniert dort wie im echten Betrieb, als SIMULATION
+gekennzeichnet; das Verzeichnis wird beim Beenden entfernt (nach einem harten
+Abbruch, etwa beim Schließen des Terminals, kann es liegen bleiben).
+`--config` und `--models-dir` werden mit `--simulation` nicht beachtet.
 
 ```bash
-cargo run -- --dummy status
-cargo run -- --dummy switch qwen
-cargo run -- --dummy tui
+cargo run -- --simulation status
+cargo run -- --simulation switch qwen
+cargo run -- --simulation tui
 ```
 
 ### Konfigurationsdatei
@@ -589,9 +597,10 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | `src/edit.rs` | Gemeinsame Helfer für Dateibearbeitung: sensibler Schlüsselabgleich, Lesen/Schreiben mit erhaltenen Dateirechten und atomarem Ersetzen, `stdin`-Wert |
 | `src/models_ini.rs` | Formatwahrendes INI-Lesen/-Bearbeiten gemäß llama.cpp `b12977` inklusive Sektionen, Kommentaren und Maskierung |
 | `src/opencode.rs` | JSONC-Lesen/-Bearbeiten über den CST (`jsonc-parser`), JSON-Pointer, Typinterpretation und Maskierung sensibler Felder |
-| `src/cli/` | `args` (clap-Argumente), `runner` (Einstieg, Befehlsverteilung), `files` (`models`/`opencode`), `report` (Ausgaben, Statusformatierung), `apikey` (API-Key-Quellen) und Exitcodes |
+| `src/cli/` | `args` (clap-Argumente), `runner` (Einstieg, Befehlsverteilung), `commands` (Router-Befehle und TUI-Start), `simulation` (Einstieg für `--simulation`), `files` (`models`/`opencode`), `report` (Ausgaben, Statusformatierung), `apikey` (API-Key-Quellen) und Exitcodes |
+| `src/simulation/` | Simulationsmodus: `mode` (`RunMode`), `router` (simulierter Router), `sandbox` (Beispieldateien), `models` (gemeinsame Modelldaten) |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
-| `src/tui/` | `ratatui`-Oberfläche: `state` (Hauptzustand), `types`, `screen` (Trait `Screen` für Hauptfenster, Telemetrie und Download: Tastatur, Maus, Darstellung), `input`, `events`, `workers`, `event_loop`, `layout`, `render` (Hauptfenster/Dialoge), `config_view` (Parameterbereiche), `telemetry_state`/`telemetry_view`, `download`/`download_view` |
+| `src/tui/` | `ratatui`-Oberfläche, nach Funktionen gegliedert: `main_view/` (Modellliste, Aktionen, Modellwechsel, Maus und Scrollbalken), `config/` (Parameter anzeigen und bearbeiten), `delete/`, `download/`, `telemetry/`, `simulation/` (alle Abweichungen mit `--simulation`); gemeinsam `screen` (Trait `Screen`, Verteilung von Tasten, Maus und Zeichnen), `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
 | `src/hf/` | `http` (Token-Hostschutz, Redirects), `types`, `client` (Suche, Dateilisten, GGUF-Metadaten), `repo` (Parsing, Shard-Gruppierung), `gguf` (Kopfparser), `plan` (Validierung), `download` (Range-Resume, SHA256), `register` (formatwahrende Registrierung) |
 | `src/telemetry/` | Lesende Telemetrie: `model` (Datentypen), `collector` (Momentaufnahme), `parse` (Prometheus/Slots), `host` (`/proc`, `nvidia-smi`), `format` (Text mit Balken/ANSI für das CLI); die TUI rendert dieselbe Momentaufnahme als Dashboard |
 | `src/main.rs` | Dünner Einstieg |
@@ -603,7 +612,7 @@ TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik
 ### Modell löschen (TUI)
 
 Im Hauptfenster löscht `x` oder `Entf` (oder die Schaltfläche „Löschen (x)“) das
-ausgewählte Modell nach Bestätigung: Sektion in `models.ini`, Einträge in
+ausgewählte Modell nach Bestätigung mit `y` oder Klick (bewusst nicht mit Enter): Sektion in `models.ini`, Einträge in
 `opencode.jsonc` (`/providers/*/models/<ID>` bzw. `/provider/*/models/<ID>`) und
 die Dateien im Ordner `<models_dir>/<ID>/`. Geladene oder ladende Modelle werden
 abgelehnt (zuerst entladen). Dateien außerhalb dieses Ordners (etwa lose in
@@ -638,7 +647,8 @@ und benötigen keine Zugangsdaten:
 - Unit-Tests in `src/models_ini.rs`, `src/opencode.rs` und `src/edit.rs`:
   INI-Grammatik und Sektionen, JSONC-Pointer und CST-Erhalt, Maskierung und
   Erkennung sensibler Schlüssel.
-- Unit-Tests in `src/tui.rs`: Zustandsmaschine, Tastatur-, Maus- und
+- Unit-Tests je TUI-Modul (`src/tui/*/tests.rs`, Helfer in `src/tui/tests.rs`):
+  Zustandsmaschine, Tastatur-, Maus- und
   Fokussteuerung (Klick, Mausrad, Dialog-Schaltflächen), Bestätigungs-/
   Fortschrittsdialoge, Statusfehler, veraltete Refresh-Antworten, Darstellung
   des zusammengeführten Fensters mit `TestBackend` inklusive heller Fußzeile
@@ -656,14 +666,14 @@ und benötigen keine Zugangsdaten:
   ohne aktiven Schlüssel, absolute/relative/`~/`-Pfade, `models_dir`,
   `--models-dir`-Überschreibung, `hf_token` (Rechteprüfung, Maskierung),
   API-Key-Reihenfolge und Fehlerausgaben ohne Schlüsselinhalt.
-- Unit-Tests in `src/hf.rs`: synthetische HTTP-Antworten für Suche, Dateiliste,
+- Unit-Tests in `src/hf/tests.rs`: synthetische HTTP-Antworten für Suche, Dateiliste,
   Shard-Gruppierung, `mmproj`-Trennung und GGUF-Kopf-Parsing; Token wird nur an
   `https://huggingface.co` gesendet und bei Redirects entfernt; Range-Resume,
   Status-`200`-Neustart, SHA256-Prüfung/Wiederverwendung/Abweichung,
   Abbruch mit erhaltenem `.part`, Ablehnung doppelter/unsicherer Ziele,
   externe Konfigurationsänderung und formatwahrende Registrierung in
   synthetischen `models.ini`-/`opencode.jsonc`-Dateien.
-- TUI-Tests in `src/tui.rs` für die Download-Ansicht (Suche, Repository-Auswahl,
+- TUI-Tests in `src/tui/download/tests.rs` für die Download-Ansicht (Suche, Repository-Auswahl,
   Quantisierungs-/`mmproj`-Auswahl, Bestätigungsformular mit Vorschau,
   Validierungsfehler, Fortschritt/Abbruch/Fehler/Erfolg, veraltete
   Worker-Ereignisse) ohne echte Netzwerkzugriffe.

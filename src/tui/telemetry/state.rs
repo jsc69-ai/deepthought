@@ -1,17 +1,17 @@
-//! Telemetrie-Ansicht: Zustand, Verlauf und Hintergrund-Worker.
+//! Zustand, Verlauf und Durchsatz der Telemetrie.
 
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct ThroughputCounters {
-    pub(super) prompt_tokens: Option<u64>,
-    pub(super) prompt_seconds: Option<f64>,
-    pub(super) predicted_tokens: Option<u64>,
-    pub(super) predicted_seconds: Option<f64>,
+pub(in crate::tui) struct ThroughputCounters {
+    pub(in crate::tui) prompt_tokens: Option<u64>,
+    pub(in crate::tui) prompt_seconds: Option<f64>,
+    pub(in crate::tui) predicted_tokens: Option<u64>,
+    pub(in crate::tui) predicted_seconds: Option<f64>,
 }
 
 impl ThroughputCounters {
-    pub(super) fn from_metrics(metrics: &RouterMetrics) -> Self {
+    pub(in crate::tui) fn from_metrics(metrics: &RouterMetrics) -> Self {
         Self {
             prompt_tokens: metrics.prompt_tokens_total,
             prompt_seconds: metrics.prompt_seconds_total,
@@ -21,7 +21,7 @@ impl ThroughputCounters {
     }
 }
 
-pub(super) fn interval_tokens_per_second(
+pub(in crate::tui) fn interval_tokens_per_second(
     previous_tokens: Option<u64>,
     previous_seconds: Option<f64>,
     tokens: Option<u64>,
@@ -43,8 +43,21 @@ pub(super) fn interval_tokens_per_second(
     Some(tokens_delta as f64 / seconds_delta).filter(|value| value.is_finite())
 }
 
+pub(in crate::tui) fn normalized_percent(value: Option<f64>) -> Option<u64> {
+    value
+        .filter(|value| value.is_finite())
+        .map(|value| value.clamp(0.0, 100.0).round() as u64)
+}
+
+pub(in crate::tui) fn push_telemetry_history(history: &mut Vec<Option<u64>>, value: Option<u64>) {
+    if history.len() >= TELEMETRY_HISTORY_LEN {
+        history.remove(0);
+    }
+    history.push(value);
+}
+
 impl TuiState {
-    pub(super) fn open_telemetry(&mut self) {
+    pub(in crate::tui) fn open_telemetry(&mut self) {
         self.view = ActiveView::Telemetry;
         self.telemetry = None;
         self.telemetry_error = None;
@@ -55,16 +68,14 @@ impl TuiState {
         self.telemetry_prev_throughput = None;
     }
 
-    pub(super) fn close_telemetry(&mut self) {
+    pub(in crate::tui) fn close_telemetry(&mut self) {
         self.view = ActiveView::Main;
         self.telemetry_refreshing = false;
         self.telemetry_seq = self.telemetry_seq.wrapping_add(1);
         self.telemetry_prev_throughput = None;
     }
-}
 
-impl TuiState {
-    pub(super) fn begin_telemetry_refresh(&mut self) -> Option<u64> {
+    pub(in crate::tui) fn begin_telemetry_refresh(&mut self) -> Option<u64> {
         if !self.telemetry_open() || self.telemetry_refreshing || self.active_operation.is_some() {
             return None;
         }
@@ -73,12 +84,12 @@ impl TuiState {
         Some(self.telemetry_seq)
     }
 
-    pub(super) fn fail_telemetry_start(&mut self, message: String) {
+    pub(in crate::tui) fn fail_telemetry_start(&mut self, message: String) {
         self.telemetry_refreshing = false;
         self.telemetry_error = Some(message);
     }
 
-    pub(super) fn apply_telemetry_result(
+    pub(in crate::tui) fn apply_telemetry_result(
         &mut self,
         seq: u64,
         result: Result<TelemetrySnapshot, BackendError>,
@@ -100,7 +111,7 @@ impl TuiState {
         }
     }
 
-    pub(super) fn record_telemetry_history(&mut self, snapshot: &TelemetrySnapshot) {
+    pub(in crate::tui) fn record_telemetry_history(&mut self, snapshot: &TelemetrySnapshot) {
         let cpu = normalized_percent(snapshot.host.cpu_percent);
         let gpu = normalized_percent(
             snapshot
@@ -151,36 +162,4 @@ impl TuiState {
         push_telemetry_history(&mut self.telemetry_prompt_history, prompt);
         push_telemetry_history(&mut self.telemetry_gen_history, generation);
     }
-}
-
-pub(super) fn spawn_telemetry<B>(
-    backend: Arc<B>,
-    sender: Sender<WorkerEvent>,
-    seq: u64,
-) -> Result<(), String>
-where
-    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
-{
-    spawn_telemetry_with_probe(backend, sender, seq, SystemHostProbe)
-}
-
-pub(super) fn spawn_telemetry_with_probe<B, H>(
-    backend: Arc<B>,
-    sender: Sender<WorkerEvent>,
-    seq: u64,
-    mut host: H,
-) -> Result<(), String>
-where
-    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
-    H: HostProbe + 'static,
-{
-    thread::Builder::new()
-        .name("deepthought-telemetry".to_owned())
-        .spawn(move || {
-            let mut collector = TelemetryCollector::new(&*backend, &mut host);
-            let result = collector.collect().map(Box::new);
-            let _ = sender.send(WorkerEvent::Telemetry { seq, result });
-        })
-        .map(|_| ())
-        .map_err(|error| format!("Telemetrie konnte nicht gestartet werden: {error}"))
 }

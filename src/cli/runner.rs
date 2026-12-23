@@ -27,17 +27,8 @@ pub(super) fn execute(cli: Cli) -> u8 {
         return EXIT_CONFIG;
     }
 
-    if cli.dummy {
-        if matches!(
-            &cli.command,
-            Command::Config | Command::Models { .. } | Command::Opencode { .. }
-        ) {
-            eprintln!(
-                "--dummy ist für diesen Befehl nicht verfügbar: Der Dummy-Modus verwendet keine Konfigurationsdateien."
-            );
-            return EXIT_CONFIG;
-        }
-        return run_router_command(&cli, Arc::new(DummyRouter::new()), &Config::default(), true);
+    if cli.simulation {
+        return execute_simulation(&cli);
     }
 
     let mut config = match Config::load(cli.config.as_deref()) {
@@ -90,164 +81,34 @@ pub(super) fn execute(cli: Cli) -> u8 {
         }
     };
 
-    run_router_command(&cli, Arc::new(router), &config, false)
+    run_router_command(&cli, Arc::new(router), &config, RunMode::Live)
 }
 
 /// Führt Status, Wechsel, Entladen, Telemetrie und TUI gegen ein Backend aus.
-///
-/// Im Dummy-Modus entfällt die prozessübergreifende Wechselsperre, weil nichts
-/// Echtes geschaltet wird.
-fn run_router_command<B>(cli: &Cli, backend: Arc<B>, config: &Config, dummy: bool) -> u8
+pub(super) fn run_router_command<B>(
+    cli: &Cli,
+    backend: Arc<B>,
+    config: &Config,
+    mode: RunMode,
+) -> u8
 where
     B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
 {
-    let router: &B = &backend;
     let clock = SystemClock::new();
     let options = SwitchOptions {
         wait_timeout: Duration::from_secs(cli.wait_timeout),
         poll_interval: Duration::from_millis(cli.poll_interval_ms),
     };
+    let manager = Manager::new(&*backend, &clock, options);
 
     match &cli.command {
-        Command::Status => {
-            let manager = Manager::new(router, &clock, options);
-            match manager.status() {
-                Ok(snapshot) if snapshot.has_unknown_states() => {
-                    eprintln!(
-                        "Status unbekannt: Router meldet unbekannte Modellzustände: {}",
-                        describe_unknown(&snapshot)
-                    );
-                    EXIT_STATUS_UNKNOWN
-                }
-                Ok(snapshot) => {
-                    print!("{}", format_inventory(&snapshot));
-                    EXIT_OK
-                }
-                Err(error) => {
-                    eprintln!("Status unbekannt: {error}");
-                    EXIT_STATUS_UNKNOWN
-                }
-            }
-        }
-        Command::Switch { model } => {
-            let _lock = match acquire_switch_lock(dummy) {
-                Ok(lock) => lock,
-                Err(code) => return code,
-            };
-
-            let manager = Manager::new(router, &clock, options);
-            match manager.switch(model) {
-                Ok(SwitchOutcome::Switched {
-                    previous, target, ..
-                }) => {
-                    let previous = previous
-                        .as_deref()
-                        .unwrap_or("kein Modell geladen")
-                        .to_owned();
-                    println!("Modellwechsel bestätigt: {target} ist geladen (vorher: {previous}).");
-                    EXIT_OK
-                }
-                Ok(SwitchOutcome::AlreadyLoaded { target, .. }) => {
-                    println!("{target} ist bereits geladen; nichts geändert.");
-                    EXIT_OK
-                }
-                Err(failure) => {
-                    print_failure(&failure);
-                    exit_code_for(&failure)
-                }
-            }
-        }
-        Command::Unload { model } => {
-            let _lock = match acquire_switch_lock(dummy) {
-                Ok(lock) => lock,
-                Err(code) => return code,
-            };
-
-            let manager = Manager::new(router, &clock, options);
-            match manager.unload(model) {
-                Ok(UnloadOutcome::Unloaded { target, .. }) => {
-                    println!("Entladen bestätigt: {target} ist entladen.");
-                    EXIT_OK
-                }
-                Ok(UnloadOutcome::NotLoaded { target, .. }) => {
-                    println!("{target} ist nicht geladen; nichts geändert.");
-                    EXIT_OK
-                }
-                Err(failure) => {
-                    print_failure(&failure);
-                    exit_code_for(&failure)
-                }
-            }
-        }
-        Command::Telemetry => {
-            let mut host = SystemHostProbe;
-            let mut collector = TelemetryCollector::new(router, &mut host);
-            match collector.collect() {
-                Ok(snapshot) => {
-                    let color = std::io::stdout().is_terminal()
-                        && std::env::var_os("NO_COLOR").is_none()
-                        && std::env::var("TERM")
-                            .map(|term| term != "dumb")
-                            .unwrap_or(true);
-                    if color {
-                        print!("{}", format_telemetry_colored(&snapshot));
-                    } else {
-                        print!("{}", format_telemetry(&snapshot));
-                    }
-                    EXIT_OK
-                }
-                Err(error) => {
-                    eprintln!("Status unbekannt: {error}");
-                    EXIT_STATUS_UNKNOWN
-                }
-            }
-        }
-        Command::Tui => {
-            let router_url = if dummy {
-                DUMMY_URL.to_owned()
-            } else {
-                cli.url.clone()
-            };
-            let tui_options = TuiOptions {
-                router_url,
-                switch: options,
-                refresh_interval: Duration::from_secs(5),
-                telemetry_interval: Duration::from_secs(1),
-                models_ini: config.models_ini_path(),
-                opencode_jsonc: config.opencode_jsonc.clone(),
-                models_dir: config.models_dir.clone(),
-                opencode_provider: config.opencode_provider_name(),
-                hf_token: config.hf_token.clone(),
-                dummy,
-            };
-            match tui::run(Arc::clone(&backend), tui_options) {
-                Ok(()) => EXIT_OK,
-                Err(message) => {
-                    eprintln!("TUI-Fehler: {message}");
-                    EXIT_CONFIG
-                }
-            }
-        }
+        Command::Status => run_status(&manager),
+        Command::Switch { model } => run_switch(&manager, mode, model),
+        Command::Unload { model } => run_unload(&manager, mode, model),
+        Command::Telemetry => run_telemetry(&*backend),
+        Command::Tui => run_tui(cli, Arc::clone(&backend), config, mode, options),
         Command::Config | Command::Models { .. } | Command::Opencode { .. } => {
             unreachable!("Konfigurationsbefehle werden vor dem Router-Zugriff behandelt")
-        }
-    }
-}
-
-/// Holt die Wechselsperre; im Dummy-Modus gibt es keine Sperre (`Ok(None)`).
-fn acquire_switch_lock(dummy: bool) -> Result<Option<SwitchLock>, u8> {
-    if dummy {
-        return Ok(None);
-    }
-    match SwitchLock::acquire() {
-        Ok(lock) => Ok(Some(lock)),
-        Err(LockError::Busy) => {
-            eprintln!("Ein eigener Modellwechsel läuft bereits; nichts geändert.");
-            Err(EXIT_SWITCH_IN_PROGRESS)
-        }
-        Err(LockError::Io(message)) => {
-            eprintln!("Konfigurationsfehler: {message}");
-            Err(EXIT_CONFIG)
         }
     }
 }

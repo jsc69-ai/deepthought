@@ -20,7 +20,7 @@ pub struct Cli {
 
     /// Simulierter Router ohne Konfiguration, API-Key und Netzwerk (zum Ausprobieren)
     #[arg(long, global = true)]
-    pub dummy: bool,
+    pub simulation: bool,
 
     /// Konfigurationsdatei (Standard: $XDG_CONFIG_HOME/deepthought/config.toml bzw. ~/.config/deepthought/config.toml)
     #[arg(long, global = true, value_name = "PFAD")]

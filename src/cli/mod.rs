@@ -16,7 +16,6 @@ use crate::app::{
     SwitchOutcome, SystemClock, UnloadOutcome,
 };
 use crate::config::Config;
-use crate::dummy::{DUMMY_URL, DummyRouter};
 use crate::edit::{
     FileEditError, is_sensitive_key, read_stdin_value, read_text, write_text_preserving_format,
 };
@@ -24,6 +23,7 @@ use crate::lock::{LockError, SwitchLock};
 use crate::models_ini;
 use crate::opencode;
 use crate::router::HttpRouter;
+use crate::simulation::{RunMode, SimulatedRouter, SimulationSandbox};
 use crate::telemetry::{
     SystemHostProbe, TelemetryBackend, TelemetryCollector, format_telemetry,
     format_telemetry_colored,
@@ -42,15 +42,19 @@ const DEFAULT_URL: &str = "http://192.168.178.42:8080";
 
 mod apikey;
 mod args;
+mod commands;
 mod files;
 mod report;
 mod runner;
+mod simulation;
 
 use self::apikey::*;
 use self::args::*;
+use self::commands::*;
 use self::files::*;
 pub(crate) use self::report::*;
 pub use self::runner::*;
+use self::simulation::*;
 
 #[cfg(test)]
 mod tests;

@@ -1,4 +1,4 @@
-//! Terminal-Ereignisschleife.
+//! Terminal-Ereignisschleife: zeichnen, auf Eingaben warten, Aktionen ausführen.
 
 use super::*;
 
@@ -10,86 +10,31 @@ pub(super) fn run_loop<B>(
 where
     B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
 {
-    let (sender, receiver) = mpsc::channel();
     let mut state = TuiState::new();
     state.configure_files(options.models_ini.clone(), options.opencode_jsonc.clone());
     state.models_dir = options.models_dir.clone();
-    state.dummy = options.dummy;
+    state.mode = options.mode;
     state.opencode_provider = options.opencode_provider.clone();
-    let refresh_interval = options.refresh_interval.max(Duration::from_secs(1));
-    let telemetry_interval = options.telemetry_interval.max(Duration::from_millis(100));
-    let mut next_auto_refresh = Instant::now() + refresh_interval;
-    let mut next_telemetry_refresh = Instant::now();
 
-    if let Some(seq) = state.begin_refresh()
-        && let Err(message) =
-            spawn_refresh(Arc::clone(&backend), sender.clone(), options.switch, seq)
-    {
-        state.fail_refresh_start(message);
-    }
+    let (mut runtime, receiver) = Runtime::new(backend, options);
+    runtime.refresh(&mut state);
 
     loop {
         while let Ok(event) = receiver.try_recv() {
             let refresh_done = matches!(event, WorkerEvent::Refresh { .. });
             state.handle_worker_event(event);
             if refresh_done {
-                next_auto_refresh = Instant::now() + refresh_interval;
+                runtime.schedule_refresh();
             }
         }
 
-        let now = Instant::now();
-        if state.auto_refresh_allowed() && now >= next_auto_refresh {
-            next_auto_refresh = now + refresh_interval;
-            if let Some(seq) = state.begin_refresh()
-                && let Err(message) =
-                    spawn_refresh(Arc::clone(&backend), sender.clone(), options.switch, seq)
-            {
-                state.fail_refresh_start(message);
-                next_auto_refresh = Instant::now() + refresh_interval;
-            }
-        }
-
-        if state.telemetry_open()
-            && !state.telemetry_refreshing
-            && state.active_operation.is_none()
-            && now >= next_telemetry_refresh
-        {
-            next_telemetry_refresh = now + telemetry_interval;
-            if let Some(seq) = state.begin_telemetry_refresh()
-                && let Err(message) = spawn_telemetry(Arc::clone(&backend), sender.clone(), seq)
-            {
-                state.fail_telemetry_start(message);
-                next_telemetry_refresh = Instant::now() + telemetry_interval;
-            }
-        }
+        runtime.run_due_tasks(&mut state);
 
         terminal
-            .draw(|frame| draw(frame, &mut state, &options.router_url))
+            .draw(|frame| draw(frame, &mut state, &runtime.options.router_url))
             .map_err(|error| format!("Zeichnen fehlgeschlagen: {error}"))?;
 
-        let timeout = if state.active_operation.is_some()
-            || state.refreshing
-            || state.telemetry_refreshing
-            || state.download_worker_active()
-        {
-            WORKER_POLL_INTERVAL
-        } else if state.confirm.is_some()
-            || state.edit.is_some()
-            || state.config_confirm.is_some()
-            || state.download_open()
-        {
-            IDLE_POLL_INTERVAL
-        } else {
-            let next = if state.telemetry_open() {
-                next_telemetry_refresh
-            } else {
-                next_auto_refresh
-            };
-            next.saturating_duration_since(Instant::now())
-                .min(IDLE_POLL_INTERVAL)
-        };
-
-        let has_event = event::poll(timeout)
+        let has_event = event::poll(runtime.poll_timeout(&state))
             .map_err(|error| format!("Terminalereignis fehlgeschlagen: {error}"))?;
         if !has_event {
             continue;
@@ -102,104 +47,145 @@ where
             _ => continue,
         };
 
+        if action == UiAction::Quit {
+            break;
+        }
+        runtime.perform(&mut state, action);
+    }
+
+    Ok(())
+}
+
+/// Alles, was zum Starten von Workern gebraucht wird, samt Zeitplan der
+/// automatischen Aktualisierungen.
+struct Runtime<B> {
+    backend: Arc<B>,
+    sender: Sender<WorkerEvent>,
+    options: TuiOptions,
+    refresh_interval: Duration,
+    telemetry_interval: Duration,
+    next_auto_refresh: Instant,
+    next_telemetry_refresh: Instant,
+}
+
+impl<B> Runtime<B>
+where
+    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
+{
+    fn new(backend: Arc<B>, options: TuiOptions) -> (Self, mpsc::Receiver<WorkerEvent>) {
+        let (sender, receiver) = mpsc::channel();
+        let refresh_interval = options.refresh_interval.max(Duration::from_secs(1));
+        let telemetry_interval = options.telemetry_interval.max(Duration::from_millis(100));
+        let runtime = Self {
+            backend,
+            sender,
+            options,
+            refresh_interval,
+            telemetry_interval,
+            next_auto_refresh: Instant::now() + refresh_interval,
+            next_telemetry_refresh: Instant::now(),
+        };
+        (runtime, receiver)
+    }
+
+    fn schedule_refresh(&mut self) {
+        self.next_auto_refresh = Instant::now() + self.refresh_interval;
+    }
+
+    fn run_due_tasks(&mut self, state: &mut TuiState) {
+        let now = Instant::now();
+        if state.auto_refresh_allowed() && now >= self.next_auto_refresh {
+            self.schedule_refresh();
+            self.refresh(state);
+        }
+
+        if state.telemetry_open()
+            && !state.telemetry_refreshing
+            && state.active_operation.is_none()
+            && now >= self.next_telemetry_refresh
+        {
+            self.next_telemetry_refresh = now + self.telemetry_interval;
+            self.refresh_telemetry(state);
+        }
+    }
+
+    /// Wie lange höchstens auf eine Eingabe gewartet wird.
+    fn poll_timeout(&self, state: &TuiState) -> Duration {
+        if state.active_operation.is_some()
+            || state.refreshing
+            || state.telemetry_refreshing
+            || state.download_worker_active()
+        {
+            WORKER_POLL_INTERVAL
+        } else if state.dialog_open() || state.download_open() {
+            IDLE_POLL_INTERVAL
+        } else {
+            let next = if state.telemetry_open() {
+                self.next_telemetry_refresh
+            } else {
+                self.next_auto_refresh
+            };
+            next.saturating_duration_since(Instant::now())
+                .min(IDLE_POLL_INTERVAL)
+        }
+    }
+
+    fn refresh(&mut self, state: &mut TuiState) {
+        let Some(seq) = state.begin_refresh() else {
+            return;
+        };
+        if let Err(message) = spawn_refresh(
+            Arc::clone(&self.backend),
+            self.sender.clone(),
+            self.options.switch,
+            seq,
+        ) {
+            state.fail_refresh_start(message);
+            self.schedule_refresh();
+        }
+    }
+
+    fn refresh_telemetry(&mut self, state: &mut TuiState) {
+        let Some(seq) = state.begin_telemetry_refresh() else {
+            return;
+        };
+        self.next_telemetry_refresh = Instant::now() + self.telemetry_interval;
+        if let Err(message) = spawn_telemetry(Arc::clone(&self.backend), self.sender.clone(), seq) {
+            state.fail_telemetry_start(message);
+        }
+    }
+
+    fn perform(&mut self, state: &mut TuiState, action: UiAction) {
         match action {
-            UiAction::None => {}
-            UiAction::Quit => break,
+            // `Quit` beendet die Schleife, bevor hier etwas geschieht.
+            UiAction::None | UiAction::Quit => {}
             UiAction::Refresh => {
                 state.reload_config();
-                if let Some(seq) = state.begin_refresh() {
-                    next_auto_refresh = Instant::now() + refresh_interval;
-                    if let Err(message) =
-                        spawn_refresh(Arc::clone(&backend), sender.clone(), options.switch, seq)
-                    {
-                        state.fail_refresh_start(message);
-                    }
-                }
+                self.schedule_refresh();
+                self.refresh(state);
             }
-            UiAction::TelemetryRefresh => {
-                if let Some(seq) = state.begin_telemetry_refresh() {
-                    next_telemetry_refresh = Instant::now() + telemetry_interval;
-                    if let Err(message) = spawn_telemetry(Arc::clone(&backend), sender.clone(), seq)
-                    {
-                        state.fail_telemetry_start(message);
-                    }
-                }
-            }
-            UiAction::StartOperation(kind, target) => match SwitchLock::acquire() {
-                Err(LockError::Busy) => {
-                    state.set_notice_error(
-                        "Ein eigener Modellwechsel läuft bereits; nichts geändert.",
-                    );
-                }
-                Err(LockError::Io(message)) => {
-                    state.set_notice_error(format!(
-                        "Wechselsperre konnte nicht angelegt werden: {message}"
-                    ));
-                }
-                Ok(lock) => {
-                    let spawned = match kind {
-                        OperationKind::Switch => spawn_switch(
-                            Arc::clone(&backend),
-                            sender.clone(),
-                            options.switch,
-                            target.clone(),
-                            lock,
-                        ),
-                        OperationKind::Unload => spawn_unload(
-                            Arc::clone(&backend),
-                            sender.clone(),
-                            options.switch,
-                            target.clone(),
-                            lock,
-                        ),
-                    };
-                    match spawned {
-                        Ok(()) => state.begin_operation(kind, target),
-                        Err(message) => state.set_notice_error(message),
-                    }
-                }
-            },
+            UiAction::TelemetryRefresh => self.refresh_telemetry(state),
+            UiAction::StartOperation(kind, target) => self.start_operation(state, kind, target),
             UiAction::SaveConfig(edit) => state.save_config_edit(edit),
-            UiAction::StartDownload(plan) => {
-                let seq = state.download.bump_seq();
-                let cancel = Arc::new(AtomicBool::new(false));
-                let spawned = if options.dummy {
-                    spawn_simulated_download(sender.clone(), seq, plan.clone(), cancel.clone())
-                } else {
-                    spawn_hf_download(
-                        sender.clone(),
-                        seq,
-                        plan.clone(),
-                        cancel.clone(),
-                        options.hf_token.clone(),
-                    )
-                };
-                match spawned {
-                    Ok(()) => {
-                        state.download.plan = Some(plan);
-                        state.download.phase = DownloadUiPhase::Downloading;
-                        state.download.cancel = Some(cancel);
-                        state.download.cancel_requested = false;
-                        state.download.progress = None;
-                        state.download.error = None;
-                        state.download.form_error = None;
-                        state.download.outcome = None;
-                    }
-                    Err(message) => state.download.form_error = Some(message),
-                }
-            }
+            UiAction::StartDownload(plan) => self.start_download(state, plan),
             UiAction::HfSearch { seq, query } => {
-                if let Err(message) =
-                    spawn_hf_search(sender.clone(), seq, query, options.hf_token.clone())
-                {
+                if let Err(message) = spawn_hf_search(
+                    self.sender.clone(),
+                    seq,
+                    query,
+                    self.options.hf_token.clone(),
+                ) {
                     state.download.error = Some(message);
                     state.download.phase = DownloadUiPhase::SearchInput;
                 }
             }
             UiAction::HfList { seq, repo } => {
-                if let Err(message) =
-                    spawn_hf_repo(sender.clone(), seq, repo, options.hf_token.clone())
-                {
+                if let Err(message) = spawn_hf_repo(
+                    self.sender.clone(),
+                    seq,
+                    repo,
+                    self.options.hf_token.clone(),
+                ) {
                     state.download.error = Some(message);
                     state.download.phase = DownloadUiPhase::RepoResults;
                 }
@@ -211,12 +197,12 @@ where
                 hf_default,
             } => {
                 if let Err(message) = spawn_hf_prepare(
-                    sender.clone(),
+                    self.sender.clone(),
                     seq,
                     repo,
                     first_file,
                     hf_default,
-                    options.hf_token.clone(),
+                    self.options.hf_token.clone(),
                 ) {
                     state.download.error = Some(message);
                     state.download.phase = DownloadUiPhase::SelectQuant;
@@ -225,5 +211,56 @@ where
         }
     }
 
-    Ok(())
+    fn start_operation(&self, state: &mut TuiState, kind: OperationKind, target: String) {
+        let lock = match self.options.mode.acquire_switch_lock() {
+            Ok(lock) => lock,
+            Err(LockError::Busy) => {
+                state.set_notice_error("Ein eigener Modellwechsel läuft bereits; nichts geändert.");
+                return;
+            }
+            Err(LockError::Io(message)) => {
+                state.set_notice_error(format!(
+                    "Wechselsperre konnte nicht angelegt werden: {message}"
+                ));
+                return;
+            }
+        };
+        let spawned = spawn_operation(
+            kind,
+            Arc::clone(&self.backend),
+            self.sender.clone(),
+            self.options.switch,
+            target.clone(),
+            lock,
+        );
+        match spawned {
+            Ok(()) => state.begin_operation(kind, target),
+            Err(message) => state.set_notice_error(message),
+        }
+    }
+
+    fn start_download(&self, state: &mut TuiState, plan: DownloadPlan) {
+        let seq = state.download.bump_seq();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let spawned = self.options.mode.spawn_download(
+            self.sender.clone(),
+            seq,
+            plan.clone(),
+            cancel.clone(),
+            self.options.hf_token.clone(),
+        );
+        match spawned {
+            Ok(()) => {
+                state.download.plan = Some(plan);
+                state.download.phase = DownloadUiPhase::Downloading;
+                state.download.cancel = Some(cancel);
+                state.download.cancel_requested = false;
+                state.download.progress = None;
+                state.download.error = None;
+                state.download.form_error = None;
+                state.download.outcome = None;
+            }
+            Err(message) => state.download.form_error = Some(message),
+        }
+    }
 }

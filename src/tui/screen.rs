@@ -87,3 +87,50 @@ impl Screen for DownloadScreen {
         draw_download_view(frame, area, state, router_url);
     }
 }
+
+pub(in crate::tui) fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
+    let area = frame.area();
+    if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
+        let mut text = format!(
+            "Terminal zu klein (benötigt mindestens {MIN_WIDTH}x{MIN_HEIGHT}, aktuell {}x{}).",
+            area.width, area.height
+        );
+        if state.active_operation.is_some() {
+            text.push_str(" Vorgang läuft; Terminal nicht schließen.");
+        } else {
+            text.push_str(" Bitte Fenster vergrößern; q beendet.");
+        }
+        draw_too_small(frame, area, text);
+        return;
+    }
+
+    state.last_area = area;
+    state.active_screen().draw(frame, area, state, router_url);
+}
+
+impl TuiState {
+    pub(in crate::tui) fn handle_mouse(&mut self, mouse: MouseEvent) -> UiAction {
+        if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) {
+            self.scrollbar_drag = None;
+            return UiAction::None;
+        }
+        if self.active_operation.is_some() {
+            return UiAction::None;
+        }
+        self.active_screen().handle_mouse(self, mouse)
+    }
+
+    pub(in crate::tui) fn handle_key(&mut self, key: KeyEvent) -> UiAction {
+        if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
+            return UiAction::None;
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let ctrl_c = ctrl && matches!(key.code, KeyCode::Char('c' | 'C'));
+
+        if self.active_operation.is_some() {
+            // Während eines laufenden Vorgangs nicht beenden und keine Eingaben annehmen.
+            return UiAction::None;
+        }
+        self.active_screen().handle_key(self, key, ctrl_c)
+    }
+}

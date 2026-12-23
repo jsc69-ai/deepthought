@@ -6,6 +6,7 @@
 //! Ein Modellwechsel wird erst nach ausdrücklicher Bestätigung gestartet und
 //! kann während seines Laufs nicht durch Beenden abgebrochen werden.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
@@ -21,7 +22,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{
     Block, Cell, Clear, HighlightSpacing, LineGauge, Padding, Paragraph, Row, Scrollbar,
     ScrollbarOrientation, ScrollbarState, Sparkline, Table, TableState, Wrap,
@@ -39,6 +40,7 @@ use crate::hf::{
     HfClient, Phase as HfPhase, Quantization, RealHfHttp, RepoFiles, RepoSummary,
 };
 use crate::lock::{LockError, SwitchLock};
+use crate::simulation::RunMode;
 use crate::telemetry::{
     HostProbe, MemoryTelemetry, ModelTelemetry, RouterMetrics, SystemHostProbe, TelemetryBackend,
     TelemetryCollector, TelemetrySnapshot, format_duration, format_memory, format_opt_f64,
@@ -51,18 +53,8 @@ pub const NOT_INTERACTIVE_MESSAGE: &str =
 
 const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 22;
-const TELEMETRY_MIN_HEIGHT: u16 = 34;
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
-const TELEMETRY_HISTORY_LEN: usize = 60;
-
-const CONFIRM_CANCEL_LABEL: &str = "n/Esc: Abbrechen";
-const EDIT_CONFIRM_LABEL: &str = "Enter: Bestätigen";
-const EDIT_CANCEL_LABEL: &str = "Esc: Abbrechen";
-const CONFIG_CONFIRM_LABEL: &str = "y/Enter: Schreiben";
-const CONFIG_CONFIRM_CANCEL_LABEL: &str = "n/Esc: Abbrechen";
-const DOWNLOAD_CONFIRM_LABEL: &str = "Enter: Download starten";
-const DOWNLOAD_CANCEL_LABEL: &str = "Esc: Abbrechen";
 
 /// Einstellungen der TUI.
 #[derive(Clone)]
@@ -85,8 +77,8 @@ pub struct TuiOptions {
     /// Provider-Schlüssel in `opencode.jsonc` für neue Modelle.
     pub opencode_provider: String,
     pub hf_token: Option<String>,
-    /// Simulierter Router (`--dummy`): HuggingFace-Zugriffe sind dann deaktiviert.
-    pub dummy: bool,
+    /// Echter Betrieb oder Simulation (`--simulation`).
+    pub mode: RunMode,
 }
 
 impl fmt::Debug for TuiOptions {
@@ -101,7 +93,7 @@ impl fmt::Debug for TuiOptions {
             .field("models_dir", &self.models_dir)
             .field("opencode_provider", &self.opencode_provider)
             .field("hf_token", &self.hf_token.as_ref().map(|_| "<redacted>"))
-            .field("dummy", &self.dummy)
+            .field("mode", &self.mode)
             .finish()
     }
 }
@@ -118,7 +110,7 @@ impl Default for TuiOptions {
             models_dir: None,
             opencode_provider: crate::hf::DEFAULT_OPENCODE_PROVIDER.to_owned(),
             hf_token: None,
-            dummy: false,
+            mode: RunMode::default(),
         }
     }
 }
@@ -141,48 +133,44 @@ where
         ratatui::restore();
         format!("Terminal konnte nicht initialisiert werden: {error}")
     })?;
-    if let Err(error) = ratatui::crossterm::execute!(io::stdout(), EnableMouseCapture) {
-        ratatui::restore();
-        return Err(format!(
-            "Maussteuerung konnte nicht aktiviert werden: {error}"
-        ));
-    }
-    let result = run_loop(&mut terminal, backend, options);
-    let _ = ratatui::crossterm::execute!(io::stdout(), DisableMouseCapture);
+    // Der Wächter endet vor `restore`, auf jedem Weg aus der Ereignisschleife.
+    let result = MouseCapture::enable(io::stdout())
+        .map_err(|error| format!("Maussteuerung konnte nicht aktiviert werden: {error}"))
+        .and_then(|_mouse| run_loop(&mut terminal, backend, options));
     ratatui::restore();
     result
 }
 
-mod config_view;
+mod config;
 mod delete;
 mod download;
-mod download_view;
 mod event_loop;
 mod events;
-mod input;
 mod layout;
-mod render;
+mod main_view;
 mod screen;
 mod simulation;
 mod state;
-mod telemetry_state;
-mod telemetry_view;
+mod telemetry;
+mod terminal;
+mod theme;
 mod types;
-mod workers;
+mod widgets;
+mod worker;
 
 #[cfg(test)]
 mod tests;
 
-use self::config_view::*;
+use self::config::*;
 use self::delete::*;
 use self::download::*;
-use self::download_view::*;
 use self::event_loop::*;
 use self::layout::*;
-use self::render::*;
-use self::simulation::*;
+use self::main_view::*;
+use self::screen::*;
 use self::state::*;
-use self::telemetry_state::*;
-use self::telemetry_view::*;
+use self::telemetry::*;
+use self::terminal::*;
 use self::types::*;
-use self::workers::*;
+use self::widgets::*;
+use self::worker::*;

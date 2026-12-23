@@ -1,0 +1,19 @@
+//! Parameter aus `models.ini` und `opencode.jsonc` anzeigen und bearbeiten.
+
+use super::*;
+
+pub(in crate::tui) const EDIT_CONFIRM_LABEL: &str = "Enter: Bestätigen";
+pub(in crate::tui) const EDIT_CANCEL_LABEL: &str = "Esc: Abbrechen";
+pub(in crate::tui) const CONFIG_CONFIRM_LABEL: &str = "y/Enter: Schreiben";
+pub(in crate::tui) const CONFIG_CONFIRM_CANCEL_LABEL: &str = "n/Esc: Abbrechen";
+
+mod edit;
+mod state;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+pub(in crate::tui) use self::edit::*;
+pub(in crate::tui) use self::state::*;
+pub(in crate::tui) use self::view::*;

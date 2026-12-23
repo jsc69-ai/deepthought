@@ -295,10 +295,9 @@ fn request_timeout_maps_to_timeout_error() {
 
 #[test]
 fn connection_refused_maps_to_transport_error() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("Port sollte bindbar sein");
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    let client = router(&format!("http://{addr}"), Duration::from_secs(1));
+    // Port 1 ist privilegiert und unbelegt. Ein frei gegebener Zufallsport
+    // könnte sofort von einem parallel laufenden Stub-Server belegt werden.
+    let client = router("http://127.0.0.1:1", Duration::from_secs(1));
 
     let error = client.fetch_snapshot().unwrap_err();
     assert!(matches!(error, BackendError::Transport(_)), "{error:?}");

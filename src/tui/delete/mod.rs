@@ -3,7 +3,7 @@
 use super::*;
 use crate::remove::{self, RemovalPlan};
 
-pub(super) const DELETE_CONFIRM_LABEL: &str = "y/Enter: Löschen";
+pub(super) const DELETE_CONFIRM_LABEL: &str = "y: Löschen";
 pub(super) const DELETE_CANCEL_LABEL: &str = "n/Esc: Abbrechen";
 
 impl TuiState {
@@ -39,7 +39,8 @@ impl TuiState {
             self.delete_confirm = None;
             return UiAction::None;
         }
-        if matches!(key.code, KeyCode::Char('y' | 'Y') | KeyCode::Enter) {
+        // Bewusst nicht Enter: Löschen darf nicht die Standardtaste sein.
+        if matches!(key.code, KeyCode::Char('y' | 'Y')) {
             self.confirm_delete();
         }
         UiAction::None
@@ -67,7 +68,7 @@ impl TuiState {
                     parts.push(format!(
                         "{} Datei(en), {} frei",
                         outcome.removed_files,
-                        format_download_bytes(outcome.freed_bytes)
+                        format_bytes(outcome.freed_bytes)
                     ));
                 }
                 let mut text = format!(
@@ -77,6 +78,7 @@ impl TuiState {
                 for warning in &outcome.warnings {
                     text.push_str(&format!(" Warnung: {warning}"));
                 }
+                let text = self.mode.file_change_notice(text);
                 self.notice = Some(if outcome.warnings.is_empty() {
                     Notice::success(text)
                 } else {
@@ -112,13 +114,11 @@ const MAX_LISTED_FILES: usize = 6;
 
 pub(super) fn delete_popup_lines(plan: &RemovalPlan) -> Vec<Line<'static>> {
     let mut lines = vec![
-        Line::from(vec![
-            Span::raw("Modell löschen: "),
-            Span::styled(
-                sanitize_cell(&plan.model_id),
-                Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
-            ),
-        ]),
+        labeled_line(
+            "Modell löschen: ",
+            sanitize_cell(&plan.model_id),
+            theme::error_bold(),
+        ),
         Line::from(""),
     ];
     if plan.remove_ini_section {
@@ -138,7 +138,7 @@ pub(super) fn delete_popup_lines(plan: &RemovalPlan) -> Vec<Line<'static>> {
             "• Ordner {} ({} Datei(en), {})",
             sanitize_cell(&dir.display().to_string()),
             plan.files.len(),
-            format_download_bytes(plan.total_bytes())
+            format_bytes(plan.total_bytes())
         )));
         for file in plan.files.iter().take(MAX_LISTED_FILES) {
             let name = file
@@ -149,7 +149,7 @@ pub(super) fn delete_popup_lines(plan: &RemovalPlan) -> Vec<Line<'static>> {
             lines.push(Line::from(format!(
                 "    {} · {}",
                 sanitize_cell(&name),
-                format_download_bytes(file.size)
+                format_bytes(file.size)
             )));
         }
         if plan.files.len() > MAX_LISTED_FILES {
@@ -160,16 +160,13 @@ pub(super) fn delete_popup_lines(plan: &RemovalPlan) -> Vec<Line<'static>> {
         }
     }
     for note in &plan.notes {
-        lines.push(Line::from(Span::styled(
-            sanitize_cell(note),
-            Style::new().fg(Color::Yellow),
-        )));
+        lines.push(styled_line(sanitize_cell(note), theme::warning()));
     }
     lines.push(Line::from(""));
-    lines.push(Line::from(Span::styled(
+    lines.push(styled_line(
         "Das kann nicht rückgängig gemacht werden.",
-        Style::new().add_modifier(Modifier::BOLD),
-    )));
+        theme::bold(),
+    ));
     lines
 }
 
@@ -190,14 +187,17 @@ pub(super) fn delete_popup_area(area: Rect, plan: &RemovalPlan) -> Rect {
     popup_area(area, (content + 3) as u16)
 }
 
-pub(super) fn draw_delete_popup(frame: &mut Frame, area: Rect, plan: &RemovalPlan) {
+pub(super) fn draw_delete_popup(frame: &mut Frame, area: Rect, plan: &RemovalPlan, mode: RunMode) {
     let popup = delete_popup_area(area, plan);
     draw_dialog_popup(
         frame,
         popup,
-        "Löschen bestätigen",
+        &mode.title("Löschen bestätigen"),
         delete_popup_lines(plan),
         DELETE_CONFIRM_LABEL,
         DELETE_CANCEL_LABEL,
     );
 }
+
+#[cfg(test)]
+mod tests;

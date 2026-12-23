@@ -1,7 +1,6 @@
 pub mod app;
 pub mod cli;
 pub mod config;
-pub mod dummy;
 mod edit;
 pub mod hf;
 pub mod lock;
@@ -9,5 +8,6 @@ pub mod models_ini;
 pub mod opencode;
 pub mod remove;
 pub mod router;
+pub mod simulation;
 pub mod telemetry;
 pub mod tui;

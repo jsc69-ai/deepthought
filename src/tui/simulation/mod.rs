@@ -1,0 +1,96 @@
+//! Alles, worin sich die TUI in der Simulation (`--simulation`) vom echten Betrieb
+//! unterscheidet: Beschriftungen, Meldungen und der Download.
+//!
+//! Die Ansichten fragen [`RunMode`], statt selbst zu verzweigen. Neue
+//! Abweichungen gehören hierher.
+
+use super::*;
+use crate::hf::RemoteFile;
+
+mod transfer;
+
+#[cfg(test)]
+mod tests;
+
+use self::transfer::*;
+
+/// Texte der Download-Ansicht, die von der Betriebsart abhängen.
+pub(super) struct DownloadTexts {
+    /// Hinweis über dem Inhalt der Download-Ansicht.
+    pub(super) banner: Option<&'static str>,
+    pub(super) running_status: &'static str,
+    pub(super) running_title: &'static str,
+    pub(super) success: &'static str,
+    pub(super) registration: &'static str,
+}
+
+const LIVE_TEXTS: DownloadTexts = DownloadTexts {
+    banner: None,
+    running_status: "↓ DOWNLOAD",
+    running_title: " Download läuft ",
+    success: "Download erfolgreich und SHA256-verifiziert.",
+    registration: "Registrierung: models.ini und opencode.jsonc wurden formatwahrend aktualisiert.",
+};
+
+const SIMULATION_TEXTS: DownloadTexts = DownloadTexts {
+    banner: Some(
+        "Simulationsmodus: HuggingFace-Suche und Repository-Abfragen sind echt; der Download ist eine SIMULATION (keine Datei, keine Registrierung).",
+    ),
+    running_status: "↓ SIMULATION",
+    running_title: " Simulation läuft ",
+    success: "SIMULATION: Download erfolgreich simuliert (keine Datei, keine SHA256-Prüfung).",
+    registration: "SIMULATION: Registrierung nur angezeigt; models.ini und opencode.jsonc wurden nicht geändert.",
+};
+
+impl RunMode {
+    pub(super) fn download_texts(self) -> &'static DownloadTexts {
+        match self {
+            Self::Live => &LIVE_TEXTS,
+            Self::Simulation => &SIMULATION_TEXTS,
+        }
+    }
+
+    /// Fenster- oder Dialogtitel.
+    pub(super) fn title(self, base: &str) -> String {
+        match self {
+            Self::Live => base.to_owned(),
+            Self::Simulation => format!("{base} (SIMULATION)"),
+        }
+    }
+
+    /// Meldung nach dem Ändern oder Löschen; in der Simulation trifft das nur
+    /// die Beispieldateien.
+    pub(super) fn file_change_notice(self, message: String) -> String {
+        match self {
+            Self::Live => message,
+            Self::Simulation => format!("SIMULATION (nur Beispieldateien): {message}"),
+        }
+    }
+
+    pub(super) fn download_done_notice(self, model_id: &str, model_path: &str) -> String {
+        match self {
+            Self::Live => format!(
+                "Download verifiziert und registriert: {model_id} ({model_path}). Router ggf. neu starten oder neu laden."
+            ),
+            Self::Simulation => format!(
+                "SIMULATION: Download von {model_id} simuliert ({model_path}); keine Datei geschrieben, nichts registriert."
+            ),
+        }
+    }
+
+    /// Startet den Download-Worker; Fortschritt und Ergebnis kommen in beiden
+    /// Fällen über dieselben Ereignisse.
+    pub(super) fn spawn_download(
+        self,
+        sender: Sender<WorkerEvent>,
+        seq: u64,
+        plan: DownloadPlan,
+        cancel: Arc<AtomicBool>,
+        token: Option<String>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Live => spawn_hf_download(sender, seq, plan, cancel, token),
+            Self::Simulation => spawn_simulated_download(sender, seq, plan, cancel),
+        }
+    }
+}

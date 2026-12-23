@@ -1,0 +1,111 @@
+---
+name: deepthought-tui
+description: Muster und Fallstricke der DeepThought-TUI (ratatui 0.30, ohne Async). Verwenden beim Ändern oder Ergänzen von Dateien unter src/tui/, etwa neue Ansicht, Dialog, Taste, Maus-Klickfläche, Hintergrund-Worker, Layout oder Render-Test.
+---
+
+# DeepThought-TUI
+
+Ergänzt AGENTS.md; dortige Regeln gelten weiter.
+
+## Grundregeln
+
+- `ratatui` 0.30 mit crossterm aus `ratatui::crossterm`. Keine Async-Runtime. Neue Abhängigkeiten (auch Widget-Crates) nur, wenn wirklich erforderlich oder deutlich vereinfachend (Regel in AGENTS.md).
+- Beim Zeichnen keine Datei-, Netz- oder Prozesszugriffe. Alles Langsame läuft in einem benannten `std::thread`.
+- Oberflächentexte sind deutsch.
+- Terminalmodi nur über einen Wächter einschalten (`terminal.rs`), damit sie auch nach einem Panic zurückgesetzt werden.
+- Externe Zeichenketten (Router, HuggingFace, Konfigurationsdateien) vor der Anzeige durch `sanitize_cell` schicken. Keine Schlüssel oder Token anzeigen.
+
+## Wo was liegt
+
+| Ordner in `src/tui/` | Inhalt |
+| --- | --- |
+| `main_view/` | Modellliste, Aktionen, Modellwechsel, Tasten, Maus, Scrollbalken |
+| `config/` | Parameterlisten und Bearbeiten |
+| `delete/` | Modell löschen |
+| `download/` | HuggingFace; Tasten und Inhalt je Phase |
+| `telemetry/` | Telemetrie-Ansicht |
+| `simulation/` | alle Abweichungen mit `--simulation` |
+| Wurzel | `screen`, `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
+
+Neuen Code in den Ordner der Funktion legen. Aufgeteilt wird nach Aufgaben, nie wegen der Länge. `pub(super)` gilt im Ordner, `pub(in crate::tui)` für die übrige TUI. Ein neues Untermodul in dessen `mod.rs` eintragen.
+
+## Erst nachsehen, dann selbst bauen
+
+| Bedarf | Baustein |
+| --- | --- |
+| Stil mit fester Bedeutung | `theme::muted`, `accent_bold`, `warning`, `error_bold`, `highlight`, `button`, … |
+| Zeile, „Beschriftung: Wert“, Fehlerzeile | `styled_line`, `labeled_line`, `push_error` |
+| Kopf- und Fußzeile, Terminal zu klein | `draw_view_header`, `draw_footer`, `draw_too_small` |
+| Dialog mit zwei Schaltflächen | `draw_dialog_popup`, `popup_area`, `popup_button_rects` |
+| Zeilen untereinander in einer Fläche | `RowStack` |
+| Liste mit Pfeilen, `j`/`k`, `Pos1`, `Ende` | `moved_selection` |
+| Scrollbalken | `draw_table_scrollbar` |
+| Hintergrundthread | `spawn_worker` |
+| Externe Zeichenketten | `sanitize_cell` |
+
+- Ab der zweiten gleichen Stelle einen Baustein anlegen; für Einmalfälle keinen.
+- Keine `Style::new().fg(..)` für Farben mit fester Bedeutung. Farben, die nur Bereiche unterscheiden, bleiben dort.
+- Eigene `Widget`-Typen nur, wenn ein Teil eigenen Zustand oder einen klaren Vertrag hat; sonst genügt eine Zeichenfunktion.
+
+## Bedienung
+
+- Jede genannte Taste muss funktionieren; Fußzeilen kurz und passend zum Zustand.
+- Auswahl und Fehler nicht nur durch Farbe kennzeichnen.
+- Leere, ladende und fehlerhafte Zustände ausdrücklich darstellen.
+
+## Datenfluss
+
+Taste/Maus → `TuiState` ändert Zustand und liefert `UiAction` → `event_loop.rs` führt die Aktion aus und startet ggf. einen Worker → Worker sendet `WorkerEvent` → `handle_worker_event` (`events.rs`) übernimmt das Ergebnis.
+
+- Handler in `TuiState` starten selbst keine Threads. So bleiben sie ohne Terminal testbar.
+- Abfragen tragen eine Sequenznummer (`seq`). Ergebnisse mit veralteter Nummer oder zu einer geschlossenen Ansicht werden verworfen.
+- Scheitert der Thread-Start, muss der Zustand aus „läuft“ zurück (Fehlermeldung anzeigen).
+- Modellwechsel und Entladen laufen nur über `Manager` mit `SwitchLock`, nach Bestätigungsdialog. Solange `active_operation` gesetzt ist, werden Eingaben ignoriert.
+
+## Neue Vollbild-Ansicht
+
+1. Variante in `ActiveView` (`types.rs`).
+2. Typ mit `impl Screen` und Auswahl in `active_screen` (`screen.rs`).
+3. `*_open()`-Abfrage ergänzen und prüfen, ob `auto_refresh_allowed` (`state.rs`) die Ansicht ausschließen muss.
+4. Wartezeit (`timeout`) in `event_loop.rs` prüfen.
+5. Zu-klein-Fall behandeln: global gilt `MIN_WIDTH` x `MIN_HEIGHT`, eine Ansicht kann mehr verlangen (siehe Telemetrie).
+6. Footer mit Tasten, `Esc` führt zurück, `Ctrl+C` wird behandelt.
+
+## Neuer Dialog
+
+Ein Dialog muss an allen Stellen berücksichtigt werden, sonst reagiert dahinter die Hauptansicht:
+
+- Tasten: eigener Zweig oben in `handle_main_key`, vor den globalen Tasten.
+- Klick: eigener Zweig oben in `handle_mouse_click`.
+- `dialog_open` (`state.rs`): steuert Aktualisierung, Wartezeit, Mausrad und Ziehen. Fehlt ein Dialog dort, dreht die Schleife ohne Pause.
+- Tasten und Klicks des Dialogs gehören in sein eigenes Modul.
+
+Zeichnen mit `draw_dialog_popup`. Löschendes braucht eine Bestätigung mit `y` oder Klick, nie mit Enter. Für die Klickflächen `popup_button_rects` mit **denselben** Label-Konstanten verwenden wie beim Zeichnen.
+
+## Maus und Layout
+
+- Zeichnen und Hit-Testing rechnen aus derselben Funktion (`UiLayout::compute`, `*_popup_area`, `*_button_rect`). Nie Koordinaten doppelt pflegen.
+- `table_row_at` setzt Rahmen plus Kopfzeile voraus.
+- Jede Mausaktion braucht auch einen Tastaturweg.
+
+## Simulation (`--simulation`)
+
+- Die Betriebsart ist `RunMode` (`TuiOptions::mode`, `TuiState::mode`). Ansichten verzweigen nicht selbst: Titel, Meldungen und Texte kommen aus `tui/simulation/mod.rs` (`title`, `file_change_notice`, `download_texts`, `spawn_download`). Neue Abweichungen dort ergänzen.
+- Neue Funktionen, die schreiben, löschen, herunterladen oder den Router ändern, brauchen eine Simulation oder eine Sperre; Titel und Meldungen nennen „SIMULATION“.
+- Die Wechselsperre kommt aus `RunMode::acquire_switch_lock`, nie direkt aus `SwitchLock`.
+- HuggingFace-Suche und Dateiliste sind in der Simulation absichtlich echt.
+- Parameteransicht, Bearbeiten und Löschen laufen auf Beispieldateien der `SimulationSandbox` (`src/simulation/`). Weitere Dateien dort ergänzen; nie auf echte Pfade zeigen.
+- Tests dazu in `tui/simulation/tests.rs`.
+
+## Tests
+
+Im `tests.rs` des jeweiligen Ordners; gemeinsame Helfer aus `src/tui/tests.rs` nutzen: `key`, `click`, `click_in`, `render` (Text), `render_buffer` (Stile), `state_with`.
+
+- Zustand: Taste senden, `UiAction` und Zustand prüfen.
+- Darstellung: mit `render` prüfen, auch bei Mindestgröße und knapp darunter.
+- Maus: Klickfläche aus der Layoutfunktion holen, keine festen Koordinaten.
+- Worker-Ergebnisse direkt als `WorkerEvent` einspeisen, auch mit veralteter `seq`.
+- Kein echtes Netz, kein echter Router.
+- Gezielt prüfen, was für die Bedienung zählt; keine Abbilder ganzer Ansichten (Snapshot-Dateien).
+
+Abschluss: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. Ob etwas am echten Terminal gut aussieht, zeigt nur `cargo run -- --simulation tui`; wurde das nicht gemacht, so sagen.

@@ -474,12 +474,19 @@ Ablauf für weitere Prüfungen, nur nach ausdrücklicher Freigabe:
 
 `x`/`Entf` oder die Schaltfläche „Löschen (x)“ öffnet einen Bestätigungsdialog
 mit Auflistung (`models.ini`-Sektion, `opencode.jsonc`-Einträge, Ordner und
-Dateien mit Größe). Automatisiert geprüft (`src/remove.rs`, `src/tui/tests.rs`):
+Dateien mit Größe). Automatisiert geprüft (`src/remove.rs`, `src/tui/delete/tests.rs`):
 Ablehnung geladener Modelle, Einträge vor Dateien mit Rollback, Prüfung auf
 externe Änderungen, keine Löschung bei Links, Unterordnern, fremden Ordnern,
 losen Dateien oder von anderen Sektionen genutzten Dateien (dann nur Einträge).
 Live genutzt am 21.12.2026 (siehe oben). Der Router kennt das Modell bis zu
 seinem nächsten Neustart weiterhin.
+
+### Simulationsmodus (`--simulation`, ohne Router und Konfiguration)
+
+Automatisiert geprüft (`src/simulation/tests.rs`, `src/tui/simulation/tests.rs`,
+`tests/cli_tests.rs`); die TUI im Simulationsmodus wurde am
+23.12.2026 vom Nutzer getestet (vor dem anschließenden Refactoring der
+Simulation). Das ersetzt keine Abnahme am echten Router.
 
 ## 9. Abschluss
 

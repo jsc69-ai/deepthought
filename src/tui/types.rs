@@ -1,36 +1,36 @@
-//! Gemeinsame UI-Typen (Hinweise, Fokus, Dialoge, Worker-Ereignisse).
+//! Gemeinsame UI-Typen (Hinweise, Fokus, Aktionen, Worker-Ereignisse).
 
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum NoticeKind {
+pub(in crate::tui) enum NoticeKind {
     Info,
     Success,
     Error,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Notice {
-    pub(super) kind: NoticeKind,
-    pub(super) text: String,
+pub(in crate::tui) struct Notice {
+    pub(in crate::tui) kind: NoticeKind,
+    pub(in crate::tui) text: String,
 }
 
 impl Notice {
-    pub(super) fn info(text: impl Into<String>) -> Self {
+    pub(in crate::tui) fn info(text: impl Into<String>) -> Self {
         Self {
             kind: NoticeKind::Info,
             text: text.into(),
         }
     }
 
-    pub(super) fn success(text: impl Into<String>) -> Self {
+    pub(in crate::tui) fn success(text: impl Into<String>) -> Self {
         Self {
             kind: NoticeKind::Success,
             text: text.into(),
         }
     }
 
-    pub(super) fn error(text: impl Into<String>) -> Self {
+    pub(in crate::tui) fn error(text: impl Into<String>) -> Self {
         Self {
             kind: NoticeKind::Error,
             text: text.into(),
@@ -39,29 +39,7 @@ impl Notice {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum OperationKind {
-    Switch,
-    Unload,
-}
-
-impl OperationKind {
-    pub(super) fn noun(self) -> &'static str {
-        match self {
-            Self::Switch => "Modellwechsel",
-            Self::Unload => "Entladen",
-        }
-    }
-
-    pub(super) fn confirm_button_label(self) -> &'static str {
-        match self {
-            Self::Switch => "y/Enter: Wechsel starten",
-            Self::Unload => "y/Enter: Entladen starten",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Focus {
+pub(in crate::tui) enum Focus {
     Models,
     LoadButton,
     UnloadButton,
@@ -70,7 +48,7 @@ pub(super) enum Focus {
 }
 
 impl Focus {
-    pub(super) fn next(self) -> Self {
+    pub(in crate::tui) fn next(self) -> Self {
         match self {
             Self::Models => Self::LoadButton,
             Self::LoadButton => Self::UnloadButton,
@@ -80,7 +58,7 @@ impl Focus {
         }
     }
 
-    pub(super) fn previous(self) -> Self {
+    pub(in crate::tui) fn previous(self) -> Self {
         match self {
             Self::Models => Self::OpencodeParams,
             Self::LoadButton => Self::Models,
@@ -92,72 +70,7 @@ impl Focus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ConfirmDialog {
-    pub(super) action: OperationKind,
-    pub(super) target: String,
-    pub(super) target_state: ModelState,
-    pub(super) active_ids: Vec<String>,
-}
-
-impl ConfirmDialog {
-    pub(super) fn action_text(&self) -> String {
-        let active_other: Vec<&str> = self
-            .active_ids
-            .iter()
-            .map(String::as_str)
-            .filter(|id| *id != self.target)
-            .collect();
-        let target_is_sole_active = self.active_ids.len() == 1 && active_other.is_empty();
-
-        match self.action {
-            OperationKind::Switch => {
-                if self.target_state.is_loaded() {
-                    if target_is_sole_active {
-                        "Ziel ist bereits geladen; es wird nichts geändert.".to_owned()
-                    } else {
-                        "Ziel ist bereits geladen, aber weitere Modelle sind aktiv; die Vorprüfung lehnt den Wechsel ab."
-                            .to_owned()
-                    }
-                } else if self.target_state != ModelState::Unloaded {
-                    format!(
-                        "Zielzustand '{}' ist nicht ladbar; die Vorprüfung lehnt den Wechsel ab.",
-                        self.target_state.as_str()
-                    )
-                } else if active_other.is_empty() {
-                    "Kein anderes Modell ist aktiv; das Ziel wird direkt geladen.".to_owned()
-                } else {
-                    format!("Vor dem Laden wird entladen: {}.", active_other.join(", "))
-                }
-            }
-            OperationKind::Unload => {
-                if !self.target_state.is_active() {
-                    format!(
-                        "Modell ist nicht geladen (Zustand '{}'); es wird nichts geändert.",
-                        self.target_state.as_str()
-                    )
-                } else if !active_other.is_empty() {
-                    format!(
-                        "Weitere Modelle sind aktiv ({}); die Vorprüfung lehnt das Entladen ab.",
-                        active_other.join(", ")
-                    )
-                } else {
-                    "Das geladene Modell wird entladen und der Endzustand bestätigt.".to_owned()
-                }
-            }
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ActiveOperation {
-    pub(super) kind: OperationKind,
-    pub(super) target: String,
-    pub(super) phase: Phase,
-    pub(super) started: Instant,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum UiAction {
+pub(in crate::tui) enum UiAction {
     None,
     Quit,
     Refresh,
@@ -181,12 +94,7 @@ pub(super) enum UiAction {
     },
 }
 
-pub(super) enum OperationResult {
-    Switch(Result<SwitchOutcome, SwitchFailure>),
-    Unload(Result<UnloadOutcome, SwitchFailure>),
-}
-
-pub(super) enum WorkerEvent {
+pub(in crate::tui) enum WorkerEvent {
     Refresh {
         seq: u64,
         result: Result<Snapshot, BackendError>,
@@ -228,14 +136,14 @@ pub(super) enum WorkerEvent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ScrollbarDrag {
-    pub(super) pane: Focus,
-    pub(super) grab_offset: usize,
+pub(in crate::tui) struct ScrollbarDrag {
+    pub(in crate::tui) pane: Focus,
+    pub(in crate::tui) grab_offset: usize,
 }
 
 /// Aktive Vollbild-Ansicht der TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ActiveView {
+pub(in crate::tui) enum ActiveView {
     Main,
     Telemetry,
     Download,
