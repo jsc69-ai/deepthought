@@ -24,7 +24,7 @@ pub(in crate::tui) fn draw_host_panel(
     state: &TuiState,
 ) {
     let host = &snapshot.host;
-    let block = telemetry_panel(" CPU ".to_owned(), Color::Blue);
+    let block = telemetry_panel(" CPU ".to_owned(), theme::CPU);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {
@@ -38,7 +38,7 @@ pub(in crate::tui) fn draw_host_panel(
         frame.render_widget(
             Paragraph::new(styled_line(
                 host.cpu_name.as_deref().unwrap_or("–").to_owned(),
-                Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
+                Style::new().fg(theme::CPU).add_modifier(Modifier::BOLD),
             )),
             row,
         );
@@ -53,7 +53,14 @@ pub(in crate::tui) fn draw_host_panel(
         );
     }
     if let Some(row) = rows.take(cpu_spark_height) {
-        draw_history_sparkline(frame, row, &state.telemetry_cpu_history, Color::Cyan);
+        draw_area_chart(
+            frame,
+            row,
+            &state.telemetry_cpu_history,
+            PERCENT_SPARKLINE_MAX,
+            theme::CPU,
+            state.colors,
+        );
     }
     if let Some(row) = rows.take(1) {
         draw_percent_gauge(
@@ -139,7 +146,14 @@ pub(in crate::tui) fn draw_gpu_panel(
         );
     }
     if let Some(row) = rows.take(gpu_spark_height) {
-        draw_history_sparkline(frame, row, &state.telemetry_gpu_history, Color::Magenta);
+        draw_area_chart(
+            frame,
+            row,
+            &state.telemetry_gpu_history,
+            PERCENT_SPARKLINE_MAX,
+            Color::Magenta,
+            state.colors,
+        );
     }
     if let Some(row) = rows.take(1) {
         let vram_percent = match (gpu.memory_used_bytes, gpu.memory_total_bytes) {

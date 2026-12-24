@@ -1,6 +1,7 @@
 //! Bereiche Modell/Router und Slots.
 
 use super::*;
+use crate::telemetry::SlotTelemetry;
 
 pub(in crate::tui) fn router_text_lines(snapshot: &TelemetrySnapshot) -> usize {
     match &snapshot.model {
@@ -165,10 +166,11 @@ pub(in crate::tui) fn draw_router_panel(
         draw_inline_sparkline(
             frame,
             row,
-            "Prompt tok/s ",
+            "Prompt tok/s      ",
             &state.telemetry_prompt_history,
             Color::Cyan,
             10,
+            state.colors,
         );
     }
     if let Some(row) = rows.take(1) {
@@ -179,6 +181,7 @@ pub(in crate::tui) fn draw_router_panel(
             &state.telemetry_gen_history,
             Color::Green,
             10,
+            state.colors,
         );
     }
 }
@@ -222,7 +225,21 @@ pub(in crate::tui) fn draw_slots_panel(
                 }
                 let compact = inner.width < 72;
                 let decoded_label = if compact { "Gen." } else { "Generiert" };
-                let max_bar_width: usize = if compact { 6 } else { 12 };
+                let context = |slot: &SlotTelemetry| {
+                    format!(
+                        "{}/{}",
+                        format_opt_u64(slot.n_prompt_tokens),
+                        format_opt_u64(slot.n_ctx)
+                    )
+                };
+                let decoded = |slot: &SlotTelemetry| format_opt_u64(slot.n_decoded);
+                // Gleich breite Zahlen, damit alle Balken gleich lang sind.
+                let widest = |text: &dyn Fn(&SlotTelemetry) -> String| {
+                    let widths = slots.iter().map(|slot| text(slot).chars().count());
+                    widths.max().unwrap_or(0)
+                };
+                let context_width = widest(&context);
+                let decoded_width = widest(&decoded);
                 for slot in slots {
                     let status_color = if slot.is_processing {
                         Color::Green
@@ -231,15 +248,8 @@ pub(in crate::tui) fn draw_slots_panel(
                     };
                     let status_text = if slot.is_processing { "aktiv" } else { "frei" };
                     let dot = if slot.is_processing { "●" } else { "○" };
-                    let context = match (slot.n_prompt_tokens, slot.n_ctx) {
-                        (Some(used), Some(total)) => format!("{used}/{total}"),
-                        _ => format!(
-                            "{}/{}",
-                            format_opt_u64(slot.n_prompt_tokens),
-                            format_opt_u64(slot.n_ctx)
-                        ),
-                    };
-                    let decoded = format_opt_u64(slot.n_decoded);
+                    let context = format!("{:>context_width$}", context(slot));
+                    let decoded = format!("{:>decoded_width$}", decoded(slot));
                     let slot_label = format!("Slot {} ", slot.id);
                     let fixed_width = 2
                         + slot_label.chars().count()
@@ -252,9 +262,7 @@ pub(in crate::tui) fn draw_slots_panel(
                         + decoded_label.chars().count()
                         + 1
                         + decoded.chars().count();
-                    let available_bar_width =
-                        (inner.width as usize).saturating_sub(fixed_width) / 2;
-                    let bar_width = max_bar_width.min(available_bar_width);
+                    let bar_width = usize::from(inner.width).saturating_sub(fixed_width);
                     let filled = match (slot.n_prompt_tokens, slot.n_ctx) {
                         (Some(used), Some(total)) if total > 0 => {
                             let ratio = used.min(total) as f64 / total as f64;

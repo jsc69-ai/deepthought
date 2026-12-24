@@ -5,7 +5,7 @@ use crate::telemetry::{
 use crate::tui::tests::*;
 use std::sync::mpsc;
 
-fn telemetry_sample() -> TelemetrySnapshot {
+pub(in crate::tui) fn telemetry_sample() -> TelemetrySnapshot {
     TelemetrySnapshot {
         observed_at_unix: 100,
         model: ModelTelemetry::Model {
@@ -349,7 +349,7 @@ fn telemetry_view_asks_for_larger_terminal_below_minimum_height() {
 }
 
 #[test]
-fn telemetry_history_tracks_rounded_values_and_resets_on_open() {
+fn telemetry_history_tracks_rounded_values_and_survives_view_changes() {
     let mut state = TuiState::new();
     state.open_telemetry();
     let mut sample = telemetry_sample();
@@ -396,7 +396,7 @@ fn telemetry_history_tracks_rounded_values_and_resets_on_open() {
     assert_eq!(state.telemetry_prompt_history, vec![None, Some(160)]);
     assert_eq!(state.telemetry_gen_history, vec![None, Some(75)]);
 
-    for _ in 0..70 {
+    for _ in 0..TELEMETRY_HISTORY_LEN + 10 {
         let seq = state
             .begin_telemetry_refresh()
             .expect("Telemetrie startbar");
@@ -410,10 +410,8 @@ fn telemetry_history_tracks_rounded_values_and_resets_on_open() {
 
     state.close_telemetry();
     state.open_telemetry();
-    assert!(state.telemetry_cpu_history.is_empty());
-    assert!(state.telemetry_gpu_history.is_empty());
-    assert!(state.telemetry_prompt_history.is_empty());
-    assert!(state.telemetry_gen_history.is_empty());
+    assert_eq!(state.telemetry_cpu_history.len(), TELEMETRY_HISTORY_LEN);
+    assert!(state.telemetry.is_none(), "ohne Slots nicht anzeigen");
 }
 
 #[test]
@@ -439,7 +437,6 @@ fn interval_throughput_uses_counter_deltas_and_ignores_resets() {
 #[test]
 fn telemetry_view_toggles_with_t_and_escape_and_renders_without_countdown() {
     let mut state = state_with(snapshot_ab());
-    assert!(state.begin_telemetry_refresh().is_none());
     assert_eq!(
         state.handle_key(key(KeyCode::Char('t'))),
         UiAction::TelemetryRefresh
@@ -549,7 +546,7 @@ fn telemetry_worker_uses_fake_host_and_backend() {
             ..HostTelemetry::default()
         },
     };
-    spawn_telemetry_with_probe(backend, sender, 9, host).expect("Telemetrie-Worker");
+    spawn_telemetry_with_probe(backend, sender, 9, false, host).expect("Telemetrie-Worker");
 
     let event = receiver
         .recv_timeout(Duration::from_secs(5))
@@ -559,11 +556,135 @@ fn telemetry_worker_uses_fake_host_and_backend() {
             assert_eq!(seq, 9);
             let snapshot = result.expect("Momentaufnahme");
             assert_eq!(snapshot.host.cpu_percent, Some(12.5));
+            // `/slots` würde ein schlafendes Modell wecken.
             assert!(matches!(
                 snapshot.model,
-                ModelTelemetry::Model { ref id, .. } if id == "alpha"
+                ModelTelemetry::Model { ref id, slots: Err(_), .. } if id == "alpha"
             ));
         }
         _ => panic!("unerwartetes Ereignis"),
     }
+}
+
+#[test]
+fn throughput_is_live_while_the_router_counters_stand_still() {
+    let start = Instant::now();
+    let mut state = TuiState::new();
+    // Sekunde, laufende Anfragen, Slots als (gelesen, erzeugt)
+    let mut step = |second: u64, slots: &[(u64, u64)]| {
+        let mut sample = telemetry_sample();
+        let ModelTelemetry::Model {
+            metrics: Ok(metrics),
+            slots: target,
+            ..
+        } = &mut sample.model
+        else {
+            panic!("Modell erwartet");
+        };
+        metrics.requests_processing = Some(slots.len() as u64);
+        *target = if slots.is_empty() {
+            Err("nicht abgefragt".to_owned())
+        } else {
+            Ok(slots
+                .iter()
+                .zip(0..)
+                .map(|(&(read, generated), id)| SlotTelemetry {
+                    id,
+                    n_ctx: None,
+                    is_processing: true,
+                    n_prompt_tokens: None,
+                    n_prompt_tokens_processed: Some(read),
+                    n_prompt_tokens_cache: None,
+                    n_decoded: Some(generated),
+                })
+                .collect())
+        };
+        state.record_telemetry_history(&sample, start + Duration::from_secs(second));
+        (
+            state.telemetry_prompt_history.last().copied().flatten(),
+            state.telemetry_gen_history.last().copied().flatten(),
+        )
+    };
+    assert_eq!(step(0, &[]), (None, None));
+    assert_eq!(step(1, &[(400, 0)]), (Some(400), None), "Prompt");
+    assert_eq!(step(2, &[(400, 30)]), (None, Some(30)));
+    assert_eq!(step(4, &[(400, 90)]), (None, Some(30)), "zwei Sekunden");
+    assert_eq!(
+        step(5, &[(400, 110), (0, 15)]),
+        (None, Some(35)),
+        "zwei Slots"
+    );
+    assert_eq!(
+        step(6, &[(400, 12), (0, 15)]),
+        (None, Some(12)),
+        "neue Anfrage"
+    );
+    assert_eq!(step(7, &[]), (None, None));
+}
+
+#[test]
+fn thread_bars_use_the_full_width() {
+    for width in 20..=250_u16 {
+        for (height, count) in [(1, 4), (2, 4), (4, 4), (6, 44), (15, 44), (1, 1)] {
+            let layout = cpu_thread_grid_layout(width, height, count);
+            let used = layout.columns * (9 + layout.bar_width)
+                + layout.wider_columns
+                + (layout.columns - 1) * layout.gap;
+            assert_eq!(used, usize::from(width), "{width}×{height}: {layout:?}");
+        }
+    }
+    // Vier Threads in zwei Zeilen: zwei Spalten statt schmaler Balken.
+    assert_eq!(cpu_thread_grid_layout(98, 2, 4).columns, 2);
+}
+
+#[test]
+fn telemetry_bars_and_charts_reach_the_right_border() {
+    let mut state = state_with(snapshot_ab());
+    state.open_telemetry();
+    let mut sample = telemetry_sample();
+    let ModelTelemetry::Model {
+        slots: Ok(slots), ..
+    } = &mut sample.model
+    else {
+        panic!("Slots erwartet");
+    };
+    let mut full = slots[0].clone();
+    full.id = 1;
+    full.n_prompt_tokens = Some(32768);
+    full.n_decoded = Some(12345);
+    slots.push(full);
+    for _ in 0..200 {
+        let seq = state.begin_telemetry_refresh().expect("abrufbar");
+        state.handle_worker_event(WorkerEvent::Telemetry {
+            seq,
+            result: Ok(Box::new(sample.clone())),
+        });
+    }
+    state.telemetry_gen_history.fill(Some(50));
+
+    let text = render(&mut state, 240, 45);
+    let left = |label: &str| -> String {
+        let line = text.lines().find(|line| line.contains(label));
+        line.expect(label).chars().take(120).collect()
+    };
+    // 118 Spalten Innenbreite abzüglich 18 Zeichen Beschriftung.
+    assert_eq!(left("Generierung tok/s").matches('█').count(), 100);
+    let end = |label: &str| left(label).chars().position(|c| c == ']');
+    assert_eq!(end("Slot 0"), end("Slot 1"), "gleich lange Balken");
+    for slot in ["Slot 0", "Slot 1"] {
+        let line = left(slot);
+        assert!(line.trim_end_matches('│').ends_with(['5']), "{line}");
+        assert!(line.matches(['█', '░']).count() > 60, "{line}");
+    }
+    // Der Verlauf der CPU füllt die ganze Zeile.
+    let full_rows = text
+        .lines()
+        .filter(|line| {
+            line.chars()
+                .skip(121)
+                .take(118)
+                .all(|c| "▁▂▃▄▅▆▇█".contains(c))
+        })
+        .count();
+    assert!(full_rows > 0, "{text}");
 }

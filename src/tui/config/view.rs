@@ -66,11 +66,14 @@ fn draw_param_panel(
     } else if file.path.is_none() || file.error.is_some() {
         theme::warning()
     } else {
-        theme::muted()
+        theme::border(false)
     };
     let total = rows.len();
-    let block = Block::bordered()
-        .title(format!(" {name} · {file_label} ({total}) "))
+    let block = panel_block()
+        .title(styled_line(
+            format!(" {name} · {file_label} ({total}) "),
+            theme::accent_bold(),
+        ))
         .border_style(border);
 
     // OpenCode-Einträge gehören immer zu einem Modell; llama kennt auch `[*]`.
@@ -102,6 +105,12 @@ fn draw_param_panel(
         return;
     }
 
+    let longest = rows
+        .iter()
+        .map(|row| row.label.chars().count() as u16)
+        .max();
+    // Zwei Spalten Abstand zum Wert; lange Namen bekommen höchstens die Hälfte.
+    let label_width = (longest.unwrap_or(0).max(9) + 2).min(area.width / 2);
     let rows: Vec<Row> = rows
         .into_iter()
         .map(|row| {
@@ -117,9 +126,8 @@ fn draw_param_panel(
     } else {
         block
     };
-    let header =
-        Row::new(vec![Cell::from("Parameter"), Cell::from("Wert")]).style(theme::accent_bold());
-    let table = Table::new(rows, [Constraint::Fill(2), Constraint::Fill(3)])
+    let header = Row::new(vec![Cell::from("Parameter"), Cell::from("Wert")]).style(theme::muted());
+    let table = Table::new(rows, [Constraint::Length(label_width), Constraint::Fill(1)])
         .header(header)
         .block(block)
         .column_spacing(1)

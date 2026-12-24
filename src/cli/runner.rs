@@ -69,7 +69,7 @@ pub(super) fn execute(cli: Cli) -> u8 {
     };
 
     let router = match HttpRouter::new(
-        &cli.url,
+        router_url(&cli, &config),
         api_key,
         Duration::from_secs(cli.connect_timeout),
         Duration::from_secs(cli.request_timeout),
@@ -82,6 +82,14 @@ pub(super) fn execute(cli: Cli) -> u8 {
     };
 
     run_router_command(&cli, Arc::new(router), &config, RunMode::Live)
+}
+
+/// Adresse des Routers: `--url`, dann `url` der Konfigurationsdatei, dann Standard.
+pub(super) fn router_url<'a>(cli: &'a Cli, config: &'a Config) -> &'a str {
+    cli.url
+        .as_deref()
+        .or(config.url.as_deref())
+        .unwrap_or(DEFAULT_URL)
 }
 
 /// Führt Status, Wechsel, Entladen, Telemetrie und TUI gegen ein Backend aus.

@@ -89,6 +89,11 @@ impl Screen for DownloadScreen {
 }
 
 pub(in crate::tui) fn draw(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
+    draw_screen(frame, state, router_url);
+    theme::apply(frame.buffer_mut(), state.colors);
+}
+
+fn draw_screen(frame: &mut Frame, state: &mut TuiState, router_url: &str) {
     let area = frame.area();
     if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
         let mut text = format!(

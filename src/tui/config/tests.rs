@@ -290,3 +290,37 @@ fn mouse_click_can_cancel_edit_dialog_and_is_ignored_during_operation() {
     );
     assert!(state.confirm.is_none());
 }
+
+#[test]
+fn needs_request_reads_model_section_before_global_values() {
+    let directory = TempDir::new().expect("Tempdir");
+    let models_path = directory.path().join("models.ini");
+    fs::write(
+        &models_path,
+        "[*]\nctx-size = 8192\ncache-type-k = q8_0\n\n[alpha]\nmodel = /m/a.gguf\nc = 4096\nmmproj = /m/p.gguf\nspec-type = draft-mtp\n\n[beta]\nmodel = /m/b.gguf\n\n[ohne]\ntemp = 1\n",
+    )
+    .expect("models.ini schreiben");
+    let mut state = TuiState::new();
+    state.configure_files(Some(models_path), None);
+    let (seq, models) = state.config.take_needs_request().expect("Schätzung fällig");
+    assert!(state.config.take_needs_request().is_none(), "nur einmal");
+    let [(alpha, a), (beta, b)] = &models[..] else {
+        panic!("{models:?}");
+    };
+    assert_eq!((alpha.as_str(), beta.as_str()), ("alpha", "beta"));
+    assert_eq!((a.context, b.context), (Some(4096), Some(8192)));
+    assert_eq!(a.extra, [PathBuf::from("/m/p.gguf")]);
+    assert!(a.built_in_mtp && !b.built_in_mtp);
+    assert_eq!(b.cache, hf::CacheTypes::from_names(Some("q8_0"), None));
+
+    let need = hf::VramNeed {
+        file_bytes: 1,
+        required_bytes: 2,
+        with_context: true,
+    };
+    let needs = ModelNeeds::from([("alpha".to_owned(), need)]);
+    state.config.apply_needs(seq.wrapping_sub(1), needs.clone());
+    assert!(state.config.needs.is_empty(), "veraltetes Ergebnis");
+    state.config.apply_needs(seq, needs);
+    assert_eq!(state.config.needs.len(), 1);
+}

@@ -119,7 +119,7 @@ deepthought [OPTIONEN] opencode <show|get|set|unset> ...
 
 | Option | Standard | Bedeutung |
 | --- | --- | --- |
-| `--url <URL>` | `http://192.168.178.42:8080` | Basis-URL des Routers |
+| `--url <URL>` | `url` aus der Konfigurationsdatei, sonst `http://192.168.178.42:8080` | Basis-URL des Routers |
 | `--config <PFAD>` | `$XDG_CONFIG_HOME/deepthought/config.toml` bzw. `~/.config/deepthought/config.toml` | Tool-Konfigurationsdatei; fehlt die Standarddatei, läuft das Tool ohne sie |
 | `--api-key-file <PFAD>` | – | Datei mit `LLAMA_API_KEY=...`; hat Vorrang vor `api_key` in der Konfigurationsdatei und der Umgebungsvariable |
 | `--models-dir <PFAD>` | – | Überschreibt `models_dir` aus der Tool-Konfigurationsdatei (für den TUI-Download); Pfad absolut, relativ zum Arbeitsverzeichnis oder mit `~/` |
@@ -195,6 +195,7 @@ Die lokale Tool-Konfiguration ist eine TOML-Datei im Standardpfad oder unter
 dem mit `--config` angegebenen Pfad:
 
 ```toml
+url = "http://192.168.178.42:8080"  # Adresse des Routers (dies ist der Standard)
 api_key = "..."                     # niemals in Git einchecken
 models_dir = "/pfad/zu/modellen"    # enthält models.ini; Zielort für TUI-Downloads
 opencode_jsonc = "/pfad/zu/opencode.jsonc"
@@ -202,13 +203,14 @@ opencode_provider = "DeepThought"  # optional; Provider-Schlüssel in opencode.j
 hf_token = "..."                    # optional, nur für HuggingFace (gated/privat)
 ```
 
-Fünf Felder sind optional; unbekannte Felder und falsche Typen werden
+Alle Felder sind optional; unbekannte Felder und falsche Typen werden
 abgelehnt. `models_ini` wird automatisch als `<models_dir>/models.ini` ermittelt.
 Pfade für `models_dir` und `opencode_jsonc` können absolut, relativ zur Konfigurationsdatei
 oder mit führendem `~/` (gegen `HOME` aufgelöst) angegeben werden. `--models-dir` überschreibt
 `models_dir` und löst einen relativen Pfad gegen das aktuelle Arbeitsverzeichnis auf. Eine fehlende
 Standarddatei ist kein Fehler; eine ausdrücklich mit `--config` angegebene
-fehlende oder ungültige Datei führt zu Exitcode `2`. Fehlermeldungen geben
+fehlende oder ungültige Datei führt zu Exitcode `2`. `--url` überschreibt `url`;
+die Adresse darf keine Zugangsdaten enthalten, weil sie angezeigt wird. Fehlermeldungen geben
 keine Dateiinhalte oder Schlüssel wieder.
 
 API-Key-Reihenfolge: `--api-key-file` hat Vorrang vor `api_key` in der
@@ -221,7 +223,7 @@ angezeigt.
 
 ### `config`
 
-Gibt die geladene Konfigurationsdatei, die Quelle des API-Keys (ohne dessen
+Gibt die geladene Konfigurationsdatei, die Adresse des Routers, die Quelle des API-Keys (ohne dessen
 Wert), die aufgelösten Pfade zu `models_dir` und `models.ini` (automatisch aus
 `models_dir`), und `opencode_jsonc` (bei `--models-dir` mit Überschreibhinweis)
 sowie den gesetzten Zustand von `hf_token` ohne Wert aus. Das Kommando benötigt
@@ -364,8 +366,8 @@ Moment erfasst.
   zählt nur die tatsächliche Verarbeitungszeit und der Wert fällt im Leerlauf
   nicht auf 0 zurück. Fehlen die Sekunden-Zähler (ältere Router-Builds), wird
   auf die bisherigen Durchsatz-Gauges zurückgefallen. Die Sparklines der TUI
-  zeigen dagegen den Durchsatz je Messintervall aus den Zählerdeltas, damit
-  Lastspitzen sichtbar bleiben.
+  zeigen dagegen den Durchsatz je Messintervall: während einer Antwort aus dem
+  Fortschritt der Slots, sonst aus den Zählerdeltas.
 - **Host:** Die Werte stammen von dem Rechner, auf dem das Werkzeug läuft:
   CPU-Auslastung gesamt und je logischem Thread (`cpu0` … `cpuN`) sowie Load
   Average aus `/proc`, RAM und Swap aus
@@ -403,10 +405,26 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
 - Status und Modellbestand werden im Hintergrund geladen und im Leerlauf
   regelmäßig aktualisiert; die Oberfläche bleibt während Netzwerk- und
   Wechselarbeit bedienbar.
-- Ein einziges Hauptfenster zeigt links die Auswahlliste der Modelle mit
+- Das Hauptfenster zeigt oben den Status und laufende Messwerte mit Verlauf:
+  Durchsatz, GPU und CPU/RAM. Sie werden etwa jede Sekunde gelesen, solange
+  Hauptfenster oder Telemetrie-Ansicht offen sind. Bei wenig Höhe schrumpft
+  dieser Bereich oder entfällt; Listen und Meldungen gehen vor.
+- Das Hauptfenster fragt dafür `/models` und `/metrics` ab und nur während einer
+  laufenden Anfrage zusätzlich `/slots`: llama.cpp zählt erzeugte Token in
+  `/metrics` erst am Ende einer Antwort, der laufende Durchsatz steht nur in den
+  Slots. Im Leerlauf bleibt `/slots` aus, weil die Abfrage die Leerlaufzeit
+  (`--sleep-idle-seconds`) zurücksetzt und schlafende Modelle weckt. Die
+  Telemetrie-Ansicht (`t`) und `deepthought telemetry` lesen die Slots immer.
+  Ohne `--slots` am Router erscheint der Durchsatz erst am Ende einer Antwort.
+- Darunter steht links die Auswahlliste der Modelle mit
   Zustand und Kennzeichnung `●` für das geladene Modell; das geladene Modell
-  ist beim Start vorausgewählt. Darunter liegen die Schaltflächen
-  `[ Laden/Wechseln ]` und `[ Entladen ]`. Rechts stehen die Infos zum
+  ist beim Start vorausgewählt. Bei genug Breite folgen Dateigröße und
+  geschätzter VRAM-Bedarf in Prozent des gesamten VRAM (Dateien samt `mmproj`
+  und `model-draft`, Kontext laut `ctx-size` und Cache-Typ, Reserve). Die
+  Schätzung nimmt an, dass alles im VRAM liegt. `≥` heißt: Kontext nicht
+  eingerechnet, weil `ctx-size` fehlt oder der Dateikopf nicht lesbar ist.
+  Unter der Liste steht der belegte VRAM, unter den Listen die Schaltflächen
+  `[ Laden/Wechseln ]`, `[ Entladen ]` und `[ Löschen (x) ]`. Rechts stehen die Infos zum
   ausgewählten Modell, darunter die eingestellten llama-Parameter aus
   `models.ini` (Modellsektion und globale Sektion `[*]`) und darunter die
   OpenCode-Parameter aus `opencode.jsonc` für genau dieses Modell.
@@ -415,7 +433,7 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   wählen `↑`/`↓` oder `j`/`k`, `Seite auf`/`Seite ab`, `Pos1`/`Ende`; `Enter`
   öffnet für das ausgewählte Modell den Lade-/Wechseldialog, `u` den
   Entladedialog. Auf den Schaltflächen lösen `Enter` oder Leertaste die
-  jeweilige Aktion aus, `↑`/`↓` wechseln zwischen beiden.
+  jeweilige Aktion aus, `←`/`→` (oder `↑`/`↓`) wechseln zwischen beiden.
 - Mausbedienung: Ein Linksklick auf eine Modellzeile wählt sie aus und
   fokussiert die Liste; ein Klick auf `[ Laden/Wechseln ]` beziehungsweise
   `[ Entladen ]` öffnet den jeweiligen Bestätigungsdialog. In den
@@ -430,6 +448,10 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   ausgeblendet. Der Scrollbar lässt sich mit der Maus bedienen: Ein Klick auf
   die Schiene springt an die entsprechende Stelle, und der Daumen lässt sich
   bei gedrückter linker Maustaste ziehen.
+- Farben: Mit `COLORTERM=truecolor` nutzt die TUI 24-Bit-Farben, bei einem
+  `TERM` mit `256color` 256 Farben, sonst die 16 Farben des Terminals. SSH
+  reicht `COLORTERM` meist nicht weiter; dann hilft
+  `COLORTERM=truecolor deepthought tui`.
 - Feste Hinweis- und Hilfstexte (insbesondere die Fußzeile) werden in hellem
   Weiß beziehungsweise hellem Grau statt dunkelgrau dargestellt.
 - `r` oder `F5` aktualisiert Router-Status und Konfigurationsdateien sofort,
@@ -447,16 +469,17 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   Kontext und Token in eine Zeile ohne Trennpunkte. Balkenanzeigen gibt es für
   CPU, CPU-Threads, RAM, Swap, GPU-Auslastung, VRAM und Slot-Kontext;
   Sparklines für CPU, GPU und den Prompt-/Generierungsdurchsatz je Messintervall
-  (aus den Zählerdeltas zwischen zwei Proben) der letzten 60 Sekunden. Im
+  (aus dem Fortschritt der Slots, sonst aus Zählerdeltas), eine Spalte je
+  Sekunde über die ganze Breite, neuester Wert rechts. Im
   Router stehen die beiden Durchsatz-Sparklines kompakt in je einer Zeile neben
   ihrer Beschriftung. GPU- und CPU-Sparkline füllen die verfügbare Höhe im
   jeweiligen Panel; der CPU-Bereich wächst dabei mit der Terminalhöhe.
   Prozent-Sparklines (CPU, GPU) sind fest auf 0–100 % skaliert, damit der
   Füllstand absolut ablesbar bleibt; nur die Durchsatz-Sparklines skalieren auf
-  den sichtbaren Maximalwert. Das Thread-Raster verwendet bei ausreichender Höhe
-  breitere Balken und zentriert übrige Zeilen. Die Sparkline-Verläufe
-  existieren nur im Speicher der laufenden Ansicht und werden beim Öffnen
-  zurückgesetzt; es werden keine Verlaufsdaten persistiert. Auf schmalen oder
+  den sichtbaren Maximalwert. Thread- und Slot-Balken füllen die ganze Breite;
+  das Thread-Raster nutzt so wenige Spalten, wie die Höhe zulässt. Die Verläufe
+  existieren nur im Speicher der laufenden TUI und laufen im Hauptfenster
+  weiter; es werden keine Verlaufsdaten persistiert. Auf schmalen oder
   niedrigen Terminals wechselt das Layout in eine gestapelte Anordnung
   (Modell/Router, GPU, CPU, CPU-Threads, Slots in voller Breite); bei knapper
   Höhe entfallen die Sparklines, damit alle Threads sichtbar bleiben. Ein
@@ -704,8 +727,7 @@ und benötigen keine Zugangsdaten:
   und Scrollbar bei überlaufenden Listen inklusive Klick- und Ziehbedienung,
   Filterung der Parameter nach ausgewähltem Modell, Maskierung, Bearbeiten mit
   Bestätigung, grafische Telemetrie-Ansicht per `t`/`Esc` mit Balken,
-  CPU-Thread-Raster, Sparkline-Verlauf (im Speicher, beim Öffnen
-  zurückgesetzt), Mindestgröße des Hauptfensters 60×22 und der
+  CPU-Thread-Raster, Sparkline-Verlauf (im Speicher), Mindestgröße des Hauptfensters 60×22 und der
   Telemetrie-Ansicht 60×34, 1-s-Aktualisierung ohne Countdown sowie
   Hintergrund-Worker für Status, Telemetrie, Wechsel und Entladen mit
   Fake-Backend.

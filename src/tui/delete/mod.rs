@@ -246,7 +246,7 @@ pub(super) fn draw_deleting_popup(frame: &mut Frame, area: Rect, model_id: &str,
         Line::from("Zustand wird geprüft, danach wird gelöscht."),
         Line::from("Bitte warten; Terminal nicht schließen."),
     ];
-    let block = Block::bordered()
+    let block = panel_block()
         .title(format!(" {} ", mode.title("Löschen")))
         .border_style(theme::accent());
     frame.render_widget(Clear, popup);

@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// Rahmen aller Bereiche und Dialoge.
+pub(in crate::tui) fn panel_block<'a>() -> Block<'a> {
+    Block::bordered().border_type(BorderType::Rounded)
+}
+
 pub(in crate::tui) fn draw_popup_buttons(
     frame: &mut Frame,
     popup: Rect,
@@ -29,7 +34,7 @@ pub(in crate::tui) fn draw_dialog_popup<'a>(
     cancel_label: &str,
 ) {
     frame.render_widget(Clear, popup);
-    let block = Block::bordered()
+    let block = panel_block()
         .title(format!(" {title} "))
         .border_style(theme::warning());
     frame.render_widget(block, popup);
@@ -63,7 +68,7 @@ pub(in crate::tui) fn sanitize_cell(value: &str) -> String {
 
 pub(in crate::tui) fn focused_table_style(focused: bool) -> Style {
     if focused {
-        Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        theme::highlight()
     } else {
         Style::new()
     }
@@ -197,6 +202,30 @@ pub(in crate::tui) fn wrap_hints(hints: &str, width: usize) -> Vec<String> {
         }
     }
     lines
+}
+
+/// Tastenhinweise („Taste: Wirkung“) umbrochen und mit betonten Tasten.
+pub(in crate::tui) fn hint_lines(hints: &str, width: usize) -> Vec<Line<'static>> {
+    let hint_spans = |hint: &str| match hint.split_once(": ") {
+        Some((keys, effect)) => vec![
+            Span::styled(format!("{keys}:"), theme::accent_bold()),
+            Span::raw(format!(" {effect}")),
+        ],
+        None => vec![Span::raw(hint.to_owned())],
+    };
+    wrap_hints(hints, width)
+        .iter()
+        .map(|line| {
+            let mut spans = Vec::new();
+            for hint in line.split("   ") {
+                if !spans.is_empty() {
+                    spans.push(Span::raw("   "));
+                }
+                spans.extend(hint_spans(hint));
+            }
+            Line::from(spans)
+        })
+        .collect()
 }
 
 pub(in crate::tui) fn format_bytes(bytes: u64) -> String {

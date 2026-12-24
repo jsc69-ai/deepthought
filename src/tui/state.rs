@@ -5,6 +5,7 @@ use super::*;
 pub(in crate::tui) struct TuiState {
     pub(in crate::tui) models_dir: Option<PathBuf>,
     pub(in crate::tui) mode: RunMode,
+    pub(in crate::tui) colors: theme::ColorDepth,
     pub(in crate::tui) opencode_provider: String,
     pub(in crate::tui) view: ActiveView,
     pub(in crate::tui) download: DownloadState,
@@ -40,6 +41,7 @@ pub(in crate::tui) struct TuiState {
     pub(in crate::tui) telemetry_prompt_history: Vec<Option<u64>>,
     pub(in crate::tui) telemetry_gen_history: Vec<Option<u64>>,
     pub(in crate::tui) telemetry_prev_throughput: Option<ThroughputCounters>,
+    pub(in crate::tui) telemetry_prev_slots: Option<SlotProgress>,
     pub(in crate::tui) last_area: Rect,
     pub(in crate::tui) scrollbar_drag: Option<ScrollbarDrag>,
 }
@@ -49,6 +51,7 @@ impl TuiState {
         Self {
             models_dir: None,
             mode: RunMode::default(),
+            colors: theme::ColorDepth::Basic,
             opencode_provider: hf::DEFAULT_OPENCODE_PROVIDER.to_owned(),
             view: ActiveView::Main,
             download: DownloadState::new(),
@@ -82,6 +85,7 @@ impl TuiState {
             telemetry_prompt_history: Vec::new(),
             telemetry_gen_history: Vec::new(),
             telemetry_prev_throughput: None,
+            telemetry_prev_slots: None,
             last_area: Rect::default(),
             scrollbar_drag: None,
         }

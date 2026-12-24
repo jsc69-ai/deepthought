@@ -8,6 +8,7 @@ pub(in crate::tui) const CONFIG_CONFIRM_LABEL: &str = "y/Enter: Schreiben";
 pub(in crate::tui) const CONFIG_CONFIRM_CANCEL_LABEL: &str = "n/Esc: Abbrechen";
 
 mod edit;
+mod needs;
 mod state;
 mod view;
 
@@ -15,5 +16,6 @@ mod view;
 mod tests;
 
 pub(in crate::tui) use self::edit::*;
+pub(in crate::tui) use self::needs::*;
 pub(in crate::tui) use self::state::*;
 pub(in crate::tui) use self::view::*;

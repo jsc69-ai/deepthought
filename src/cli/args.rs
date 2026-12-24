@@ -14,9 +14,9 @@ use super::*;
                   7 Eintrag in models.ini/opencode.jsonc nicht gefunden."
 )]
 pub struct Cli {
-    /// Basis-URL des Routers
-    #[arg(long, global = true, default_value = DEFAULT_URL, value_name = "URL")]
-    pub url: String,
+    /// Basis-URL des Routers (überschreibt url aus der Konfigurationsdatei; Standard: http://192.168.178.42:8080)
+    #[arg(long, global = true, value_name = "URL")]
+    pub url: Option<String>,
 
     /// Simulierter Router ohne Konfiguration, API-Key und Netzwerk (zum Ausprobieren)
     #[arg(long, global = true)]

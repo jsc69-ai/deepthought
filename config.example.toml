@@ -17,6 +17,7 @@
 # automatisch als <models_dir>/models.ini verwendet.
 # models_dir kann für die TUI per --models-dir überschrieben werden.
 #
+# url = "http://192.168.178.42:8080"   # Adresse des Routers (Standard)
 # api_key = "HIER_API_KEY_EINTRAGEN"
 # models_dir = "/pfad/zu/models"
 # opencode_jsonc = "/pfad/zu/opencode.jsonc"

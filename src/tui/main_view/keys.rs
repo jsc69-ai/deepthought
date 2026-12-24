@@ -88,7 +88,7 @@ impl TuiState {
                 KeyCode::Enter | KeyCode::Char(' ') => {
                     self.request_operation(OperationKind::Switch)
                 }
-                KeyCode::Down | KeyCode::Char('j') => {
+                KeyCode::Right | KeyCode::Down | KeyCode::Char('j') => {
                     self.focus = Focus::UnloadButton;
                     UiAction::None
                 }
@@ -98,7 +98,7 @@ impl TuiState {
                 KeyCode::Enter | KeyCode::Char(' ') => {
                     self.request_operation(OperationKind::Unload)
                 }
-                KeyCode::Up | KeyCode::Char('k') => {
+                KeyCode::Left | KeyCode::Up | KeyCode::Char('k') => {
                     self.focus = Focus::LoadButton;
                     UiAction::None
                 }

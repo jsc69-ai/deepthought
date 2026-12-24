@@ -15,6 +15,7 @@ where
     state.configure_files(options.models_ini.clone(), options.opencode_jsonc.clone());
     state.models_dir = options.models_dir.clone();
     state.mode = options.mode;
+    state.colors = theme::ColorDepth::detect();
     state.opencode_provider = options.opencode_provider.clone();
 
     let (mut runtime, receiver) = Runtime::new(backend, options);
@@ -104,7 +105,12 @@ where
             self.refresh(state);
         }
 
-        if state.telemetry_open()
+        if let Some((seq, models)) = state.config.take_needs_request() {
+            // Ohne Schätzung fehlen nur die Balken; dafür keine Fehlermeldung.
+            let _ = spawn_model_needs(self.sender.clone(), seq, state.mode, models);
+        }
+
+        if state.telemetry_visible()
             && !state.telemetry_refreshing
             && state.active_operation.is_none()
             && now >= self.next_telemetry_refresh
@@ -128,7 +134,7 @@ where
             let next = if state.telemetry_open() {
                 self.next_telemetry_refresh
             } else {
-                self.next_auto_refresh
+                self.next_auto_refresh.min(self.next_telemetry_refresh)
             };
             next.saturating_duration_since(Instant::now())
                 .min(IDLE_POLL_INTERVAL)
@@ -155,7 +161,9 @@ where
             return;
         };
         self.next_telemetry_refresh = Instant::now() + self.telemetry_interval;
-        if let Err(message) = spawn_telemetry(Arc::clone(&self.backend), self.sender.clone(), seq) {
+        let slots = state.telemetry_open();
+        let spawned = spawn_telemetry(Arc::clone(&self.backend), self.sender.clone(), seq, slots);
+        if let Err(message) = spawned {
             state.fail_telemetry_start(message);
         }
     }

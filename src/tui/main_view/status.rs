@@ -112,6 +112,41 @@ impl TuiState {
         }
     }
 
+    /// Statuszeile des Hauptfensters.
+    pub(in crate::tui) fn status_line(&self) -> String {
+        let marker = if self.status_error.is_some() {
+            "!"
+        } else if self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.active_models().is_empty())
+        {
+            "●"
+        } else {
+            "○"
+        };
+        let runtime = self
+            .runtime_text()
+            .filter(|_| self.status_error.is_none())
+            .map_or_else(String::new, |runtime| format!(" · {runtime}"));
+        format!("{marker} {}{runtime}", self.status_text())
+    }
+
+    /// Meldungszeile; das Zeichen davor unterscheidet auch ohne Farbe.
+    pub(in crate::tui) fn notice_line(&self) -> String {
+        match &self.notice {
+            Some(notice) => {
+                let marker = match notice.kind {
+                    NoticeKind::Error => "!",
+                    NoticeKind::Success => "✓",
+                    NoticeKind::Info => "·",
+                };
+                format!("{marker} {}", notice.text)
+            }
+            None => "· Bereit.".to_owned(),
+        }
+    }
+
     pub(in crate::tui) fn status_label(&self) -> String {
         if self.refreshing {
             "Status · aktualisiere ...".to_owned()

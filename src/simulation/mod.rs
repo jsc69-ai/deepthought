@@ -29,5 +29,6 @@ mod tests;
 use self::models::*;
 
 pub use self::mode::*;
+pub(crate) use self::models::simulated_model_bytes;
 pub use self::router::*;
 pub use self::sandbox::*;

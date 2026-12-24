@@ -88,6 +88,22 @@ impl RunMode {
         }
     }
 
+    /// VRAM-Bedarf eines Modells. Die Beispieldateien sind nur Platzhalter,
+    /// deshalb stammt die Größe in der Simulation aus den Modelldaten.
+    pub(super) fn vram_need(self, id: &str, local: &hf::LocalModel) -> Option<hf::VramNeed> {
+        const CONTEXT: u64 = 1024 * 1024 * 1024;
+        match self {
+            Self::Live => hf::local_vram_need(local),
+            Self::Simulation => {
+                crate::simulation::simulated_model_bytes(id).map(|file_bytes| hf::VramNeed {
+                    file_bytes,
+                    required_bytes: file_bytes + CONTEXT + hf::VRAM_RESERVE,
+                    with_context: true,
+                })
+            }
+        }
+    }
+
     /// Startet den Download-Worker; Fortschritt und Ergebnis kommen in beiden
     /// Fällen über dieselben Ereignisse.
     pub(super) fn spawn_download(

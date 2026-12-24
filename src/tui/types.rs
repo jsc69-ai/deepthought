@@ -125,6 +125,10 @@ pub(in crate::tui) enum WorkerEvent {
         result: Result<Vec<RepoSummary>, String>,
     },
     HostMemory(HostMemory),
+    ModelNeeds {
+        seq: u64,
+        needs: ModelNeeds,
+    },
     HfRepo {
         seq: u64,
         result: Result<RepoFiles, String>,

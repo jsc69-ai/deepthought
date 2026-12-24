@@ -9,6 +9,7 @@ pub(in crate::tui) fn draw_inline_sparkline(
     history: &[Option<u64>],
     color: Color,
     min_max: u64,
+    depth: theme::ColorDepth,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -24,18 +25,7 @@ pub(in crate::tui) fn draw_inline_sparkline(
         Paragraph::new(label.to_owned()).style(theme::muted()),
         label_area,
     );
-    let start = history.len().saturating_sub(graph_area.width as usize);
-    let visible = &history[start..];
-    let max = sparkline_ceiling(visible, min_max);
-    frame.render_widget(
-        Sparkline::default()
-            .data(visible.iter().copied())
-            .max(max)
-            .absent_value_symbol(" ")
-            .absent_value_style(theme::faint())
-            .style(Style::new().fg(color)),
-        graph_area,
-    );
+    draw_area_chart(frame, graph_area, history, min_max, color, depth);
 }
 
 pub(in crate::tui) fn draw_percent_gauge(
@@ -83,25 +73,55 @@ pub(in crate::tui) fn sparkline_ceiling(history: &[Option<u64>], min_max: u64) -
         .max(min_max)
 }
 
-pub(in crate::tui) fn draw_history_sparkline(
+/// Balken in Achtelschritten auf dunkler Spur, mit Verlauf von `from` nach `to`.
+pub(in crate::tui) fn draw_meter(
+    frame: &mut Frame,
+    area: Rect,
+    ratio: f64,
+    (from, to): (Color, Color),
+    depth: theme::ColorDepth,
+) {
+    const PARTS: [&str; 8] = [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
+    let area = area.intersection(frame.area());
+    let eighths = (ratio.clamp(0.0, 1.0) * f64::from(area.width) * 8.0).round() as usize;
+    for y in area.top()..area.bottom() {
+        for (index, x) in (area.left()..area.right()).enumerate() {
+            let symbol = match eighths.saturating_sub(index * 8) {
+                rest @ 0..8 => PARTS[rest],
+                _ => "█",
+            };
+            let share = index as f64 / f64::from(area.width.max(2) - 1);
+            let color = theme::gradient(from, to, share, depth);
+            frame.buffer_mut()[(x, y)]
+                .set_symbol(symbol)
+                .set_style(Style::new().fg(color).bg(Color::DarkGray));
+        }
+    }
+}
+
+/// Flächendiagramm des Verlaufs, neuester Wert rechts, nach unten dunkler.
+pub(in crate::tui) fn draw_area_chart(
     frame: &mut Frame,
     area: Rect,
     history: &[Option<u64>],
+    min_max: u64,
     color: Color,
+    depth: theme::ColorDepth,
 ) {
-    if area.height == 0 || area.width == 0 {
-        return;
+    const PARTS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+    let area = area.intersection(frame.area());
+    let visible = &history[history.len().saturating_sub(usize::from(area.width))..];
+    let max = sparkline_ceiling(visible, min_max).max(1);
+    let left = area.right() - visible.len() as u16;
+    for (x, value) in (left..).zip(visible) {
+        let Some(value) = value else { continue };
+        let eighths = (value * u64::from(area.height) * 8).div_ceil(max) as usize;
+        for row in 0..area.height {
+            let part = eighths.saturating_sub(usize::from(row) * 8).min(8);
+            let strength = 0.45 + 0.55 * f64::from(row + 1) / f64::from(area.height);
+            frame.buffer_mut()[(x, area.bottom() - 1 - row)]
+                .set_symbol(PARTS[part])
+                .set_style(Style::new().fg(theme::shade(color, strength, depth)));
+        }
     }
-    let start = history.len().saturating_sub(area.width as usize);
-    let visible = &history[start..];
-    let max = sparkline_ceiling(visible, PERCENT_SPARKLINE_MAX);
-    frame.render_widget(
-        Sparkline::default()
-            .data(visible.iter().copied())
-            .max(max)
-            .absent_value_symbol(" ")
-            .absent_value_style(theme::faint())
-            .style(Style::new().fg(color)),
-        area,
-    );
 }

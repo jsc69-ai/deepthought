@@ -772,6 +772,41 @@ fn config_command_without_file_reports_unconfigured_values() {
 }
 
 #[test]
+fn router_url_comes_from_argument_then_config_then_default() {
+    let directory = TempDir::new().expect("Tempdir");
+    let config_path = directory.path().join("config.toml");
+    let stub = StubServer::start(vec![StubResponse::json(200, models(""))]);
+    let run = |content: &str, args: &[&str]| {
+        write_private_config(&config_path, content);
+        let mut cmd = binary();
+        cmd.env("LLAMA_API_KEY", TEST_KEY)
+            .arg("--config")
+            .arg(&config_path)
+            .args(args);
+        output_of(cmd)
+    };
+    let from_config = format!("url = \"{}\"\n", stub.base_url());
+
+    let output = run(&from_config, &["status"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(stub.requests().len(), 1);
+
+    let shown = |content: &str, args: &[&str]| stdout(&run(content, args));
+    assert!(shown(&from_config, &["config"]).contains(&format!("url: {}\n", stub.base_url())));
+    assert!(
+        shown(&from_config, &["--url", "http://127.0.0.1:1", "config"])
+            .contains("url: http://127.0.0.1:1 (--url)")
+    );
+    assert!(shown("", &["config"]).contains("url: http://192.168.178.42:8080 (Standard)"));
+
+    for invalid in ["ftp://host", "host:8080", "", "http://nutzer:geheim@host"] {
+        let output = run(&format!("url = \"{invalid}\"\n"), &["config"]);
+        assert_eq!(output.status.code(), Some(2), "{invalid}");
+        assert!(!stderr(&output).contains("geheim"));
+    }
+}
+
+#[test]
 fn api_key_from_default_config_file_is_used_for_status() {
     let xdg = TempDir::new().expect("Tempdir");
     let config_path = xdg.path().join("deepthought").join("config.toml");

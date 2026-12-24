@@ -24,8 +24,8 @@ use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{
-    Block, Cell, Clear, HighlightSpacing, LineGauge, Padding, Paragraph, Row, Scrollbar,
-    ScrollbarOrientation, ScrollbarState, Sparkline, Table, TableState, Wrap,
+    Block, BorderType, Cell, Clear, HighlightSpacing, LineGauge, Padding, Paragraph, Row,
+    Scrollbar, ScrollbarOrientation, ScrollbarState, Table, TableState, Wrap,
 };
 use ratatui::{DefaultTerminal, Frame};
 
@@ -66,7 +66,7 @@ pub struct TuiOptions {
     pub switch: SwitchOptions,
     /// Abstand automatischer Statusaktualisierungen, solange kein Dialog offen ist.
     pub refresh_interval: Duration,
-    /// Abstand der Telemetrie-Aktualisierungen, solange die Telemetrie-Ansicht offen ist.
+    /// Abstand der Messwerte in Hauptfenster und Telemetrie-Ansicht.
     pub telemetry_interval: Duration,
     /// Konfigurierter Pfad zur `models.ini` für die Anzeige/Bearbeitung in der TUI.
     pub models_ini: Option<PathBuf>,

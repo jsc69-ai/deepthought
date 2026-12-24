@@ -503,3 +503,27 @@ fn available_memory_is_read_separately_from_the_telemetry_value() {
     assert_eq!(parse_available_memory(meminfo), Some(80 * 1024));
     assert_eq!(parse_available_memory("MemTotal: 100 kB\n"), None);
 }
+
+#[test]
+fn collector_reads_slots_only_while_requests_are_running() {
+    for (state, processing, expected) in [
+        (ModelState::Loaded, Some(0), false),
+        (ModelState::Loaded, None, false),
+        (ModelState::Loaded, Some(1), true),
+        // Der alte Zwischenstand eines schlafenden Modells zählt nicht.
+        (ModelState::Sleeping, Some(1), false),
+    ] {
+        let mut backend = FakeBackend::new(Snapshot::new(vec![entry("alpha", state.clone())]));
+        backend.metrics = Ok(RouterMetrics {
+            requests_processing: processing,
+            ..RouterMetrics::default()
+        });
+        let mut host = FakeHost::default();
+        TelemetryCollector::new(&backend, &mut host)
+            .slots_only_while_busy()
+            .collect_at(100)
+            .expect("Momentaufnahme");
+        let asked = backend.calls.borrow().contains(&"slots:alpha".to_owned());
+        assert_eq!(asked, expected, "{state:?} {processing:?}");
+    }
+}

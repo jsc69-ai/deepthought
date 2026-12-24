@@ -34,8 +34,10 @@ Neuen Code in den Ordner der Funktion legen. Aufgeteilt wird nach Aufgaben, nie 
 | Bedarf | Baustein |
 | --- | --- |
 | Stil mit fester Bedeutung | `theme::muted`, `accent_bold`, `warning`, `error_bold`, `highlight`, `button`, … |
+| Rahmen, Rahmenfarbe | `panel_block`, `theme::border` |
+| Balken, Verlaufsdiagramm | `draw_meter`, `draw_area_chart` |
 | Zeile, „Beschriftung: Wert“, Fehlerzeile | `styled_line`, `labeled_line`, `push_error` |
-| Tastenhinweise umbrechen, Zeilenbedarf eines Texts | `wrap_hints`, `estimate_wrapped_lines` |
+| Tastenhinweise umbrechen und betonen, Zeilenbedarf eines Texts | `hint_lines`, `wrap_hints`, `estimate_wrapped_lines` |
 | Kopf- und Fußzeile, Terminal zu klein | `draw_view_header`, `draw_footer`, `draw_too_small` |
 | Dialog mit zwei Schaltflächen | `draw_dialog_popup`, `popup_area`, `popup_button_rects` |
 | Zeilen untereinander in einer Fläche | `RowStack` |
@@ -46,6 +48,7 @@ Neuen Code in den Ordner der Funktion legen. Aufgeteilt wird nach Aufgaben, nie 
 
 - Ab der zweiten gleichen Stelle einen Baustein anlegen; für Einmalfälle keinen.
 - Keine `Style::new().fg(..)` für Farben mit fester Bedeutung. Farben, die nur Bereiche unterscheiden, bleiben dort.
+- Farben nur als Namen (`Color::Cyan` usw.) setzen: `theme::apply` ersetzt sie nach dem Zeichnen je nach Terminal durch 24-Bit- oder 256-Farben-Töne (`ColorDepth`). Verläufe nur über `theme::gradient`/`theme::shade`. Tests laufen mit 16 Farben und sehen die Namen.
 - Eigene `Widget`-Typen nur, wenn ein Teil eigenen Zustand oder einen klaren Vertrag hat; sonst genügt eine Zeichenfunktion.
 
 ## Bedienung
@@ -63,6 +66,7 @@ Taste/Maus → `TuiState` ändert Zustand und liefert `UiAction` → `event_loop
 - Scheitert der Thread-Start, muss der Zustand aus „läuft“ zurück (Fehlermeldung anzeigen).
 - Modellwechsel und Entladen laufen nur über `Manager` mit `SwitchLock`, nach Bestätigungsdialog. Löschen hält dieselbe Sperre (`spawn_delete`). Solange `input_blocked` gilt (`active_operation` oder `deleting`), werden Eingaben ignoriert.
 
+- Messwerte laufen in Hauptfenster und Telemetrie-Ansicht (`telemetry_visible`); `/slots` im Hauptfenster nur während laufender Anfragen, weil es schlafende Modelle weckt. `/metrics` zählt erzeugte Token erst am Ende einer Antwort; laufender Durchsatz kommt aus den Slots.
 - Nach jeder Änderung an `models.ini` `request_reload` aufrufen; den Rest erledigen Ereignisschleife und `apply_reload_result`. Worker geben die Sperre frei, bevor sie ihr Ergebnis senden, sonst scheitert der Folgevorgang.
 
 ## Neue Vollbild-Ansicht

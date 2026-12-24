@@ -2,45 +2,43 @@
 
 use super::*;
 
+/// Platz neben dem Balken: "T00 " davor, " 100%" danach.
+const THREAD_LABEL_WIDTH: usize = 9;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tui) struct ThreadGridLayout {
     pub(in crate::tui) columns: usize,
     pub(in crate::tui) rows: usize,
     pub(in crate::tui) bar_width: usize,
+    /// So viele Spalten von links bekommen ein Zeichen mehr.
+    pub(in crate::tui) wider_columns: usize,
     pub(in crate::tui) gap: usize,
 }
 
+/// Längste Balken, bei denen alle Threads in die Höhe passen; die Spalten
+/// füllen die ganze Breite.
 pub(in crate::tui) fn cpu_thread_grid_layout(
     inner_width: u16,
     inner_height: u16,
     count: usize,
 ) -> ThreadGridLayout {
-    let width = inner_width as usize;
-    let height = (inner_height as usize).max(1);
-    let mut fallback = ThreadGridLayout {
-        columns: 1,
-        rows: count.max(1),
-        bar_width: 1,
-        gap: 1,
-    };
-    for bar_width in (1..=20).rev() {
-        // "T00 " + Balken + " " + "100%"
-        let cell_width = 4 + bar_width + 1 + 4;
-        let gap = if cell_width >= 13 { 2 } else { 1 };
-        let columns = ((width + gap) / (cell_width + gap)).max(1);
-        let rows = count.max(1).div_ceil(columns);
-        let layout = ThreadGridLayout {
-            columns,
-            rows,
-            bar_width,
-            gap,
-        };
-        if rows <= height {
-            return layout;
-        }
-        fallback = layout;
+    let width = usize::from(inner_width);
+    let count = count.max(1);
+    // Schmalster Balken: ein Zeichen, dazu eine Spalte Abstand.
+    let max_columns = ((width + 1) / (THREAD_LABEL_WIDTH + 2)).max(1);
+    let columns = count
+        .div_ceil(usize::from(inner_height).max(1))
+        .min(max_columns);
+    let bars =
+        |gap: usize| width.saturating_sub(columns * THREAD_LABEL_WIDTH + (columns - 1) * gap);
+    let gap = if bars(2) >= 4 * columns { 2 } else { 1 };
+    ThreadGridLayout {
+        columns,
+        rows: count.div_ceil(columns),
+        bar_width: (bars(gap) / columns).max(1),
+        wider_columns: bars(gap) % columns,
+        gap,
     }
-    fallback
 }
 
 pub(in crate::tui) fn draw_cpu_threads_panel(
@@ -48,7 +46,7 @@ pub(in crate::tui) fn draw_cpu_threads_panel(
     area: Rect,
     threads: &[Option<f64>],
 ) {
-    let block = telemetry_panel(format!(" CPU-Threads · {} ", threads.len()), Color::Blue);
+    let block = telemetry_panel(format!(" CPU-Threads · {} ", threads.len()), theme::CPU);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.width == 0 || inner.height == 0 {
@@ -62,7 +60,6 @@ pub(in crate::tui) fn draw_cpu_threads_panel(
         return;
     }
     let layout = cpu_thread_grid_layout(inner.width, inner.height, threads.len());
-    let bar_width = layout.bar_width;
     let lines: Vec<Line<'static>> = threads
         .chunks(layout.columns)
         .enumerate()
@@ -73,6 +70,7 @@ pub(in crate::tui) fn draw_cpu_threads_panel(
                 if offset > 0 {
                     spans.push(Span::raw(" ".repeat(layout.gap)));
                 }
+                let bar_width = layout.bar_width + usize::from(offset < layout.wider_columns);
                 let index = row * layout.columns + offset;
                 spans.push(Span::styled(format!("T{index:02} "), theme::muted()));
                 let value = percent

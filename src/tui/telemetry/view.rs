@@ -155,12 +155,12 @@ pub(in crate::tui) fn draw_telemetry_view(
 }
 
 pub(in crate::tui) fn telemetry_panel(title: String, color: Color) -> Block<'static> {
-    Block::bordered()
+    panel_block()
         .title(styled_line(
             title,
             Style::new().fg(color).add_modifier(Modifier::BOLD),
         ))
-        .border_style(Style::new().fg(color))
+        .border_style(theme::border(false))
 }
 
 pub(in crate::tui) fn narrow_panel_heights(

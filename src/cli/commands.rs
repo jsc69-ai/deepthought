@@ -117,7 +117,7 @@ where
     B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
 {
     let tui_options = TuiOptions {
-        router_url: mode.router_label(&cli.url),
+        router_url: mode.router_label(router_url(cli, config)),
         switch: options,
         refresh_interval: Duration::from_secs(5),
         telemetry_interval: Duration::from_secs(1),

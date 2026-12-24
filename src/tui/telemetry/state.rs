@@ -1,6 +1,62 @@
 //! Zustand, Verlauf und Durchsatz der Telemetrie.
 
 use super::*;
+use crate::telemetry::SlotTelemetry;
+
+/// Fortschritt der gerade arbeitenden Slots. llama.cpp zählt erzeugte Token in
+/// `/metrics` erst am Ende einer Antwort; nur die Slots zeigen sie laufend.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::tui) struct SlotProgress {
+    observed_at: Instant,
+    /// Slot-ID, gelesene Prompt-Token, erzeugte Token.
+    busy: Vec<(u64, u64, u64)>,
+}
+
+impl SlotProgress {
+    /// `None`, wenn Anfragen laufen, ihre Slots aber nicht lesbar sind.
+    fn new(
+        metrics: &RouterMetrics,
+        slots: &Result<Vec<SlotTelemetry>, String>,
+        observed_at: Instant,
+    ) -> Option<Self> {
+        let busy = match slots {
+            Ok(slots) => slots
+                .iter()
+                .filter(|slot| slot.is_processing)
+                .map(|slot| {
+                    let prompt = slot.n_prompt_tokens_processed.unwrap_or(0);
+                    (slot.id, prompt, slot.n_decoded.unwrap_or(0))
+                })
+                .collect(),
+            Err(_) if metrics.requests_processing == Some(0) => Vec::new(),
+            Err(_) => return None,
+        };
+        Some(Self { observed_at, busy })
+    }
+
+    /// Prompt- und Generierungsdurchsatz seit `previous`; `None` ohne neue Token.
+    fn rates_since(&self, previous: &Self) -> (Option<f64>, Option<f64>) {
+        let seconds = self
+            .observed_at
+            .saturating_duration_since(previous.observed_at)
+            .as_secs_f64();
+        // Ein kleinerer Stand als zuvor gehört zu einer neuen Anfrage.
+        let new = |now: u64, before: u64| if now < before { now } else { now - before };
+        let (mut prompt, mut generated) = (0, 0);
+        for &(id, prompt_now, generated_now) in &self.busy {
+            let (_, prompt_before, generated_before) = previous
+                .busy
+                .iter()
+                .copied()
+                .find(|slot| slot.0 == id)
+                .unwrap_or_default();
+            prompt += new(prompt_now, prompt_before);
+            generated += new(generated_now, generated_before);
+        }
+        let rate = |tokens: u64| (tokens > 0 && seconds > 0.0).then(|| tokens as f64 / seconds);
+        (rate(prompt), rate(generated))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::tui) struct ThroughputCounters {
@@ -59,24 +115,31 @@ pub(in crate::tui) fn push_telemetry_history(history: &mut Vec<Option<u64>>, val
 impl TuiState {
     pub(in crate::tui) fn open_telemetry(&mut self) {
         self.view = ActiveView::Telemetry;
+        // Der letzten Momentaufnahme fehlen die Slots; der Verlauf gilt weiter.
         self.telemetry = None;
         self.telemetry_error = None;
-        self.telemetry_cpu_history.clear();
-        self.telemetry_gpu_history.clear();
-        self.telemetry_prompt_history.clear();
-        self.telemetry_gen_history.clear();
-        self.telemetry_prev_throughput = None;
+        self.discard_running_telemetry();
     }
 
     pub(in crate::tui) fn close_telemetry(&mut self) {
         self.view = ActiveView::Main;
+        self.discard_running_telemetry();
+    }
+
+    /// Verwirft das Ergebnis einer noch laufenden Abfrage der vorigen Ansicht.
+    fn discard_running_telemetry(&mut self) {
         self.telemetry_refreshing = false;
         self.telemetry_seq = self.telemetry_seq.wrapping_add(1);
-        self.telemetry_prev_throughput = None;
+    }
+
+    /// Hauptfenster und Telemetrie-Ansicht zeigen laufend Messwerte.
+    pub(in crate::tui) fn telemetry_visible(&self) -> bool {
+        !self.download_open()
     }
 
     pub(in crate::tui) fn begin_telemetry_refresh(&mut self) -> Option<u64> {
-        if !self.telemetry_open() || self.telemetry_refreshing || self.active_operation.is_some() {
+        if !self.telemetry_visible() || self.telemetry_refreshing || self.active_operation.is_some()
+        {
             return None;
         }
         self.telemetry_seq = self.telemetry_seq.wrapping_add(1);
@@ -100,18 +163,23 @@ impl TuiState {
         self.telemetry_refreshing = false;
         match result {
             Ok(snapshot) => {
-                self.record_telemetry_history(&snapshot);
+                self.record_telemetry_history(&snapshot, Instant::now());
                 self.telemetry = Some(snapshot);
                 self.telemetry_error = None;
             }
             Err(error) => {
                 self.telemetry_error = Some(error.to_string());
                 self.telemetry_prev_throughput = None;
+                self.telemetry_prev_slots = None;
             }
         }
     }
 
-    pub(in crate::tui) fn record_telemetry_history(&mut self, snapshot: &TelemetrySnapshot) {
+    pub(in crate::tui) fn record_telemetry_history(
+        &mut self,
+        snapshot: &TelemetrySnapshot,
+        observed_at: Instant,
+    ) {
         let cpu = normalized_percent(snapshot.host.cpu_percent);
         let gpu = normalized_percent(
             snapshot
@@ -123,8 +191,15 @@ impl TuiState {
         let (prompt, generation) = match &snapshot.model {
             ModelTelemetry::Model {
                 metrics: Ok(metrics),
+                slots,
                 ..
             } => {
+                let progress = SlotProgress::new(metrics, slots, observed_at);
+                let (live_prompt, live_generation) = progress
+                    .as_ref()
+                    .zip(self.telemetry_prev_slots.as_ref())
+                    .map_or((None, None), |(now, before)| now.rates_since(before));
+                self.telemetry_prev_slots = progress;
                 let current = ThroughputCounters::from_metrics(metrics);
                 let previous = self.telemetry_prev_throughput;
                 let prompt = previous
@@ -136,24 +211,28 @@ impl TuiState {
                             current.prompt_seconds,
                         )
                     })
-                    .filter(|value| value.is_finite())
-                    .map(|value| value.max(0.0).round() as u64);
-                let generation = previous
-                    .and_then(|previous| {
-                        interval_tokens_per_second(
-                            previous.predicted_tokens,
-                            previous.predicted_seconds,
-                            current.predicted_tokens,
-                            current.predicted_seconds,
-                        )
+                    // Der Zähler misst reine Rechenzeit und ist damit genauer.
+                    .or(live_prompt)
+                    .map(|value| value.round() as u64);
+                // Der Zähler springt erst am Ende einer Antwort weiter.
+                let generation = live_generation
+                    .or_else(|| {
+                        previous.and_then(|previous| {
+                            interval_tokens_per_second(
+                                previous.predicted_tokens,
+                                previous.predicted_seconds,
+                                current.predicted_tokens,
+                                current.predicted_seconds,
+                            )
+                        })
                     })
-                    .filter(|value| value.is_finite())
-                    .map(|value| value.max(0.0).round() as u64);
+                    .map(|value| value.round() as u64);
                 self.telemetry_prev_throughput = Some(current);
                 (prompt, generation)
             }
             _ => {
                 self.telemetry_prev_throughput = None;
+                self.telemetry_prev_slots = None;
                 (None, None)
             }
         };

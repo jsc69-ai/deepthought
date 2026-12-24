@@ -16,6 +16,15 @@ pub(super) fn print_config_summary(config: &Config, cli: &Cli) {
         },
     }
 
+    let url_source = if cli.url.is_some() {
+        " (--url)"
+    } else if config.url.is_some() {
+        ""
+    } else {
+        " (Standard)"
+    };
+    println!("url: {}{url_source}", router_url(cli, config));
+
     let key_source = if let Some(path) = &cli.api_key_file {
         format!("--api-key-file ({})", path.display())
     } else if config.api_key.is_some() {

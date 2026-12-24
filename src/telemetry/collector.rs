@@ -34,6 +34,7 @@ pub struct TelemetrySnapshot {
 pub struct TelemetryCollector<'a, R: ?Sized, H: ?Sized> {
     pub(super) backend: &'a R,
     pub(super) host: &'a mut H,
+    slots_only_while_busy: bool,
 }
 
 impl<'a, R, H> TelemetryCollector<'a, R, H>
@@ -42,7 +43,20 @@ where
     H: HostProbe + ?Sized,
 {
     pub fn new(backend: &'a R, host: &'a mut H) -> Self {
-        Self { backend, host }
+        Self {
+            backend,
+            host,
+            slots_only_while_busy: false,
+        }
+    }
+
+    /// Fragt `/slots` nur ab, solange `/metrics` laufende Anfragen meldet.
+    /// Anders als `/metrics` setzt `/slots` in llama.cpp (Stand `1579b0254`)
+    /// die Leerlaufzeit zurück und weckt ein schlafendes Modell; während einer
+    /// laufenden Anfrage ist beides ohne Belang.
+    pub fn slots_only_while_busy(mut self) -> Self {
+        self.slots_only_while_busy = true;
+        self
     }
 
     pub fn collect(&mut self) -> Result<TelemetrySnapshot, BackendError> {
@@ -62,10 +76,18 @@ where
                     .fetch_router_metrics(&only.id)
                     .map(Box::new)
                     .map_err(|error| error.to_string());
-                let slots = self
-                    .backend
-                    .fetch_slots(&only.id)
-                    .map_err(|error| error.to_string());
+                // Im Schlaf stammen die Metriken aus einem alten Zwischenstand.
+                let busy = only.state != ModelState::Sleeping
+                    && metrics
+                        .as_ref()
+                        .is_ok_and(|metrics| metrics.requests_processing > Some(0));
+                let slots = if busy || !self.slots_only_while_busy {
+                    self.backend
+                        .fetch_slots(&only.id)
+                        .map_err(|error| error.to_string())
+                } else {
+                    Err("nicht abgefragt".to_owned())
+                };
                 let runtime_seconds = metrics.as_ref().ok().and_then(|metrics| {
                     runtime_seconds_from_monotonic(
                         metrics.process_start_monotonic_us,

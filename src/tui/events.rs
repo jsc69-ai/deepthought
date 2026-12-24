@@ -24,6 +24,7 @@ impl TuiState {
             }
             WorkerEvent::HfSearch { seq, result } => self.apply_hf_search(seq, result),
             WorkerEvent::HostMemory(memory) => self.download.memory = memory,
+            WorkerEvent::ModelNeeds { seq, needs } => self.config.apply_needs(seq, needs),
             WorkerEvent::HfRepo { seq, result } => self.apply_hf_repo(seq, result),
             WorkerEvent::HfPrepared { seq, result } => self.apply_hf_prepared(seq, result),
             WorkerEvent::HfProgress { seq, progress } => self.apply_hf_progress(seq, progress),

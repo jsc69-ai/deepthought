@@ -45,7 +45,7 @@ zustandsändernde Stufe und jeder Zugriff auf die produktiven Dateien
 - **Milestone 6 (Telemetrie):** umgesetzt und automatisiert geprüft
   (`deepthought telemetry` als einmalige Text-Momentaufnahme mit Balken und
   optionaler ANSI-Farbe, grafische `btop`-artige Telemetrie-Ansicht der TUI per
-  `t` mit Balken, Sparklines der letzten 60 s im Speicher, sofortiger erster
+  `t` mit Balken, Sparklines über die ganze Breite im Speicher, sofortiger erster
   Probe und 1-s-Aktualisierung ohne Überlappung/Countdown, Router- und
   Host-Werte, optionale Fehler je Bereich, kein Modell/mehrere Modelle, keine
   Prompt-/Generierungstexte und keine Secrets in Ausgaben/Fehlern). Am
@@ -353,8 +353,8 @@ Erwartung:
 - In der TUI öffnet `t` die eigene grafische Telemetrie-Ansicht mit farbigen
   Bereichen, Balkenanzeigen, dem Raster aller CPU-Threads (`CPU-Threads`) und
   Sparklines (CPU, GPU sowie Prompt-/Generierungsdurchsatz je
-  Messintervall aus Zählerdeltas; letzte 60 s nur im Speicher, beim Öffnen
-  zurückgesetzt). Im breiten Layout stehen links Modell/Router oben, GPU
+  Messintervall aus Slots oder Zählerdeltas; eine Spalte je Sekunde, nur im Speicher, gemeinsam mit
+  dem Hauptfenster). Im breiten Layout stehen links Modell/Router oben, GPU
   darunter über die restliche Höhe und Slots unten links unter der GPU (halbe
   Breite), rechts CPU oben über die verfügbare Höhe und CPU-Threads darunter
   in kompakter Höhe. Das CPU-Panel zeigt den Prozessornamen aus `/proc/cpuinfo`
@@ -367,7 +367,7 @@ Erwartung:
   Prozent-Sparklines (CPU, GPU) sind fest auf 0–100 % skaliert; nur die
   Durchsatz-Sparklines skalieren auf den sichtbaren Maximalwert. Das
   Thread-Raster nutzt
-  bei ausreichender Höhe breitere Balken und zentriert übrige Zeilen. Beim
+  so wenige Spalten, wie die Höhe zulässt, und füllt die ganze Breite. Beim
   Öffnen startet sofort eine erste Probe; danach aktualisiert die Ansicht etwa
   jede Sekunde ohne überlappende Abfragen und ohne Countdown-Anzeige.
   `r`/`F5` aktualisiert sofort, `t`/`Esc` schließt die Ansicht, `q` beendet die
@@ -535,6 +535,21 @@ einem temporären Ordner:
 
 Nur automatisiert geprüft sind die erneute Registrierung nach einem Fehlschlag und
 der Abbruch bei hängender Verbindung.
+
+### Neugestaltung „Leitstand“ und Adresse in der Konfiguration (24.12.2026)
+
+- Das Hauptfenster zeigt oben Durchsatz, GPU und CPU mit Verlauf, in der
+  Modellliste Größe und geschätzten VRAM-Bedarf und darunter den belegten VRAM.
+- Der laufende Durchsatz kommt aus dem Fortschritt der Slots. An einem lokalen
+  Router (llama.cpp Build 13171, GTX 950M) zeigte die TUI bei zwei
+  gleichzeitigen Anfragen 16 tok/s; der Server meldete für eine davon 8 tok/s.
+- `/slots` wird im Hauptfenster nur während laufender Anfragen abgefragt.
+- Balken und Diagramme der Telemetrie-Ansicht nutzen die ganze Breite.
+- `url` in der Konfigurationsdatei: `status` erreicht den lokalen Router ohne
+  weitere Angaben.
+
+Der Nutzer hat den Stand am 24.12.2026 getestet und freigegeben. Am Router auf
+DeepThought (Build 12977) wurde dieser Stand noch nicht geprüft.
 
 ### Simulationsmodus (`--simulation`, ohne Router und Konfiguration)
 

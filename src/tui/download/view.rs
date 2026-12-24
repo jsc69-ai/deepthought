@@ -86,7 +86,7 @@ pub(in crate::tui) fn draw_download_view(
         DownloadUiPhase::Confirming => Color::Yellow,
         _ => Color::Cyan,
     };
-    let block = Block::bordered()
+    let block = panel_block()
         .title(Span::styled(
             format!(" {} ", state.mode.title("HuggingFace Modell-Download")),
             Style::new().fg(border_color).add_modifier(Modifier::BOLD),

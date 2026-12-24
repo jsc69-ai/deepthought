@@ -119,6 +119,11 @@ impl ConfigFileState {
 pub(in crate::tui) struct ConfigState {
     pub(in crate::tui) models: ConfigFileState,
     pub(in crate::tui) opencode: ConfigFileState,
+    /// VRAM-Bedarf je Model-ID, sobald der Worker ihn geschätzt hat.
+    pub(in crate::tui) needs: ModelNeeds,
+    /// Dateien wurden neu gelesen; die Schätzung steht noch aus.
+    pub(super) needs_due: bool,
+    pub(super) needs_seq: u64,
 }
 
 impl ConfigState {
@@ -126,6 +131,9 @@ impl ConfigState {
         Self {
             models: ConfigFileState::new(ConfigFileKind::ModelsIni, None),
             opencode: ConfigFileState::new(ConfigFileKind::OpencodeJsonc, None),
+            needs: ModelNeeds::new(),
+            needs_due: false,
+            needs_seq: 0,
         }
     }
 
@@ -139,6 +147,7 @@ impl ConfigState {
     pub(in crate::tui) fn reload(&mut self) {
         self.models.load();
         self.opencode.load();
+        self.needs_due = true;
     }
 }
 

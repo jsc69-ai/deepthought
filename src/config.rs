@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 pub struct Config {
     /// Tatsächlich gelesene Konfigurationsdatei; `None`, wenn keine vorhanden war.
     pub path: Option<PathBuf>,
+    /// Basis-URL des Routers.
+    pub url: Option<String>,
     /// API-Key aus der Konfigurationsdatei. Wird nie ausgegeben.
     pub api_key: Option<String>,
     /// Aufgelöster Pfad zum Modellverzeichnis. Enthält `models.ini`.
@@ -37,6 +39,7 @@ impl fmt::Debug for Config {
         let hf_token = self.hf_token.as_ref().map(|_| "<redacted>");
         f.debug_struct("Config")
             .field("path", &self.path)
+            .field("url", &self.url)
             .field("api_key", &api_key)
             .field("models_dir", &self.models_dir)
             .field("opencode_jsonc", &self.opencode_jsonc)
@@ -132,6 +135,16 @@ fn parse_config(path: &Path, content: &str) -> Result<Config, String> {
 
     for (key, value) in table {
         match key.as_str() {
+            "url" => {
+                let value = string_field(value, "url", path)?;
+                if !is_router_url(&value) {
+                    return Err(format!(
+                        "Konfigurationsdatei '{}': url muss eine Adresse mit http:// oder https:// ohne Zugangsdaten sein.",
+                        path.display()
+                    ));
+                }
+                config.url = Some(value);
+            }
             "api_key" => {
                 let value = string_field(value, "api_key", path)?;
                 if value.is_empty()
@@ -184,7 +197,7 @@ fn parse_config(path: &Path, content: &str) -> Result<Config, String> {
             }
             _ => {
                 return Err(format!(
-                    "Konfigurationsdatei '{}': unbekanntes Feld; erlaubt sind api_key, models_dir, opencode_jsonc, opencode_provider und hf_token.",
+                    "Konfigurationsdatei '{}': unbekanntes Feld; erlaubt sind url, api_key, models_dir, opencode_jsonc, opencode_provider und hf_token.",
                     path.display()
                 ));
             }
@@ -195,6 +208,15 @@ fn parse_config(path: &Path, content: &str) -> Result<Config, String> {
         check_secret_permissions(path)?;
     }
     Ok(config)
+}
+
+/// Die Adresse wird angezeigt und darf deshalb keine Zugangsdaten enthalten.
+fn is_router_url(value: &str) -> bool {
+    reqwest::Url::parse(value).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
 }
 
 fn string_field(value: toml::Value, field: &str, path: &Path) -> Result<String, String> {
@@ -338,6 +360,7 @@ mod tests {
         write_private(
             &path,
             r#"
+url = "http://127.0.0.1:9931"
 api_key = "synthetic-secret-key"
 models_dir = "router"
 opencode_jsonc = "/etc/opencode/opencode.jsonc"
@@ -347,6 +370,7 @@ opencode_jsonc = "/etc/opencode/opencode.jsonc"
         let config = Config::load(Some(&path)).expect("Konfiguration");
 
         assert_eq!(config.path.as_deref(), Some(path.as_path()));
+        assert_eq!(config.url.as_deref(), Some("http://127.0.0.1:9931"));
         assert_eq!(config.api_key.as_deref(), Some("synthetic-secret-key"));
         assert_eq!(
             config.models_dir.as_deref(),

@@ -914,7 +914,13 @@ fn footer_hint_uses_bright_white_text() {
     let footer_cell = buffer
         .cell((layout.footer_area.x, layout.footer_area.y))
         .expect("Footer-Zelle");
-    assert_eq!(footer_cell.style().fg, Some(Color::White));
+    assert_eq!(footer_cell.style().fg, Some(Color::Cyan), "Taste betont");
+    // „↑/↓/Maus: Modell“
+    let effect = buffer
+        .cell((layout.footer_area.x + 10, layout.footer_area.y))
+        .expect("Footer-Zelle");
+    assert_eq!(effect.symbol(), "M");
+    assert_eq!(effect.style().fg, Some(Color::White));
     let footer: String = (layout.footer_area.x..layout.footer_area.right())
         .filter_map(|column| buffer.cell((column, layout.footer_area.y)))
         .map(|cell| cell.symbol())
@@ -1125,10 +1131,8 @@ fn notices_are_coloured_by_kind() {
         let area = Rect::new(0, 0, 100, 30);
         let buffer = render_buffer(&mut state, area.width, area.height);
         let text = UiLayout::compute(area, &state).notice_area;
-        // Erstes Zeichen innerhalb des Rahmens.
-        let cell = buffer
-            .cell((text.x + 1, text.y + 1))
-            .expect("Meldungszeile");
+        // Nach dem Zeichen für die Art der Meldung.
+        let cell = buffer.cell((text.x + 2, text.y)).expect("Meldungszeile");
         assert_eq!(cell.symbol(), "M");
         assert_eq!(cell.style().fg, Some(expected));
     }
@@ -1196,4 +1200,89 @@ fn failed_reload_keeps_the_first_message_and_waits_for_refresh_key() {
             due: true,
         })
     );
+}
+
+fn state_with_live_values() -> TuiState {
+    let mut state = state_with(snapshot_ab());
+    let seq = state.begin_telemetry_refresh().expect("Messwerte abrufbar");
+    state.handle_worker_event(WorkerEvent::Telemetry {
+        seq,
+        result: Ok(Box::new(crate::tui::telemetry::tests::telemetry_sample())),
+    });
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let need = |gib: u64, with_context| hf::VramNeed {
+        file_bytes: gib * GIB,
+        required_bytes: (gib + 2) * GIB,
+        with_context,
+    };
+    state.config.needs = ModelNeeds::from([
+        ("alpha".to_owned(), need(2, true)),
+        ("beta".to_owned(), need(10, false)),
+    ]);
+    state
+}
+
+#[test]
+fn live_values_and_vram_needs_are_shown_next_to_the_models() {
+    let mut state = state_with_live_values();
+    let text = render(&mut state, 130, 38);
+    // GPU der Probe: 4 von 8 GiB belegt.
+    for expected in [
+        "Durchsatz",
+        "arbeitet",
+        "25 %",
+        "45 °C · 50 W",
+        "12 %",
+        "RAM 8.0 / 16.0 GiB",
+        "4.0 / 8.0 GiB",
+        "2.00 GiB",
+        " 50 %",
+        "≥150 %",
+        "passt in die GPU",
+        "läuft seit 1m 05s",
+    ] {
+        assert!(text.contains(expected), "{expected} fehlt:\n{text}");
+    }
+    state.handle_key(key(KeyCode::Down));
+    assert!(render(&mut state, 130, 38).contains("passt nicht ganz in die GPU"));
+
+    let seq = state.begin_telemetry_refresh().expect("Messwerte abrufbar");
+    state.handle_worker_event(WorkerEvent::Telemetry {
+        seq,
+        result: Err(BackendError::Transport("weg".to_owned())),
+    });
+    assert!(render(&mut state, 130, 38).contains("GPU (veraltet)"));
+}
+
+#[test]
+fn long_ids_keep_their_place_before_size_columns() {
+    let id = "Ein-sehr-langer-Modellname-30B-A3B-Instruct-Q3_K_M";
+    let mut state = state_with_live_values();
+    state.accept_snapshot(Snapshot::new(vec![entry(id, ModelState::Unloaded)]));
+    let need = state.config.needs["beta"];
+    state.config.needs.insert(id.to_owned(), need);
+    let text = render(&mut state, 140, 38);
+    assert!(text.contains(id), "{text}");
+    assert!(!text.contains("Größe"), "{text}");
+}
+
+#[test]
+fn live_strip_yields_to_long_notices_and_small_terminals() {
+    let mut state = state_with_live_values();
+    let height = |state: &TuiState, height| {
+        let layout = UiLayout::compute(Rect::new(0, 0, 80, height), state);
+        (layout.live_area.height, layout.notice_area.height)
+    };
+    assert_eq!(height(&state, 40), (9, 1));
+    assert!(height(&state, MIN_HEIGHT).0 >= 3);
+    state.notice = Some(Notice::error("Wort ".repeat(100)));
+    let (live, notice) = height(&state, MIN_HEIGHT);
+    assert_eq!(live, 0);
+    assert!(notice >= 4);
+    for (width, height) in [(MIN_WIDTH, MIN_HEIGHT), (80, 24), (200, 60)] {
+        for depth in [theme::ColorDepth::Indexed, theme::ColorDepth::True] {
+            state.colors = depth;
+            render(&mut state, width, height);
+        }
+    }
 }
