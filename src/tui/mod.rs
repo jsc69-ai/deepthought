@@ -17,8 +17,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{
-    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    self, DisableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton,
+    MouseEvent, MouseEventKind,
 };
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -55,6 +55,8 @@ pub const NOT_INTERACTIVE_MESSAGE: &str =
 const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 22;
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// Für Ergebnisse, die in wenigen Millisekunden da sind und auf die jemand wartet.
+const FAST_POLL_INTERVAL: Duration = Duration::from_millis(15);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Einstellungen der TUI.
@@ -72,6 +74,8 @@ pub struct TuiOptions {
     pub models_ini: Option<PathBuf>,
     /// Konfigurierter Pfad zur `opencode.jsonc` für die Anzeige/Bearbeitung in der TUI.
     pub opencode_jsonc: Option<PathBuf>,
+    /// Programm, dessen `--help` die llama-Parameter liefert (sonst aus dem `PATH`).
+    pub llama_server: Option<PathBuf>,
     /// Zielverzeichnis für heruntergeladene Modelle.
     pub models_dir: Option<PathBuf>,
     /// HuggingFace-Token; wird nie ausgegeben oder geloggt.
@@ -108,6 +112,7 @@ impl Default for TuiOptions {
             telemetry_interval: Duration::from_secs(1),
             models_ini: None,
             opencode_jsonc: None,
+            llama_server: None,
             models_dir: None,
             opencode_provider: crate::hf::DEFAULT_OPENCODE_PROVIDER.to_owned(),
             hf_token: None,

@@ -20,7 +20,7 @@ Ergänzt AGENTS.md; dortige Regeln gelten weiter.
 | Ordner in `src/tui/` | Inhalt |
 | --- | --- |
 | `main_view/` | Modellliste, Aktionen, Modellwechsel, Tasten, Maus, Scrollbalken |
-| `config/` | Parameterlisten und Bearbeiten |
+| `config/` | Parameterlisten, Bearbeiten, Entfernen, Auswahl neuer Parameter (`picker`) |
 | `delete/` | Modell löschen |
 | `download/` | HuggingFace; Tasten und Inhalt je Phase |
 | `telemetry/` | Telemetrie-Ansicht |
@@ -87,6 +87,10 @@ Ein Dialog muss an allen Stellen berücksichtigt werden, sonst reagiert dahinter
 - `dialog_open` (`state.rs`): steuert Aktualisierung, Wartezeit, Mausrad und Ziehen. Fehlt ein Dialog dort, dreht die Schleife ohne Pause.
 - Tasten und Klicks des Dialogs gehören in sein eigenes Modul.
 
+Mausrad: Hat der Dialog eine Liste, braucht er einen Zweig in `handle_mouse_scroll` vor der `dialog_open`-Abfrage. Liegt ein zweiter Dialog darüber (Werteingabe über der Parameterauswahl), kommt der obere in Tasten, Klicks und Zeichnen zuerst; `Esc` führt zum unteren zurück.
+
+In Fenstern mit Suchfeld gehören alle Buchstaben der Suche, auch `j`/`k`; dort deshalb kein `moved_selection`.
+
 Zeichnen mit `draw_dialog_popup`. Löschendes braucht eine Bestätigung mit `y` oder Klick, nie mit Enter. Für die Klickflächen `popup_button_rects` mit **denselben** Label-Konstanten verwenden wie beim Zeichnen.
 
 ## Maus und Layout
@@ -94,6 +98,8 @@ Zeichnen mit `draw_dialog_popup`. Löschendes braucht eine Bestätigung mit `y` 
 - Zeichnen und Hit-Testing rechnen aus derselben Funktion (`UiLayout::compute`, `*_popup_area`, `*_button_rect`). Nie Koordinaten doppelt pflegen.
 - `table_row_at` setzt Rahmen plus Kopfzeile voraus.
 - Jede Mausaktion braucht auch einen Tastaturweg.
+- Reaktionszeit: Die Ereignisschleife arbeitet wartende Eingaben gemeinsam ab und zeichnet danach einmal; nur vor Klicks muss das Bild aktuell sein (`needs_current_frame`). `EnableMouse` statt `EnableMouseCapture` verwenden, sonst kommt jede Mausbewegung an. `crossterm` liest nur 1024 Byte auf einmal, der Rest wartet auf die nächste Eingabe; Eingaben also nie anstauen lassen.
+- `ratatui` braucht das Feature `layout-cache`: Ohne kostet jedes `UiLayout::compute` Millisekunden.
 
 ## Simulation (`--simulation`)
 

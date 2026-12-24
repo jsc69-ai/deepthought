@@ -5,6 +5,9 @@ use super::*;
 /// Hinweise zur Modellliste; der längste Text der Fußzeile bestimmt deren Höhe.
 pub(in crate::tui) const MODELS_HINTS: &str = "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden";
 
+/// Darf nicht mehr Zeilen brauchen als [`MODELS_HINTS`].
+pub(in crate::tui) const LLAMA_HINTS: &str = "↑/↓: Wahl   Enter: Ändern   n: Neu   v: [*]/Modell   Entf: Entfernen   Tab: Fokus   r: Neu laden   t: Telemetrie   d: Download   q: Beenden";
+
 pub(in crate::tui) fn draw_main_view(
     frame: &mut Frame,
     area: Rect,
@@ -76,10 +79,22 @@ pub(in crate::tui) fn draw_main_view(
         "Klick auf Schaltfläche oder y: Endgültig löschen   n/Esc: Abbrechen"
     } else if state.confirm.is_some() {
         "Klick auf Schaltfläche oder y/Enter: Bestätigen   n/Esc: Abbrechen"
-    } else if state.edit.is_some() {
-        "Text eingeben   Klick auf Schaltfläche oder Enter: Bestätigen   Esc: Abbrechen"
-    } else if state.config_confirm.is_some() {
-        "Klick auf Schaltfläche oder y/Enter: Schreiben   n/Esc: Abbrechen"
+    } else if let Some(edit) = &state.edit {
+        if edit.choices.is_empty() {
+            "Text eingeben   ←/→: Erklärung   Enter: Bestätigen   Esc: Abbrechen"
+        } else {
+            "↑/↓: Wert wählen oder Text eingeben   ←/→: Erklärung   Enter: Bestätigen   Esc: Abbrechen"
+        }
+    } else if let Some(edit) = &state.config_confirm {
+        if edit.change == ConfigChange::Remove {
+            "Klick auf Schaltfläche oder y: Entfernen   n/Esc: Abbrechen"
+        } else {
+            "Klick auf Schaltfläche oder y/Enter: Schreiben   n/Esc: Abbrechen"
+        }
+    } else if state.param_move.is_some() {
+        "Klick auf Schaltfläche oder y: Verschieben   n/Esc: Abbrechen"
+    } else if state.picker.is_some() {
+        "Tippen: Suchen   ↑/↓: Auswählen   ←/→: Erklärung   Enter: Weiter   Esc: Abbrechen"
     } else {
         match state.focus {
             Focus::Models => MODELS_HINTS,
@@ -89,8 +104,9 @@ pub(in crate::tui) fn draw_main_view(
             Focus::UnloadButton => {
                 "Enter/Klick: Entladen   ←: Laden/Wechseln   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
             }
-            Focus::LlamaParams | Focus::OpencodeParams => {
-                "↑/↓/Maus: Parameter   Enter/Klick: Bearbeiten   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
+            Focus::LlamaParams => LLAMA_HINTS,
+            Focus::OpencodeParams => {
+                "↑/↓/Maus: Parameter   Enter: Bearbeiten   n: Neu   Entf: Entfernen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
             }
         }
     };
@@ -103,10 +119,14 @@ pub(in crate::tui) fn draw_main_view(
         draw_delete_popup(frame, area, plan, state.mode);
     } else if let Some(dialog) = &state.confirm {
         draw_confirm_popup(frame, area, dialog);
-    } else if let Some(edit) = &state.edit {
+    } else if let Some(edit) = &mut state.edit {
         draw_config_edit_popup(frame, area, edit, state.mode);
     } else if let Some(confirm) = &state.config_confirm {
         draw_config_confirm_popup(frame, area, confirm, state);
+    } else if let Some(request) = &state.param_move {
+        draw_move_popup(frame, area, request, state);
+    } else {
+        draw_param_picker(frame, area, state);
     }
 }
 

@@ -86,7 +86,7 @@ fn unescape(segment: &str) -> String {
 
 /// Pointer der Modelleinträge unterhalb von `/providers/*/models/<ID>` und
 /// `/provider/*/models/<ID>`.
-fn model_pointers(content: &str, model_id: &str) -> Result<Vec<String>, String> {
+pub(crate) fn model_pointers(content: &str, model_id: &str) -> Result<Vec<String>, String> {
     let entries = opencode::list_entries(content, JSON_LABEL).map_err(|e| e.to_string())?;
     let mut pointers: Vec<String> = Vec::new();
     for entry in entries {

@@ -1,0 +1,26 @@
+----- common params -----
+
+-c,    --ctx-size N                     SIMULATION: how many tokens fit into the context of a
+                                        request
+-ngl,  --n-gpu-layers N                 SIMULATION: how many model layers go to the graphics card
+-ctk,  --cache-type-k TYPE              SIMULATION: precision of the first half of the context cache
+                                        allowed values: f16, q8_0, q4_0
+-ctv,  --cache-type-v TYPE              SIMULATION: precision of the second half of the context
+                                        cache
+                                        allowed values: f16, q8_0, q4_0
+-fa,   --flash-attn [on|off|auto]       SIMULATION: faster attention that also needs less memory
+-t,    --threads N                      SIMULATION: CPU threads for the part outside the graphics
+                                        card
+
+----- sampling params -----
+
+--temp, --temperature N                 SIMULATION: higher values make answers more varied
+--top-k N                               SIMULATION: only consider the N most likely tokens
+--top-p N                               SIMULATION: only consider the most likely tokens up to this
+                                        total probability
+--seed N                                SIMULATION: fixed number for repeatable answers
+
+----- server params -----
+
+--jinja, --no-jinja                     SIMULATION: use the chat template of the model
+--reasoning-budget N                    SIMULATION: limit for the thinking part of an answer

@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// Meldet Klicks, Ziehen und Mausrad, anders als `EnableMouseCapture` aber nicht
+/// jede Mausbewegung: Die braucht hier nichts, und über SSH kostet sie Zeit.
+pub(in crate::tui) struct EnableMouse;
+
+impl ratatui::crossterm::Command for EnableMouse {
+    fn write_ansi(&self, f: &mut impl fmt::Write) -> fmt::Result {
+        f.write_str("\x1b[?1000h\x1b[?1002h\x1b[?1015h\x1b[?1006h")
+    }
+}
+
 /// Schaltet die Mauserfassung ein und beim Verwerfen wieder aus – auch wenn ein
 /// Panic den Stapel abbaut. Der Panic-Hook von `ratatui` setzt nur Rohmodus und
 /// Alternativbildschirm zurück; die Maus bliebe sonst erfasst.
@@ -11,7 +21,7 @@ pub(in crate::tui) struct MouseCapture<W: io::Write> {
 
 impl<W: io::Write> MouseCapture<W> {
     pub(in crate::tui) fn enable(mut out: W) -> io::Result<Self> {
-        ratatui::crossterm::execute!(out, EnableMouseCapture)?;
+        ratatui::crossterm::execute!(out, EnableMouse)?;
         Ok(Self { out })
     }
 }

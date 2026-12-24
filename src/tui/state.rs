@@ -30,6 +30,9 @@ pub(in crate::tui) struct TuiState {
     pub(in crate::tui) llama_table_state: TableState,
     pub(in crate::tui) opencode_selected: usize,
     pub(in crate::tui) opencode_table_state: TableState,
+    /// Auswahl eines neuen Parameters; bleibt hinter der Werteingabe offen.
+    pub(in crate::tui) picker: Option<ParamPicker>,
+    pub(in crate::tui) param_move: Option<ParamMove>,
     pub(in crate::tui) edit: Option<ConfigEditDialog>,
     pub(in crate::tui) config_confirm: Option<ConfigEditDialog>,
     pub(in crate::tui) telemetry: Option<TelemetrySnapshot>,
@@ -74,6 +77,8 @@ impl TuiState {
             llama_table_state: TableState::new(),
             opencode_selected: 0,
             opencode_table_state: TableState::new(),
+            picker: None,
+            param_move: None,
             edit: None,
             config_confirm: None,
             telemetry: None,
@@ -152,10 +157,22 @@ impl TuiState {
         self.active_operation.is_some() || self.deleting.is_some()
     }
 
+    /// Ein Dialog wartet auf die Parameterliste.
+    pub(in crate::tui) fn awaits_llama_options(&self) -> bool {
+        self.picker.as_ref().is_some_and(|picker| picker.loading)
+            || self.edit.as_ref().is_some_and(|edit| edit.help.is_empty())
+            || self
+                .param_move
+                .as_ref()
+                .is_some_and(|request| request.loading)
+    }
+
     /// Ein Dialog ist offen; die Ansicht dahinter reagiert dann nicht.
     pub(in crate::tui) fn dialog_open(&self) -> bool {
         self.confirm.is_some()
             || self.delete_confirm.is_some()
+            || self.picker.is_some()
+            || self.param_move.is_some()
             || self.edit.is_some()
             || self.config_confirm.is_some()
     }

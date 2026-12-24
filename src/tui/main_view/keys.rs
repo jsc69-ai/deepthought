@@ -14,6 +14,12 @@ impl TuiState {
             return self.handle_config_confirm_key(&key, ctrl_c);
         }
 
+        if self.param_move.is_some() {
+            return self.handle_move_key(&key, ctrl_c);
+        }
+        if self.picker.is_some() {
+            return self.handle_picker_key(&key, ctrl_c);
+        }
         if self.confirm.is_some() {
             return self.handle_confirm_key(&key, ctrl_c);
         }
@@ -27,6 +33,10 @@ impl TuiState {
             KeyCode::Char('t' | 'T') => {
                 self.open_telemetry();
                 UiAction::TelemetryRefresh
+            }
+            // In den Parameterlisten entfernt Entf den Parameter, nicht das Modell.
+            KeyCode::Delete if matches!(self.focus, Focus::LlamaParams | Focus::OpencodeParams) => {
+                self.handle_focus_key(key)
             }
             KeyCode::Char('x' | 'X') | KeyCode::Delete => {
                 self.request_delete();

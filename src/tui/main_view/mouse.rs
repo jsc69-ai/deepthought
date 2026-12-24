@@ -12,6 +12,10 @@ impl TuiState {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.handle_mouse_click(mouse.column, mouse.row, area)
             }
+            MouseEventKind::Drag(MouseButton::Left) if self.picker.is_some() => {
+                self.handle_picker_drag(mouse.row, area);
+                UiAction::None
+            }
             MouseEventKind::Drag(MouseButton::Left) => self.handle_scrollbar_drag(mouse.row, area),
             MouseEventKind::ScrollUp => self.handle_mouse_scroll(mouse.column, mouse.row, area, -1),
             MouseEventKind::ScrollDown => {
@@ -38,6 +42,12 @@ impl TuiState {
         if self.config_confirm.is_some() {
             return self.handle_config_confirm_click(column, row, area);
         }
+        if self.param_move.is_some() {
+            return self.handle_move_click(column, row, area);
+        }
+        if self.picker.is_some() {
+            return self.handle_picker_click(column, row, area);
+        }
         if self.confirm.is_some() {
             return self.handle_confirm_click(column, row, area);
         }
@@ -57,9 +67,14 @@ impl TuiState {
         } else if rect_contains(layout.models_area, column, row) {
             self.handle_model_click(layout.models_area, column, row);
         } else if rect_contains(layout.llama_area, column, row) {
-            self.handle_param_click(Focus::LlamaParams, layout.llama_area, column, row);
+            return self.handle_param_click(Focus::LlamaParams, layout.llama_area, column, row);
         } else if rect_contains(layout.opencode_area, column, row) {
-            self.handle_param_click(Focus::OpencodeParams, layout.opencode_area, column, row);
+            return self.handle_param_click(
+                Focus::OpencodeParams,
+                layout.opencode_area,
+                column,
+                row,
+            );
         }
         UiAction::None
     }
@@ -85,6 +100,14 @@ impl TuiState {
         area: Rect,
         delta: isize,
     ) -> UiAction {
+        if self.picker.is_some() && self.edit.is_none() && self.config_confirm.is_none() {
+            self.handle_picker_scroll(column, row, area, delta);
+            return UiAction::None;
+        }
+        if let Some(edit) = &mut self.edit {
+            edit.help_scroll = edit.help_scroll.saturating_add_signed(delta as i16 * 3);
+            return UiAction::None;
+        }
         if self.telemetry_open() || self.dialog_open() {
             return UiAction::None;
         }

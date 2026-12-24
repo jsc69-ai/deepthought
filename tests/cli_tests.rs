@@ -649,7 +649,7 @@ fn config_command_shows_sources_and_paths_without_api_key() {
     write_private_config(
         &config_path,
         &format!(
-            "api_key = \"{TEST_KEY}\"\nmodels_dir = \"modelle\"\nopencode_jsonc = \"~/.config/opencode/opencode.jsonc\"\n"
+            "api_key = \"{TEST_KEY}\"\nmodels_dir = \"modelle\"\nopencode_jsonc = \"~/.config/opencode/opencode.jsonc\"\nllama_server = \"bin/llama-server\"\n"
         ),
     );
 
@@ -677,6 +677,10 @@ fn config_command_shows_sources_and_paths_without_api_key() {
     assert!(out.contains(&format!(
         "opencode.jsonc: {}",
         directory.path().join(".config/opencode/opencode.jsonc").display()
+    )));
+    assert!(out.contains(&format!(
+        "llama_server: {}",
+        directory.path().join("bin/llama-server").display()
     )));
     assert!(!out.contains(TEST_KEY));
 }

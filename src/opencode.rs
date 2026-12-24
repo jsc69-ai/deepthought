@@ -214,6 +214,20 @@ pub fn pointer_targets_sensitive(pointer: &str, label: &str) -> Result<bool, Fil
     Ok(segments.iter().any(|segment| is_sensitive_key(segment)))
 }
 
+/// Prüft, ob eine JSON-Eingabe sensible Felder enthält.
+pub fn value_contains_sensitive(raw: &str) -> bool {
+    fn contains(value: &Value) -> bool {
+        match value {
+            Value::Object(fields) => fields
+                .iter()
+                .any(|(key, value)| is_sensitive_key(key) || contains(value)),
+            Value::Array(values) => values.iter().any(contains),
+            _ => false,
+        }
+    }
+    serde_json::from_str(raw).is_ok_and(|value| contains(&value))
+}
+
 fn parse_index(segment: &str) -> Option<usize> {
     if segment.is_empty() || !segment.chars().all(|character| character.is_ascii_digit()) {
         return None;

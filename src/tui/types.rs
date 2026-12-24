@@ -1,6 +1,7 @@
 //! Gemeinsame UI-Typen (Hinweise, Fokus, Aktionen, Worker-Ereignisse).
 
 use super::*;
+use crate::params::ParamSpec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tui) enum NoticeKind {
@@ -77,6 +78,8 @@ pub(in crate::tui) enum UiAction {
     TelemetryRefresh,
     StartOperation(OperationKind, String),
     SaveConfig(ConfigEditDialog),
+    LoadLlamaOptions,
+    MoveParam(ParamMove),
     StartDownload(DownloadPlan),
     StartDelete(crate::remove::RemovalPlan),
     HfSearch {
@@ -129,6 +132,7 @@ pub(in crate::tui) enum WorkerEvent {
         seq: u64,
         needs: ModelNeeds,
     },
+    LlamaOptions(Result<Vec<ParamSpec>, String>),
     HfRepo {
         seq: u64,
         result: Result<RepoFiles, String>,

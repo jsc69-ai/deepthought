@@ -551,6 +551,22 @@ der Abbruch bei hängender Verbindung.
 Der Nutzer hat den Stand am 24.12.2026 getestet und freigegeben. Am Router auf
 DeepThought (Build 12977) wurde dieser Stand noch nicht geprüft.
 
+### Parameter hinzufügen und entfernen (24.12.2026)
+
+- `n` oder `[ + Neu ]` öffnet die Auswahl mit Suche und Erklärung für llama und
+  OpenCode, `Entf` entfernt den ausgewählten Parameter nach Bestätigung.
+- Der Dialog „Eintrag bearbeiten“ zeigt dieselbe Erklärung.
+- `v` verschiebt einen llama-Parameter zwischen `[*]` und dem Modell.
+- Maus: Klicks werden im Simulationsmodus nach 2 bis 17 ms gezeichnet, auch
+  direkt nach schnellem Drehen am Mausrad. Über SSH ist das nicht gemessen.
+- Automatisiert geprüft (`src/params/`, `src/tui/config/tests.rs`) und im
+  Simulationsmodus bei 60×22, 80×24 und 120×36 Zeichen angesehen.
+- Gelesen wurde die echte Liste von llama.cpp Build 13171. Die Ausgabe von Build
+  12977 auf DeepThought ist noch nicht geprüft; dort muss `llama_server` in der
+  Konfigurationsdatei stehen.
+
+Der Nutzer hat den Stand am 24.12.2026 getestet und freigegeben.
+
 ### Simulationsmodus (`--simulation`, ohne Router und Konfiguration)
 
 Automatisiert geprüft (`src/simulation/tests.rs`, `src/tui/simulation/tests.rs`,

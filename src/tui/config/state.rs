@@ -52,6 +52,16 @@ impl ConfigEntry {
         }
     }
 
+    /// Mögliche Werte, soweit sie sich aus dem Typ ergeben.
+    pub(super) fn known_values(&self) -> Vec<String> {
+        match self {
+            ConfigEntry::Opencode(entry) if entry.kind == opencode::ScalarKind::Boolean => {
+                vec!["true".to_owned(), "false".to_owned()]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     pub(in crate::tui) fn initial_input(&self) -> String {
         self.raw_value().unwrap_or_default().to_owned()
     }
@@ -270,6 +280,28 @@ impl TuiState {
         }
     }
 
+    /// Wählt den Eintrag in seiner Liste aus, sofern er dort steht.
+    pub(super) fn select_entry(&mut self, entry: &ConfigEntry) {
+        let (index, llama) = match entry {
+            ConfigEntry::Models(entry) => {
+                let same = |other: &models_ini::Entry| {
+                    other.section == entry.section && other.key == entry.key
+                };
+                (self.llama_entries().iter().position(same), true)
+            }
+            ConfigEntry::Opencode(entry) => {
+                let same = |other: &opencode::Entry| {
+                    other.pointer == entry.pointer
+                        || other.pointer.starts_with(&format!("{}/", entry.pointer))
+                };
+                (self.opencode_entries().iter().position(same), false)
+            }
+        };
+        if let Some(index) = index {
+            self.select_param_index(index, llama);
+        }
+    }
+
     pub(in crate::tui) fn reset_param_selections(&mut self) {
         self.llama_selected = 0;
         self.opencode_selected = 0;
@@ -277,6 +309,11 @@ impl TuiState {
     }
 
     pub(in crate::tui) fn handle_param_key(&mut self, key: KeyEvent, llama: bool) -> UiAction {
+        let pane = if llama {
+            Focus::LlamaParams
+        } else {
+            Focus::OpencodeParams
+        };
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.select_param_relative(-1, llama),
             KeyCode::Down | KeyCode::Char('j') => self.select_param_relative(1, llama),
@@ -291,13 +328,10 @@ impl TuiState {
                 };
                 self.select_param_index(len.saturating_sub(1), llama);
             }
-            KeyCode::Enter | KeyCode::Char('e' | 'E') => {
-                self.open_param_edit(if llama {
-                    Focus::LlamaParams
-                } else {
-                    Focus::OpencodeParams
-                });
-            }
+            KeyCode::Enter | KeyCode::Char('e' | 'E') => return self.open_param_edit(pane),
+            KeyCode::Char('n' | 'N') => return self.open_param_picker(pane),
+            KeyCode::Char('v' | 'V') if llama => return self.request_param_move(),
+            KeyCode::Delete => self.request_param_removal(pane),
             _ => {}
         }
         UiAction::None
@@ -354,7 +388,7 @@ impl TuiState {
         pane_area: Rect,
         column: u16,
         row: u16,
-    ) {
+    ) -> UiAction {
         let llama = pane == Focus::LlamaParams;
         let (len, offset, selected) = if llama {
             (
@@ -369,14 +403,21 @@ impl TuiState {
                 self.opencode_selected,
             )
         };
+        let add = add_button_rect(pane_area, &param_panel_title(pane, len));
+        if add.is_some_and(|rect| rect_contains(rect, column, row)) {
+            return self.open_param_picker(pane);
+        }
         let clicked = table_row_at(pane_area, offset, column, row).filter(|index| *index < len);
         match clicked {
-            Some(index) if self.focus == pane && selected == index => self.open_param_edit(pane),
+            Some(index) if self.focus == pane && selected == index => {
+                return self.open_param_edit(pane);
+            }
             Some(index) => {
                 self.focus = pane;
                 self.select_param_index(index, llama);
             }
             None => self.focus = pane,
         }
+        UiAction::None
     }
 }

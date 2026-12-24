@@ -123,6 +123,7 @@ where
         telemetry_interval: Duration::from_secs(1),
         models_ini: config.models_ini_path(),
         opencode_jsonc: config.opencode_jsonc.clone(),
+        llama_server: config.llama_server.clone(),
         models_dir: config.models_dir.clone(),
         opencode_provider: config.opencode_provider_name(),
         hf_token: config.hf_token.clone(),

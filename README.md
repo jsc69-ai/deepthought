@@ -199,15 +199,18 @@ url = "http://192.168.178.42:8080"  # Adresse des Routers (dies ist der Standard
 api_key = "..."                     # niemals in Git einchecken
 models_dir = "/pfad/zu/modellen"    # enthält models.ini; Zielort für TUI-Downloads
 opencode_jsonc = "/pfad/zu/opencode.jsonc"
+llama_server = "/pfad/zu/llama-server"  # optional; Programm für die Parameterliste der TUI
 opencode_provider = "DeepThought"  # optional; Provider-Schlüssel in opencode.jsonc (Standard: DeepThought)
 hf_token = "..."                    # optional, nur für HuggingFace (gated/privat)
 ```
 
 Alle Felder sind optional; unbekannte Felder und falsche Typen werden
 abgelehnt. `models_ini` wird automatisch als `<models_dir>/models.ini` ermittelt.
-Pfade für `models_dir` und `opencode_jsonc` können absolut, relativ zur Konfigurationsdatei
+Pfade für `models_dir`, `opencode_jsonc` und `llama_server` können absolut, relativ zur Konfigurationsdatei
 oder mit führendem `~/` (gegen `HOME` aufgelöst) angegeben werden. `--models-dir` überschreibt
-`models_dir` und löst einen relativen Pfad gegen das aktuelle Arbeitsverzeichnis auf. Eine fehlende
+`models_dir` und löst einen relativen Pfad gegen das aktuelle Arbeitsverzeichnis auf. Aus
+`llama_server` liest die TUI mit `--help` die möglichen llama-Parameter; ohne
+Angabe sucht sie `llama-server` im `PATH`. Eine fehlende
 Standarddatei ist kein Fehler; eine ausdrücklich mit `--config` angegebene
 fehlende oder ungültige Datei führt zu Exitcode `2`. `--url` überschreibt `url`;
 die Adresse darf keine Zugangsdaten enthalten, weil sie angezeigt wird. Fehlermeldungen geben
@@ -225,7 +228,7 @@ angezeigt.
 
 Gibt die geladene Konfigurationsdatei, die Adresse des Routers, die Quelle des API-Keys (ohne dessen
 Wert), die aufgelösten Pfade zu `models_dir` und `models.ini` (automatisch aus
-`models_dir`), und `opencode_jsonc` (bei `--models-dir` mit Überschreibhinweis)
+`models_dir`), und `opencode_jsonc` (bei `--models-dir` mit Überschreibhinweis), `llama_server`
 sowie den gesetzten Zustand von `hf_token` ohne Wert aus. Das Kommando benötigt
 keinen API-Key und sendet keine HTTP-Anfrage; ohne Konfigurationsdatei meldet
 es die Felder als nicht konfiguriert.
@@ -442,6 +445,8 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   Mausrad scrollt in Modell- und Parameterlisten. Die Schaltflächen in
   Bestätigungs- und Bearbeitungsdialogen sind ebenfalls anklickbar. Die
   Maussteuerung wird beim Beenden oder bei einem Fehler wieder deaktiviert.
+  In der Parameterauswahl springt ein Klick auf den Scrollbar an die Stelle,
+  Ziehen und Mausrad (drei Zeilen je Stufe) blättern.
 - Reicht die Höhe einer Auflistung (Modelle, llama-Parameter,
   OpenCode-Parameter) nicht für alle Einträge, erscheint rechts ein
   Scrollbar mit aktuellem Ausschnitt; passt alles hinein, bleibt er
@@ -513,11 +518,38 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   angezeigt.
 - In einer Parameterliste bewegen `↑`/`↓`, `j`/`k`, `Seite auf`/`Seite ab`,
   `Pos1`/`Ende` die Auswahl; `Enter` oder `e` bearbeitet einen nicht sensiblen
-  Eintrag. Nach `Enter` im Eingabedialog folgt eine Bestätigung; erst `y`/`Enter`
+  Eintrag. Der Dialog zeigt darunter die Erklärung des Parameters; `←`/`→` oder
+  das Mausrad blättern in langen Texten, bekannte Werte sind mit `↑`/`↓`
+  wählbar. Nach `Enter` im Eingabedialog folgt eine Bestätigung; erst `y`/`Enter`
   schreibt die Datei. Vor dem Schreiben wird der Dateiinhalt erneut gelesen:
   wurde die Datei extern geändert, wird nichts geschrieben. Das Schreiben ist
   atomar und erhält Kommentare, Format und Dateirechte. Sensible Werte werden
   in der TUI nicht bearbeitet; dafür das CLI mit `--stdin` verwenden.
+- `n` oder ein Klick auf `[ + Neu ]` in einer Parameterliste öffnet die Auswahl
+  für neue Parameter: links die möglichen Parameter (häufige zuerst, `✓` = schon
+  gesetzt, `[*]` = gilt über die globale Sektion), rechts die Erklärung, bei
+  schmalen Terminals darunter. Tippen sucht in Namen und Erklärungen, `↑`/`↓`,
+  `Bild auf`/`Bild ab`, `Pos1`/`Ende` wählen aus, `←`/`→` blättern in langen
+  Erklärungen. `Tab` wechselt bei llama zwischen diesem Modell und allen
+  Modellen (`[*]`). `Enter` geht zur Werteingabe; bekannte Werte sind dort mit
+  `↑`/`↓` wählbar. Ist der Parameter schon gesetzt, wird er bearbeitet. Danach
+  folgt dieselbe Bestätigung wie beim Bearbeiten.
+- Die llama-Parameter samt englischem Originaltext stammen aus
+  `llama-server --help` des Programms aus `llama_server` und passen damit zur
+  installierten Version. Optionen, die der Router selbst setzt oder die nicht je
+  Modell gelten (etwa Port und API-Key), fehlen. Die Felder für OpenCode folgen
+  dessen Schema (`provider` oder `providers`, je nach Datei) mit eigenen kurzen
+  Erklärungen. Einen Namen, der nicht in der Liste steht, bietet die Suche mit
+  einer Warnung zum Eintragen an.
+- `v` verschiebt in der llama-Liste den ausgewählten Parameter zwischen `[*]`
+  (alle Modelle) und dem ausgewählten Modell, nach Bestätigung mit `y` oder
+  Klick. Der Dialog nennt die Folgen für andere Modelle und einen Wert, der am
+  Ziel ersetzt wird, auch in anderer Schreibweise (`temp`/`temperature`).
+  Dateiangaben wie `model` lassen sich nicht nach `[*]` verschieben, sensible
+  Werte gar nicht.
+- `Entf` entfernt in einer Parameterliste den ausgewählten Parameter nach
+  Bestätigung mit `y` oder Klick (nicht mit Enter). In `opencode.jsonc` bleibt
+  ein dadurch leeres Objekt stehen.
 
 - **HuggingFace-Download (`d`/`D`):** Öffnet eine eigene Ansicht nur in der
   TUI; es gibt bewusst keinen CLI-Downloadbefehl. `Esc`/`Strg+C` schließt die
@@ -644,11 +676,12 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | `src/config.rs` | Tool-Konfiguration (TOML), Standardpfad, Pfadauflösung (absolut, relativ, `~/`), `--models-dir`-Auflösung, `models_dir`/`hf_token`, Rechteprüfung und schlüsselgeschützte Fehlerausgaben |
 | `src/edit.rs` | Gemeinsame Helfer für Dateibearbeitung: sensibler Schlüsselabgleich, Lesen/Schreiben mit erhaltenen Dateirechten und atomarem Ersetzen, `stdin`-Wert |
 | `src/models_ini.rs` | Formatwahrendes INI-Lesen/-Bearbeiten gemäß llama.cpp `b12977` inklusive Sektionen, Kommentaren und Maskierung |
+| `src/params/` | Mögliche Parameter mit Erklärung: `llama` (liest `llama-server --help`), `opencode` (Felder nach dem Schema von OpenCode) |
 | `src/opencode.rs` | JSONC-Lesen/-Bearbeiten über den CST (`jsonc-parser`), JSON-Pointer, Typinterpretation und Maskierung sensibler Felder |
 | `src/cli/` | `args` (clap-Argumente), `runner` (Einstieg, Befehlsverteilung), `commands` (Router-Befehle und TUI-Start), `simulation` (Einstieg für `--simulation`), `files` (`models`/`opencode`), `report` (Ausgaben, Statusformatierung), `apikey` (API-Key-Quellen) und Exitcodes |
 | `src/simulation/` | Simulationsmodus: `mode` (`RunMode`), `router` (simulierter Router), `sandbox` (Beispieldateien), `models` (gemeinsame Modelldaten) |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
-| `src/tui/` | `ratatui`-Oberfläche, nach Funktionen gegliedert: `main_view/` (Modellliste, Aktionen, Modellwechsel, Maus und Scrollbalken), `config/` (Parameter anzeigen und bearbeiten), `delete/`, `download/`, `telemetry/`, `simulation/` (alle Abweichungen mit `--simulation`); gemeinsam `screen` (Trait `Screen`, Verteilung von Tasten, Maus und Zeichnen), `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
+| `src/tui/` | `ratatui`-Oberfläche, nach Funktionen gegliedert: `main_view/` (Modellliste, Aktionen, Modellwechsel, Maus und Scrollbalken), `config/` (Parameter anzeigen, hinzufügen, bearbeiten und entfernen), `delete/`, `download/`, `telemetry/`, `simulation/` (alle Abweichungen mit `--simulation`); gemeinsam `screen` (Trait `Screen`, Verteilung von Tasten, Maus und Zeichnen), `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
 | `src/hf/` | `http` (Token-Hostschutz, Redirects), `types`, `client` (Suche, Dateilisten, GGUF-Metadaten), `repo` (Parsing, Shard-Gruppierung), `gguf` (Kopfparser), `fit` (Einschätzung und Ranking für diesen Rechner), `plan` (Validierung), `download` (Range-Resume, SHA256), `register` (formatwahrende Registrierung) |
 | `src/telemetry/` | Lesende Telemetrie: `model` (Datentypen), `collector` (Momentaufnahme), `parse` (Prometheus/Slots), `host` (`/proc`, `nvidia-smi`), `format` (Text mit Balken/ANSI für das CLI); die TUI rendert dieselbe Momentaufnahme als Dashboard |
 | `src/main.rs` | Dünner Einstieg |
@@ -659,7 +692,7 @@ TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik
 
 ### Modell löschen (TUI)
 
-Im Hauptfenster löscht `x` oder `Entf` (oder die Schaltfläche „Löschen (x)“) das
+Im Hauptfenster löscht `x` oder `Entf` (in den Parameterlisten nur `x`; oder die Schaltfläche „Löschen (x)“) das
 ausgewählte Modell nach Bestätigung mit `y` oder Klick (bewusst nicht mit Enter): Sektion in `models.ini`, Einträge in
 `opencode.jsonc` (`/providers/*/models/<ID>` bzw. `/provider/*/models/<ID>`) und
 die Dateien im Ordner `<models_dir>/<ID>/`. Geladene oder ladende Modelle werden
@@ -676,8 +709,8 @@ ein absoluter Pfad löst das auf. Dateien außerhalb dieses Ordners (etwa lose i
 
 Ein Neustart des Routers ist nach Änderungen an `models.ini` nicht nötig. Die TUI
 lässt ihn die Datei mit `GET /models?reload=1` automatisch neu einlesen, und zwar
-nach einem erfolgreichen Download, nach dem bestätigten Speichern eines
-`models.ini`-Parameters und nach dem Löschen eines Modells. Das Ergebnis steht in
+nach einem erfolgreichen Download, nach dem bestätigten Speichern, Verschieben oder
+Entfernen eines `models.ini`-Parameters und nach dem Löschen eines Modells. Das Ergebnis steht in
 der Meldung und wird mit einer frischen Statusabfrage bestätigt.
 
 - Neue Modelle erscheinen, gelöschte verschwinden, geänderte Parameter gelten ab

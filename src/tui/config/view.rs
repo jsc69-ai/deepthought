@@ -46,6 +46,23 @@ pub(in crate::tui) fn draw_opencode_params(frame: &mut Frame, area: Rect, state:
     draw_param_panel(frame, area, state, Focus::OpencodeParams, rows);
 }
 
+pub(super) fn param_panel_title(pane: Focus, total: usize) -> String {
+    if pane == Focus::LlamaParams {
+        format!(" llama · models.ini ({total}) ")
+    } else {
+        format!(" OpenCode · opencode.jsonc ({total}) ")
+    }
+}
+
+const ADD_BUTTON: &str = "[ + Neu ]";
+
+/// Schaltfläche rechts im Rahmen; `None`, wenn neben dem Titel kein Platz ist.
+pub(in crate::tui) fn add_button_rect(area: Rect, title: &str) -> Option<Rect> {
+    let width = ADD_BUTTON.chars().count() as u16;
+    (area.width >= title.chars().count() as u16 + width + 4)
+        .then(|| Rect::new(area.right() - width - 2, area.y, width, 1))
+}
+
 /// Gemeinsamer Rahmen beider Parameterlisten: Hinweise oder Tabelle mit Scrollbalken.
 fn draw_param_panel(
     frame: &mut Frame,
@@ -55,11 +72,12 @@ fn draw_param_panel(
     rows: Vec<ParamRow>,
 ) {
     let llama = pane == Focus::LlamaParams;
-    let (name, file_label, file) = if llama {
-        ("llama", "models.ini", &state.config.models)
+    let file = if llama {
+        &state.config.models
     } else {
-        ("OpenCode", "opencode.jsonc", &state.config.opencode)
+        &state.config.opencode
     };
+    let file_label = file.kind.label();
     let focused = state.focus == pane;
     let border = if focused {
         theme::accent()
@@ -69,11 +87,10 @@ fn draw_param_panel(
         theme::border(false)
     };
     let total = rows.len();
+    let title = param_panel_title(pane, total);
+    let add_button = add_button_rect(area, &title).filter(|_| file.content.is_some());
     let block = panel_block()
-        .title(styled_line(
-            format!(" {name} · {file_label} ({total}) "),
-            theme::accent_bold(),
-        ))
+        .title(styled_line(title, theme::accent_bold()))
         .border_style(border);
 
     // OpenCode-Einträge gehören immer zu einem Modell; llama kennt auch `[*]`.
@@ -88,7 +105,7 @@ fn draw_param_panel(
         Some(("Kein Modell ausgewählt.".to_owned(), theme::muted()))
     } else if rows.is_empty() {
         Some((
-            "Keine Parameter für dieses Modell.".to_owned(),
+            "Keine Parameter für dieses Modell. n: neuer Parameter".to_owned(),
             theme::muted(),
         ))
     } else {
@@ -102,6 +119,7 @@ fn draw_param_panel(
                 .block(block),
             area,
         );
+        draw_add_button(frame, add_button);
         return;
     }
 
@@ -142,12 +160,19 @@ fn draw_param_panel(
     frame.render_stateful_widget(table, area, table_state);
     let offset = table_state.offset();
     draw_table_scrollbar(frame, area, total, offset);
+    draw_add_button(frame, add_button);
+}
+
+fn draw_add_button(frame: &mut Frame, rect: Option<Rect>) {
+    if let Some(rect) = rect {
+        frame.render_widget(styled_line(ADD_BUTTON, theme::chip()), rect);
+    }
 }
 
 pub(in crate::tui) fn draw_config_edit_popup(
     frame: &mut Frame,
     area: Rect,
-    dialog: &ConfigEditDialog,
+    dialog: &mut ConfigEditDialog,
     mode: RunMode,
 ) {
     let popup = edit_popup_area(area);
@@ -166,21 +191,59 @@ pub(in crate::tui) fn draw_config_edit_popup(
                 theme::accent_bold(),
             ),
         ]),
-        Line::from(""),
     ];
     if let Some(error) = &dialog.error {
         content.push(styled_line(sanitize_cell(error), theme::error_bold()));
-    } else {
-        content.push(Line::from(""));
+    } else if !dialog.choices.is_empty() {
+        let mut line = Line::from(Span::styled("↑/↓: ", theme::accent_bold()));
+        for choice in &dialog.choices {
+            let style = if *choice == dialog.input {
+                theme::highlight()
+            } else {
+                theme::muted()
+            };
+            line.push_span(Span::styled(format!(" {} ", sanitize_cell(choice)), style));
+        }
+        content.push(line);
+    } else if !dialog.hint.is_empty() {
+        content.push(styled_line(
+            format!("Erwartet: {}", sanitize_cell(&dialog.hint)),
+            theme::muted(),
+        ));
     }
+    let inner = popup_inner(popup);
+    let used: usize = content
+        .iter()
+        .map(|line| estimate_wrapped_lines(&line.to_string(), usize::from(inner.width)))
+        .sum();
+    // Die letzte Zeile gehört den Schaltflächen.
+    let [_, help_area, _] = Layout::vertical([
+        Constraint::Length(used as u16),
+        Constraint::Fill(1),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
     draw_dialog_popup(
         frame,
         popup,
-        &mode.title("Eintrag bearbeiten"),
+        &mode.title(match dialog.change {
+            ConfigChange::Add => "Neuer Parameter",
+            ConfigChange::Edit | ConfigChange::Remove => "Eintrag bearbeiten",
+        }),
         content,
         EDIT_CONFIRM_LABEL,
         EDIT_CANCEL_LABEL,
     );
+    // Rahmen und mindestens eine Textzeile.
+    if help_area.height >= 3 {
+        let lines = if dialog.help.is_empty() {
+            vec![styled_line("Erklärung wird gelesen …", theme::muted())]
+        } else {
+            let text = dialog.help.iter();
+            text.map(|text| Line::from(sanitize_cell(text))).collect()
+        };
+        draw_help_box(frame, help_area, lines, &mut dialog.help_scroll);
+    }
 }
 
 pub(in crate::tui) fn draw_config_confirm_popup(
@@ -190,7 +253,10 @@ pub(in crate::tui) fn draw_config_confirm_popup(
     state: &TuiState,
 ) {
     let popup = config_confirm_popup_area(area);
-    let new_value = if dialog.input.is_empty() {
+    let remove = dialog.change == ConfigChange::Remove;
+    let new_value = if remove {
+        "(entfernt)".to_owned()
+    } else if dialog.input.is_empty() {
         "(leer)".to_owned()
     } else {
         sanitize_cell(&dialog.input)
@@ -202,30 +268,49 @@ pub(in crate::tui) fn draw_config_confirm_popup(
             sanitize_cell(&dialog.entry.label()),
             theme::bold(),
         ),
-        Line::from(format!("Bisher: {}", dialog.entry.display_value())),
+        Line::from(match dialog.change {
+            ConfigChange::Add => "Bisher: nicht gesetzt".to_owned(),
+            _ => format!("Bisher: {}", dialog.entry.display_value()),
+        }),
         labeled_line("Neu: ", new_value, theme::accent_bold()),
         Line::from(""),
         Line::from(
             "Schreiben? Die Datei wird atomar ersetzt; Kommentare und Rechte bleiben erhalten.",
         ),
     ];
+    if remove && matches!(&dialog.entry, ConfigEntry::Models(entry) if entry.key == "model") {
+        content.push(styled_line(
+            "Achtung: Ohne diesen Eintrag startet das Modell nicht.",
+            theme::error(),
+        ));
+    }
+    if matches!(&dialog.entry, ConfigEntry::Models(entry) if entry.section == "*") {
+        content.push(styled_line(
+            "[*] gilt für alle Modelle ohne eigenen Wert.",
+            theme::warning(),
+        ));
+    }
     if let Some(warning) = state.unload_warning(dialog) {
         content.push(styled_line(sanitize_cell(&warning), theme::warning()));
     }
     draw_dialog_popup(
         frame,
         popup,
-        &state.mode.title("Bestätigung"),
+        &state.mode.title(if remove {
+            "Parameter entfernen"
+        } else {
+            "Bestätigung"
+        }),
         content,
-        CONFIG_CONFIRM_LABEL,
+        dialog.confirm_label(),
         CONFIG_CONFIRM_CANCEL_LABEL,
     );
 }
 
 pub(in crate::tui) fn edit_popup_area(area: Rect) -> Rect {
-    popup_area(area, 11)
+    popup_area(area_above_footer(area), 18)
 }
 
 pub(in crate::tui) fn config_confirm_popup_area(area: Rect) -> Rect {
-    popup_area(area, 12)
+    popup_area(area, 13)
 }

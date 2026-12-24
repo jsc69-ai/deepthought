@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::hf::RemoteFile;
+use crate::params::{ParamSpec, parse_llama_help};
 
 mod transfer;
 
@@ -85,6 +86,14 @@ impl RunMode {
             Self::Simulation => {
                 "SIMULATION: Neueinlesen der Modellliste nur simuliert; der Bestand bleibt gleich."
             }
+        }
+    }
+
+    /// Beispielliste statt der Ausgabe eines echten `llama-server`.
+    pub(super) fn sample_llama_options(self) -> Option<Vec<ParamSpec>> {
+        match self {
+            Self::Live => None,
+            Self::Simulation => Some(parse_llama_help(include_str!("llama_help.txt"))),
         }
     }
 

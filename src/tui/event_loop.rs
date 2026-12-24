@@ -20,6 +20,7 @@ where
 
     let (mut runtime, receiver) = Runtime::new(backend, options);
     runtime.refresh(&mut state);
+    let mut held: Option<Event> = None;
 
     loop {
         while let Ok(event) = receiver.try_recv() {
@@ -36,26 +37,58 @@ where
             .draw(|frame| draw(frame, &mut state, &runtime.options.router_url))
             .map_err(|error| format!("Zeichnen fehlgeschlagen: {error}"))?;
 
-        let has_event = event::poll(runtime.poll_timeout(&state))
-            .map_err(|error| format!("Terminalereignis fehlgeschlagen: {error}"))?;
-        if !has_event {
-            continue;
+        if held.is_none() {
+            held = next_event(runtime.poll_timeout(&state))?;
         }
-        let terminal_event =
-            event::read().map_err(|error| format!("Terminalereignis fehlgeschlagen: {error}"))?;
-        let action = match terminal_event {
-            Event::Key(key) => state.handle_key(key),
-            Event::Mouse(mouse) => state.handle_mouse(mouse),
-            _ => continue,
-        };
-
-        if action == UiAction::Quit {
-            break;
+        // Wartende Eingaben gemeinsam abarbeiten: Ein Bild je Eingabe käme bei
+        // schnellem Drehen am Mausrad nicht hinterher.
+        for _ in 0..MAX_EVENTS_PER_FRAME {
+            let Some(terminal_event) = held.take() else {
+                break;
+            };
+            let action = match terminal_event {
+                Event::Key(key) => state.handle_key(key),
+                Event::Mouse(mouse) => state.handle_mouse(mouse),
+                _ => UiAction::None,
+            };
+            if action == UiAction::Quit {
+                return Ok(());
+            }
+            runtime.perform(&mut state, action);
+            held = next_event(Duration::ZERO)?;
+            if held.as_ref().is_some_and(needs_current_frame) {
+                break;
+            }
         }
-        runtime.perform(&mut state, action);
     }
+}
 
-    Ok(())
+const MAX_EVENTS_PER_FRAME: usize = 64;
+
+/// Nächste Eingabe innerhalb von `timeout`; bloße Mausbewegungen zählen nicht.
+fn next_event(timeout: Duration) -> Result<Option<Event>, String> {
+    let failed = |error: io::Error| format!("Terminalereignis fehlgeschlagen: {error}");
+    let deadline = Instant::now() + timeout;
+    while event::poll(deadline.saturating_duration_since(Instant::now())).map_err(failed)? {
+        let event = event::read().map_err(failed)?;
+        if !is_mouse_move(&event) {
+            return Ok(Some(event));
+        }
+    }
+    Ok(None)
+}
+
+fn is_mouse_move(event: &Event) -> bool {
+    matches!(event, Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved)
+}
+
+/// Klicks treffen das, was zu sehen ist; davor muss das Bild also stimmen.
+fn needs_current_frame(event: &Event) -> bool {
+    match event {
+        Event::Mouse(mouse) => matches!(mouse.kind, MouseEventKind::Down(_)),
+        Event::Resize(..) => true,
+        _ => false,
+    }
 }
 
 /// Alles, was zum Starten von Workern gebraucht wird, samt Zeitplan der
@@ -122,7 +155,9 @@ where
 
     /// Wie lange höchstens auf eine Eingabe gewartet wird.
     fn poll_timeout(&self, state: &TuiState) -> Duration {
-        if state.input_blocked()
+        if state.awaits_llama_options() {
+            FAST_POLL_INTERVAL
+        } else if state.input_blocked()
             || state.refreshing
             || state.telemetry_refreshing
             || state.download_worker_active()
@@ -183,6 +218,14 @@ where
             }
             UiAction::TelemetryRefresh => self.refresh_telemetry(state),
             UiAction::StartOperation(kind, target) => self.start_operation(state, kind, target),
+            UiAction::LoadLlamaOptions => {
+                let program = self.options.llama_server.clone();
+                let sender = self.sender.clone();
+                if let Err(message) = spawn_llama_options(sender, program, self.options.mode) {
+                    state.apply_llama_options(Err(message));
+                }
+            }
+            UiAction::MoveParam(request) => state.save_param_move(&request),
             UiAction::SaveConfig(edit) => state.save_config_edit(edit),
             UiAction::StartDelete(plan) => self.start_delete(state, plan),
             UiAction::StartDownload(plan) => self.start_download(state, plan),
@@ -350,6 +393,25 @@ mod tests {
                 .expect("Ergebnis des Neueinlesens");
             state.handle_worker_event(event);
         }
+    }
+
+    #[test]
+    fn only_clicks_and_resizing_wait_for_a_new_frame() {
+        let event = |kind| Event::Mouse(mouse(kind, 1, 1));
+        assert!(needs_current_frame(&event(MouseEventKind::Down(
+            MouseButton::Left
+        ))));
+        assert!(needs_current_frame(&Event::Resize(80, 24)));
+        for kind in [
+            MouseEventKind::ScrollDown,
+            MouseEventKind::Drag(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            assert!(!needs_current_frame(&event(kind)));
+            assert!(!is_mouse_move(&event(kind)));
+        }
+        assert!(!needs_current_frame(&Event::Key(key(KeyCode::Down))));
+        assert!(is_mouse_move(&event(MouseEventKind::Moved)));
     }
 
     #[test]

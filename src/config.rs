@@ -27,6 +27,8 @@ pub struct Config {
     pub models_dir: Option<PathBuf>,
     /// Aufgelöster Pfad zur `opencode.jsonc` (relativ zur Konfigurationsdatei).
     pub opencode_jsonc: Option<PathBuf>,
+    /// Programm `llama-server`; dessen `--help` liefert die Parameterliste.
+    pub llama_server: Option<PathBuf>,
     /// Provider-Schlüssel in `opencode.jsonc` für neue Modelle (Standard: `DeepThought`).
     pub opencode_provider: Option<String>,
     /// HuggingFace-Token für gated/private Repositories. Wird nie ausgegeben.
@@ -43,6 +45,7 @@ impl fmt::Debug for Config {
             .field("api_key", &api_key)
             .field("models_dir", &self.models_dir)
             .field("opencode_jsonc", &self.opencode_jsonc)
+            .field("llama_server", &self.llama_server)
             .field("opencode_provider", &self.opencode_provider)
             .field("hf_token", &hf_token)
             .finish()
@@ -171,6 +174,9 @@ fn parse_config(path: &Path, content: &str) -> Result<Config, String> {
                 config.opencode_jsonc =
                     Some(path_field(value, "opencode_jsonc", path, config_dir)?);
             }
+            "llama_server" => {
+                config.llama_server = Some(path_field(value, "llama_server", path, config_dir)?);
+            }
             "opencode_provider" => {
                 let value = string_field(value, "opencode_provider", path)?;
                 if value.trim().is_empty() || value.chars().any(char::is_control) {
@@ -197,7 +203,7 @@ fn parse_config(path: &Path, content: &str) -> Result<Config, String> {
             }
             _ => {
                 return Err(format!(
-                    "Konfigurationsdatei '{}': unbekanntes Feld; erlaubt sind url, api_key, models_dir, opencode_jsonc, opencode_provider und hf_token.",
+                    "Konfigurationsdatei '{}': unbekanntes Feld; erlaubt sind url, api_key, models_dir, opencode_jsonc, llama_server, opencode_provider und hf_token.",
                     path.display()
                 ));
             }
@@ -363,6 +369,7 @@ mod tests {
 url = "http://127.0.0.1:9931"
 api_key = "synthetic-secret-key"
 models_dir = "router"
+llama_server = "bin/llama-server"
 opencode_jsonc = "/etc/opencode/opencode.jsonc"
 "#,
         );
@@ -375,6 +382,10 @@ opencode_jsonc = "/etc/opencode/opencode.jsonc"
         assert_eq!(
             config.models_dir.as_deref(),
             Some(directory.path().join("router").as_path())
+        );
+        assert_eq!(
+            config.llama_server,
+            Some(directory.path().join("bin/llama-server"))
         );
         assert_eq!(
             config.opencode_jsonc.as_deref(),

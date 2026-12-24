@@ -6,6 +6,7 @@ pub mod hf;
 pub mod lock;
 pub mod models_ini;
 pub mod opencode;
+pub mod params;
 pub mod remove;
 pub mod router;
 pub mod simulation;

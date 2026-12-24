@@ -55,6 +55,10 @@ pub(super) fn print_config_summary(config: &Config, cli: &Cli) {
         Some(path) => println!("opencode.jsonc: {}", path.display()),
         None => println!("opencode.jsonc: nicht konfiguriert"),
     }
+    match &config.llama_server {
+        Some(path) => println!("llama_server: {}", path.display()),
+        None => println!("llama_server: nicht konfiguriert (gesucht wird im PATH)"),
+    }
     println!(
         "opencode_provider: {}{}",
         config.opencode_provider_name(),

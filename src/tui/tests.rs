@@ -397,6 +397,6 @@ fn mouse_capture_is_released_even_when_unwinding() {
     assert!(result.is_err());
 
     let mut expected = SharedOutput::default();
-    ratatui::crossterm::execute!(expected, EnableMouseCapture, DisableMouseCapture).unwrap();
+    ratatui::crossterm::execute!(expected, EnableMouse, DisableMouseCapture).unwrap();
     assert_eq!(*output.0.lock().unwrap(), *expected.0.lock().unwrap());
 }
