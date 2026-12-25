@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
 use reqwest::blocking::{Client, Response};
@@ -18,6 +18,10 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::app::{BackendError, ModelEntry, ModelState, RouterBackend, Snapshot};
+use crate::bench::{
+    BenchBackend, GenerateRequest, OnProgress, RunningModel, Sample, parse_running_model,
+    read_stream,
+};
 use crate::telemetry::{
     RouterMetrics, SlotTelemetry, TelemetryBackend, parse_prometheus_metrics, parse_slots_json,
 };
@@ -206,15 +210,19 @@ impl HttpRouter {
         Ok(Snapshot::new(models))
     }
 
-    /// Liest die Antwort und entfernt den API-Key vorsorglich aus Fehlermeldungen.
     fn read_success_body(&self, response: Response) -> Result<String, BackendError> {
-        match read_success_body(response) {
-            Err(BackendError::Http { status, message }) => Err(BackendError::Http {
-                status,
-                message: message.map(|message| message.replace(&self.api_key, "[redacted]")),
-            }),
-            other => other,
-        }
+        read_redacted_body(response, &self.api_key)
+    }
+}
+
+/// Liest die Antwort und entfernt den API-Key vorsorglich aus Fehlermeldungen.
+fn read_redacted_body(response: Response, api_key: &str) -> Result<String, BackendError> {
+    match read_success_body(response) {
+        Err(BackendError::Http { status, message }) => Err(BackendError::Http {
+            status,
+            message: message.map(|message| message.replace(api_key, "[redacted]")),
+        }),
+        other => other,
     }
 }
 
@@ -247,6 +255,59 @@ impl TelemetryBackend for HttpRouter {
         parse_slots_json(&body).map_err(BackendError::Protocol)
     }
 }
+
+impl BenchBackend for HttpRouter {
+    fn running_model(&self) -> Result<Option<RunningModel>, BackendError> {
+        let response = self
+            .client
+            .get(self.endpoint("/models")?)
+            .bearer_auth(&self.api_key)
+            .send()
+            .map_err(map_reqwest)?;
+        parse_running_model(&self.read_success_body(response)?)
+    }
+
+    fn generate(
+        &self,
+        request: &GenerateRequest<'_>,
+        progress: &mut OnProgress<'_>,
+    ) -> Result<Option<Sample>, BackendError> {
+        let mut url = self.endpoint("/v1/chat/completions")?;
+        // Ein inzwischen entladenes Modell nicht nebenbei wieder laden.
+        url.set_query(Some("autoload=false"));
+        let body = serde_json::json!({
+            "model": request.model,
+            "messages": [{ "role": "user", "content": request.prompt }],
+            "max_tokens": request.max_tokens,
+            // Gleicher Startwert für alle Läufe; Temperatur usw. bleiben die des Modells.
+            "seed": 42,
+            // Sonst entfiele das Einlesen ab dem zweiten Lauf.
+            "cache_prompt": false,
+            "stream": true,
+            // Meldet sich auch während des Einlesens, damit ein Abbruch ankommt.
+            "return_progress": true,
+        });
+        let api_key = self.api_key.clone();
+        let post = self
+            .client
+            .post(url)
+            .bearer_auth(&self.api_key)
+            .timeout(BENCH_REQUEST_TIMEOUT)
+            .json(&body);
+        let open = move || {
+            let response = post.send().map_err(map_reqwest)?;
+            if response.status().is_success() {
+                return Ok(response);
+            }
+            read_redacted_body(response, &api_key)?;
+            Err(BackendError::Protocol("unerwartete Antwort".to_owned()))
+        };
+        read_stream(open, Instant::now(), progress)
+    }
+}
+
+/// Eine Antwort darf deutlich länger dauern als die übrigen Anfragen.
+const BENCH_REQUEST_TIMEOUT: Duration = Duration::from_secs(3600);
 
 #[derive(Debug, Deserialize)]
 struct ModelsResponse {

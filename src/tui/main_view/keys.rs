@@ -42,6 +42,7 @@ impl TuiState {
                 self.request_delete();
                 UiAction::None
             }
+            KeyCode::Char('b' | 'B') => self.open_bench(),
             KeyCode::Char('d' | 'D') => {
                 self.open_download();
                 UiAction::None

@@ -131,6 +131,48 @@ impl RouterBackend for SimulatedRouter {
     }
 }
 
+impl BenchBackend for SimulatedRouter {
+    fn running_model(&self) -> Result<Option<RunningModel>, BackendError> {
+        let snapshot = self.fetch_snapshot()?;
+        let loaded = snapshot.models.iter().find(|model| model.state.is_loaded());
+        Ok(loaded.map(|model| RunningModel {
+            id: model.id.clone(),
+            settings: format!("ctx-size={SIMULATED_CONTEXT} flash-attn=on n-gpu-layers=99"),
+        }))
+    }
+
+    /// Antwortet nach Bruchteilen einer Sekunde mit erfundenen, leicht
+    /// schwankenden Werten.
+    fn generate(
+        &self,
+        request: &GenerateRequest<'_>,
+        progress: &mut OnProgress<'_>,
+    ) -> Result<Option<Sample>, BackendError> {
+        const STEPS: u32 = 8;
+        let started = Instant::now();
+        for step in 1..=STEPS {
+            if !progress(request.max_tokens * step / STEPS) {
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        let jitter = f64::from(started.elapsed().subsec_micros() % 100) / 100.0;
+        let rate = PREDICTED_TOKENS_PER_SECOND + jitter;
+        let prompt_tokens = request.prompt.len() as u64 / 4 + 1;
+        let first_token = prompt_tokens as f64 / PROMPT_TOKENS_PER_SECOND;
+        Ok(Some(Sample {
+            prompt_tokens,
+            prompt_per_second: Some(PROMPT_TOKENS_PER_SECOND + jitter * 10.0),
+            predicted_tokens: u64::from(request.max_tokens),
+            predicted_per_second: Some(rate),
+            first_token_seconds: Some(first_token),
+            total_seconds: first_token + f64::from(request.max_tokens) / rate,
+            drafted: None,
+            build: "Simulation".to_owned(),
+        }))
+    }
+}
+
 impl TelemetryBackend for SimulatedRouter {
     fn fetch_router_metrics(&self, model_id: &str) -> Result<RouterMetrics, BackendError> {
         let mut state = self.lock();

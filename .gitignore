@@ -2,3 +2,5 @@
 /config.toml
 /config.local.toml
 /deepthought.toml
+/testprompts/
+/benchmarks.csv

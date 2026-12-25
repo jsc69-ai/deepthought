@@ -3,10 +3,10 @@
 use super::*;
 
 /// Hinweise zur Modellliste; der längste Text der Fußzeile bestimmt deren Höhe.
-pub(in crate::tui) const MODELS_HINTS: &str = "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden";
+pub(in crate::tui) const MODELS_HINTS: &str = "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   b: Benchmark   q: Beenden";
 
 /// Darf nicht mehr Zeilen brauchen als [`MODELS_HINTS`].
-pub(in crate::tui) const LLAMA_HINTS: &str = "↑/↓: Wahl   Enter: Ändern   n: Neu   v: [*]/Modell   Entf: Entfernen   Tab: Fokus   r: Neu laden   t: Telemetrie   d: Download   q: Beenden";
+pub(in crate::tui) const LLAMA_HINTS: &str = "↑/↓: Wahl   Enter: Ändern   n: Neu   v: [*]/Modell   Entf: Entfernen   Tab: Fokus   r: Neu laden   t: Telemetrie   d: Download   b: Benchmark   q: Beenden";
 
 pub(in crate::tui) fn draw_main_view(
     frame: &mut Frame,
@@ -99,14 +99,14 @@ pub(in crate::tui) fn draw_main_view(
         match state.focus {
             Focus::Models => MODELS_HINTS,
             Focus::LoadButton => {
-                "Enter/Klick: Laden/Wechseln   →: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
+                "Enter/Klick: Laden/Wechseln   →: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   b: Benchmark   q: Beenden"
             }
             Focus::UnloadButton => {
-                "Enter/Klick: Entladen   ←: Laden/Wechseln   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
+                "Enter/Klick: Entladen   ←: Laden/Wechseln   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   b: Benchmark   q: Beenden"
             }
             Focus::LlamaParams => LLAMA_HINTS,
             Focus::OpencodeParams => {
-                "↑/↓/Maus: Parameter   Enter: Bearbeiten   n: Neu   Entf: Entfernen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   q: Beenden"
+                "↑/↓/Maus: Parameter   Enter: Bearbeiten   n: Neu   Entf: Entfernen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   b: Benchmark   q: Beenden"
             }
         }
     };

@@ -34,6 +34,9 @@ use crate::app::{
     RouterBackend, Snapshot, SwitchFailure, SwitchOptions, SwitchOutcome, SystemClock,
     UnloadOutcome,
 };
+use crate::bench::{
+    BenchBackend, BenchEvent, BenchPlan, BenchPrompt, Disturbed, ResultRow, RunningModel,
+};
 use crate::cli::{describe_unknown, summarize_snapshot};
 use crate::edit::{read_text, write_text_preserving_format};
 use crate::hf::{
@@ -76,6 +79,8 @@ pub struct TuiOptions {
     pub opencode_jsonc: Option<PathBuf>,
     /// Programm, dessen `--help` die llama-Parameter liefert (sonst aus dem `PATH`).
     pub llama_server: Option<PathBuf>,
+    /// Ordner für `testprompts/` und `benchmarks.csv`.
+    pub benchmark_dir: Option<PathBuf>,
     /// Zielverzeichnis für heruntergeladene Modelle.
     pub models_dir: Option<PathBuf>,
     /// HuggingFace-Token; wird nie ausgegeben oder geloggt.
@@ -113,6 +118,7 @@ impl Default for TuiOptions {
             models_ini: None,
             opencode_jsonc: None,
             llama_server: None,
+            benchmark_dir: None,
             models_dir: None,
             opencode_provider: crate::hf::DEFAULT_OPENCODE_PROVIDER.to_owned(),
             hf_token: None,
@@ -129,7 +135,7 @@ pub fn terminal_is_interactive() -> bool {
 /// Startet die TUI und kehrt nach normaler Beendigung mit restauriertem Terminal zurück.
 pub fn run<B>(backend: Arc<B>, options: TuiOptions) -> Result<(), String>
 where
-    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
+    B: RouterBackend + TelemetryBackend + BenchBackend + Send + Sync + 'static,
 {
     if !terminal_is_interactive() {
         return Err(NOT_INTERACTIVE_MESSAGE.to_owned());
@@ -147,6 +153,7 @@ where
     result
 }
 
+mod bench;
 mod config;
 mod delete;
 mod download;
@@ -167,6 +174,7 @@ mod worker;
 #[cfg(test)]
 mod tests;
 
+use self::bench::*;
 use self::config::*;
 use self::delete::*;
 use self::download::*;

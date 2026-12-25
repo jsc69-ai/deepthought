@@ -15,6 +15,7 @@ pub(super) trait Screen {
 struct MainScreen;
 struct TelemetryScreen;
 struct DownloadScreen;
+struct BenchScreen;
 
 impl TuiState {
     pub(super) fn telemetry_open(&self) -> bool {
@@ -29,6 +30,7 @@ impl TuiState {
     pub(super) fn active_screen(&self) -> &'static dyn Screen {
         match self.view {
             ActiveView::Download => &DownloadScreen,
+            ActiveView::Bench => &BenchScreen,
             ActiveView::Telemetry => &TelemetryScreen,
             ActiveView::Main => &MainScreen,
         }
@@ -85,6 +87,20 @@ impl Screen for DownloadScreen {
 
     fn draw(&self, frame: &mut Frame, area: Rect, state: &mut TuiState, router_url: &str) {
         draw_download_view(frame, area, state, router_url);
+    }
+}
+
+impl Screen for BenchScreen {
+    fn handle_key(&self, state: &mut TuiState, key: KeyEvent, ctrl_c: bool) -> UiAction {
+        state.handle_bench_key(&key, ctrl_c)
+    }
+
+    fn handle_mouse(&self, state: &mut TuiState, mouse: MouseEvent) -> UiAction {
+        state.handle_bench_mouse(mouse)
+    }
+
+    fn draw(&self, frame: &mut Frame, area: Rect, state: &mut TuiState, router_url: &str) {
+        draw_bench_view(frame, area, state, router_url);
     }
 }
 

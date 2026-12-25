@@ -134,7 +134,7 @@ impl TuiState {
 
     /// Hauptfenster und Telemetrie-Ansicht zeigen laufend Messwerte.
     pub(in crate::tui) fn telemetry_visible(&self) -> bool {
-        !self.download_open()
+        matches!(self.view, ActiveView::Main | ActiveView::Telemetry)
     }
 
     pub(in crate::tui) fn begin_telemetry_refresh(&mut self) -> Option<u64> {

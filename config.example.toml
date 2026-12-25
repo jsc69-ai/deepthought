@@ -11,7 +11,7 @@
 # unzugänglich sein:
 #   chmod 600 ~/.config/deepthought/config.toml
 #
-# Pfade zu opencode_jsonc, models_dir und llama_server dürfen absolut, relativ zur
+# Pfade zu opencode_jsonc, models_dir, llama_server und benchmark_dir dürfen absolut, relativ zur
 # Konfigurationsdatei oder mit führendem ~/ (HOME) angegeben werden.
 # models_dir zeigt auf das Verzeichnis mit models.ini; die Datei wird
 # automatisch als <models_dir>/models.ini verwendet.
@@ -22,5 +22,6 @@
 # models_dir = "/pfad/zu/models"
 # opencode_jsonc = "/pfad/zu/opencode.jsonc"
 # llama_server = "/pfad/zu/llama-server"   # für die Parameterliste der TUI
+# benchmark_dir = "/pfad/zum/ordner"   # für testprompts/ und benchmarks.csv (Standard: neben dem Programm)
 # opencode_provider = "DeepThought"   # Provider-Schlüssel in opencode.jsonc (Standard)
 # hf_token = "HIER_HF_TOKEN_EINTRAGEN"

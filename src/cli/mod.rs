@@ -15,6 +15,7 @@ use crate::app::{
     FailureKind, Manager, ModelState, RouterBackend, Snapshot, SwitchFailure, SwitchOptions,
     SwitchOutcome, SystemClock, UnloadOutcome,
 };
+use crate::bench::BenchBackend;
 use crate::config::Config;
 use crate::edit::{
     FileEditError, is_sensitive_key, read_stdin_value, read_text, write_text_preserving_format,

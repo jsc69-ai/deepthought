@@ -59,6 +59,13 @@ pub(super) fn print_config_summary(config: &Config, cli: &Cli) {
         Some(path) => println!("llama_server: {}", path.display()),
         None => println!("llama_server: nicht konfiguriert (gesucht wird im PATH)"),
     }
+    if let Some(dir) = config.benchmark_dir() {
+        let source = match config.benchmark_dir {
+            Some(_) => "",
+            None => " (Standard, neben dem Programm)",
+        };
+        println!("benchmark_dir: {}{source}", dir.display());
+    }
     println!(
         "opencode_provider: {}{}",
         config.opencode_provider_name(),

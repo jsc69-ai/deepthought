@@ -567,6 +567,19 @@ DeepThought (Build 12977) wurde dieser Stand noch nicht geprüft.
 
 Der Nutzer hat den Stand am 24.12.2026 getestet und freigegeben.
 
+### Benchmark (24.12.2026)
+
+- `b` öffnet die Ansicht: Tests an- und abwählen, Kommentar, Warmlauf, mehrere
+  Läufe, Mittelwerte, Tabelle der letzten Ergebnisse, `benchmarks.csv`.
+- Automatisiert geprüft (`src/bench/tests.rs`, `src/tui/bench/tests.rs`,
+  `tests/router_tests.rs`) und im Simulationsmodus bei 60×22, 80×24, 120×34 und
+  130×34 Zeichen angesehen.
+- Kurze Läufe auf dem lokalen Rechner mit llama.cpp Build 13171: Messen,
+  Speichern und Abbrechen. Überschreiben bei gleichem Key ist nur automatisiert
+  geprüft. Auf DeepThought (Build 12977) und mit MTP noch nicht geprüft.
+
+Die Freigabe durch den Nutzer steht aus.
+
 ### Simulationsmodus (`--simulation`, ohne Router und Konfiguration)
 
 Automatisiert geprüft (`src/simulation/tests.rs`, `src/tui/simulation/tests.rs`,

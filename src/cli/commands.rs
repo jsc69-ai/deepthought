@@ -114,7 +114,7 @@ pub(super) fn run_tui<B>(
     options: SwitchOptions,
 ) -> u8
 where
-    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
+    B: RouterBackend + TelemetryBackend + BenchBackend + Send + Sync + 'static,
 {
     let tui_options = TuiOptions {
         router_url: mode.router_label(router_url(cli, config)),
@@ -124,6 +124,7 @@ where
         models_ini: config.models_ini_path(),
         opencode_jsonc: config.opencode_jsonc.clone(),
         llama_server: config.llama_server.clone(),
+        benchmark_dir: config.benchmark_dir(),
         models_dir: config.models_dir.clone(),
         opencode_provider: config.opencode_provider_name(),
         hf_token: config.hf_token.clone(),

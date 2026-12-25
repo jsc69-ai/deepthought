@@ -9,6 +9,7 @@ pub(in crate::tui) struct TuiState {
     pub(in crate::tui) opencode_provider: String,
     pub(in crate::tui) view: ActiveView,
     pub(in crate::tui) download: DownloadState,
+    pub(in crate::tui) bench: BenchState,
     pub(in crate::tui) snapshot: Option<Snapshot>,
     pub(in crate::tui) status_error: Option<String>,
     pub(in crate::tui) refreshing: bool,
@@ -58,6 +59,7 @@ impl TuiState {
             opencode_provider: hf::DEFAULT_OPENCODE_PROVIDER.to_owned(),
             view: ActiveView::Main,
             download: DownloadState::new(),
+            bench: BenchState::new(),
             snapshot: None,
             status_error: None,
             refreshing: false,
@@ -148,6 +150,7 @@ impl TuiState {
         !self.refreshing
             && !self.telemetry_open()
             && !self.download_open()
+            && !self.bench.busy()
             && !self.input_blocked()
             && !self.dialog_open()
     }

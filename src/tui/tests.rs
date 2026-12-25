@@ -170,6 +170,20 @@ impl RouterBackend for ScriptedBackend {
     }
 }
 
+impl BenchBackend for ScriptedBackend {
+    fn running_model(&self) -> Result<Option<RunningModel>, BackendError> {
+        Ok(None)
+    }
+
+    fn generate(
+        &self,
+        _request: &crate::bench::GenerateRequest<'_>,
+        _progress: &mut crate::bench::OnProgress<'_>,
+    ) -> Result<Option<crate::bench::Sample>, BackendError> {
+        Ok(None)
+    }
+}
+
 impl TelemetryBackend for ScriptedBackend {
     fn fetch_router_metrics(&self, _model_id: &str) -> Result<RouterMetrics, BackendError> {
         Ok(RouterMetrics::default())

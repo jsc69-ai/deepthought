@@ -1,0 +1,303 @@
+use super::*;
+use crate::app::BackendError;
+use crate::telemetry::{RouterMetrics, SlotTelemetry, TelemetryBackend};
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+use tempfile::TempDir;
+
+const MODELS: &str = r#"{"data":[
+ {"id":"a","status":{"value":"loaded","args":["/opt/llama-server","--host","127.0.0.1","--port","4","--alias","a",
+  "--model","/m/a.gguf","--mmproj","/m/p.gguf","--temp","-1","--jinja","--ctx-size","8192","--api-key","geheim"]}},
+ {"id":"b","status":{"value":"unloaded","args":[]}}]}"#;
+
+#[test]
+fn settings_are_sorted_and_free_of_ports_paths_and_keys() {
+    let model = parse_running_model(MODELS).unwrap().unwrap();
+    assert_eq!(model.id, "a");
+    assert_eq!(model.settings, "ctx-size=8192 jinja mmproj=p.gguf temp=-1");
+    let none = MODELS.replace("\"loaded\"", "\"loading\"");
+    assert_eq!(parse_running_model(&none).unwrap(), None);
+    let both = MODELS.replace("\"unloaded\"", "\"loaded\"");
+    assert_eq!(parse_running_model(&both).unwrap(), None);
+}
+
+#[test]
+fn stream_yields_timings_and_reports_errors_and_cancel() {
+    let done = r#"data: {"choices":[{"finish_reason":null,"delta":{"role":"assistant","content":null}}]}
+
+data: {"choices":[{"finish_reason":null,"delta":{"reasoning_content":"x"}}]}
+
+data: {"choices":[{"finish_reason":null,"delta":{"content":"y"}}]}
+
+data: {"choices":[{"finish_reason":"stop","delta":{}}],"system_fingerprint":"b1-x","timings":{"prompt_n":15,"prompt_per_second":46.5,"predicted_n":15,"predicted_per_second":29.5,"draft_n":20,"draft_n_accepted":15}}
+
+data: [DONE]
+"#;
+    let read = |text: &'static str, go: bool| {
+        read_stream(move || Ok(text.as_bytes()), Instant::now(), &mut |_| go)
+    };
+    let sample = read(done, true).unwrap().unwrap();
+    assert_eq!(sample.prompt_tokens, 15);
+    assert_eq!(sample.predicted_per_second, Some(29.5));
+    assert_eq!(sample.drafted, Some((20, 15)));
+    assert_eq!(sample.build, "b1-x");
+    assert!(sample.first_token_seconds.is_some());
+    assert_eq!(read(done, false).unwrap(), None);
+    assert!(read("data: {\"error\":{\"message\":\"kaputt\"}}\n", true).is_err());
+    assert!(read("data: [DONE]\n", true).is_err());
+    assert!(read("", true).is_err());
+}
+
+#[test]
+fn stat_uses_the_sample_deviation() {
+    assert_eq!(Stat::of(&[]), None);
+    let single = Stat::of(&[4.0]).unwrap();
+    assert_eq!((single.mean, single.deviation), (4.0, 0.0));
+    let stat = Stat::of(&[2.0, 4.0, 6.0]).unwrap();
+    assert_eq!((stat.mean, stat.deviation), (4.0, 2.0));
+}
+
+/// Liefert steigende Werte; der Warmlauf bekommt den ersten.
+struct FakeBench {
+    calls: Cell<u32>,
+    prompts: RefCell<Vec<String>>,
+    running: Cell<u64>,
+    settings: RefCell<String>,
+}
+
+impl FakeBench {
+    fn new() -> Self {
+        Self {
+            calls: Cell::new(0),
+            prompts: RefCell::new(Vec::new()),
+            running: Cell::new(0),
+            settings: RefCell::new("ctx-size=8192".to_owned()),
+        }
+    }
+}
+
+impl BenchBackend for FakeBench {
+    fn running_model(&self) -> Result<Option<RunningModel>, BackendError> {
+        Ok(Some(RunningModel {
+            id: "a".to_owned(),
+            settings: self.settings.borrow().clone(),
+        }))
+    }
+
+    fn generate(
+        &self,
+        request: &GenerateRequest<'_>,
+        progress: &mut OnProgress<'_>,
+    ) -> Result<Option<Sample>, BackendError> {
+        self.prompts.borrow_mut().push(request.prompt.to_owned());
+        if request.prompt == "zu lang" {
+            return Err(BackendError::Http {
+                status: 400,
+                message: Some("exceeds context".to_owned()),
+            });
+        }
+        if !progress(1) {
+            return Ok(None);
+        }
+        let call = self.calls.get();
+        self.calls.set(call + 1);
+        Ok(Some(Sample {
+            prompt_tokens: 7,
+            predicted_tokens: 10,
+            // Warmlauf 1000, danach 10, 20, 30, ...
+            predicted_per_second: Some(if call == 0 {
+                1000.0
+            } else {
+                f64::from(call) * 10.0
+            }),
+            prompt_per_second: Some(100.0),
+            first_token_seconds: Some(0.5),
+            total_seconds: 2.0,
+            drafted: Some((10, 8)),
+            build: "b1".to_owned(),
+        }))
+    }
+}
+
+impl TelemetryBackend for FakeBench {
+    fn fetch_router_metrics(&self, _model: &str) -> Result<RouterMetrics, BackendError> {
+        Ok(RouterMetrics {
+            requests_processing: Some(self.running.get()),
+            ..RouterMetrics::default()
+        })
+    }
+
+    fn fetch_slots(&self, _model: &str) -> Result<Vec<SlotTelemetry>, BackendError> {
+        Ok(Vec::new())
+    }
+}
+
+fn prompt(name: &str, text: &str) -> BenchPrompt {
+    BenchPrompt {
+        name: name.to_owned(),
+        source: String::new(),
+        text: text.to_owned(),
+        custom: false,
+    }
+}
+
+fn plan(prompts: Vec<BenchPrompt>) -> BenchPlan {
+    BenchPlan {
+        model: RunningModel {
+            id: "a".to_owned(),
+            settings: "ctx-size=8192".to_owned(),
+        },
+        comment: "Test; mit \"MTP\"".to_owned(),
+        prompts,
+        runs: 3,
+        max_tokens: 64,
+    }
+}
+
+fn run(
+    backend: &FakeBench,
+    plan: &BenchPlan,
+) -> (Result<bool, String>, Vec<Result<ResultRow, String>>) {
+    let mut results = Vec::new();
+    let cancel = AtomicBool::new(false);
+    let outcome = run_benchmark(
+        backend,
+        plan,
+        &mut || Some(3 << 20),
+        &cancel,
+        &mut |event| {
+            if let BenchEvent::TestDone { result, .. } = event {
+                results.push(*result);
+            }
+        },
+    );
+    (outcome, results)
+}
+
+#[test]
+fn warm_up_is_not_counted_and_runs_are_averaged() {
+    let backend = FakeBench::new();
+    let (outcome, results) = run(
+        &backend,
+        &plan(vec![prompt("Eins", "1"), prompt("Zwei", "2")]),
+    );
+    assert_eq!(outcome, Ok(true));
+    assert_eq!(
+        *backend.prompts.borrow(),
+        ["1", "1", "1", "1", "2", "2", "2"]
+    );
+    let first = results[0].as_ref().unwrap();
+    let generation = first.generation.unwrap();
+    assert_eq!((generation.mean, generation.deviation), (20.0, 10.0));
+    assert_eq!(first.accepted_percent, Some(80.0));
+    assert_eq!((first.runs, first.vram_mib), (3, Some(3)));
+    assert_eq!(first.disturbed, Disturbed::No);
+    assert_eq!(first.date.len(), 16, "{}", first.date);
+    assert_eq!(results[1].as_ref().unwrap().generation.unwrap().mean, 50.0);
+}
+
+#[test]
+fn rejected_prompts_fail_alone_and_foreign_load_is_marked() {
+    let backend = FakeBench::new();
+    backend.running.set(1);
+    let (outcome, results) = run(
+        &backend,
+        &plan(vec![prompt("Lang", "zu lang"), prompt("Gut", "1")]),
+    );
+    assert_eq!(outcome, Ok(true));
+    assert!(results[0].as_ref().unwrap_err().contains("exceeds context"));
+    assert_eq!(results[1].as_ref().unwrap().disturbed, Disturbed::Yes);
+}
+
+#[test]
+fn cancel_and_changed_settings_stop_the_run() {
+    let backend = FakeBench::new();
+    let plan = plan(vec![prompt("Eins", "1"), prompt("Zwei", "2")]);
+    let cancel = AtomicBool::new(false);
+    let mut done = 0;
+    let outcome = run_benchmark(&backend, &plan, &mut || None, &cancel, &mut |event| {
+        if matches!(event, BenchEvent::TestDone { .. }) {
+            done += 1;
+            cancel.store(true, Ordering::Relaxed);
+        }
+    });
+    assert_eq!((outcome, done), (Ok(false), 1));
+
+    *backend.settings.borrow_mut() = "ctx-size=1".to_owned();
+    let (outcome, results) = run(&backend, &plan);
+    assert!(outcome.unwrap_err().contains("anderen Einstellungen"));
+    assert!(results.is_empty());
+}
+
+#[test]
+fn results_survive_the_file_and_same_keys_are_replaced() {
+    let directory = TempDir::new().unwrap();
+    let dir = directory.path();
+    assert_eq!(load_results(dir), Ok(Vec::new()));
+    let backend = FakeBench::new();
+    let (_, results) = run(
+        &backend,
+        &plan(vec![prompt("Eins", "1"), prompt("Zwei", "2")]),
+    );
+    let rows: Vec<ResultRow> = results.into_iter().map(Result::unwrap).collect();
+    save_results(dir, &rows).unwrap();
+    assert_eq!(load_results(dir).unwrap(), rows);
+    let content = fs::read_to_string(dir.join(RESULT_FILE)).unwrap();
+    assert!(content.starts_with("\u{feff}Modell;Einstellungen;Kommentar;Test;"));
+    assert!(content.contains(";20,000;10,000;"), "{content}");
+
+    // Gleicher Key und Test ersetzt, anderer Kommentar kommt dazu.
+    let mut again = rows[0].clone();
+    again.generation = Stat::of(&[99.0]);
+    let mut other = rows[0].clone();
+    other.comment = "anders".to_owned();
+    let all = save_results(dir, &[again.clone(), other.clone()]).unwrap();
+    assert_eq!(all, [rows[1].clone(), again, other]);
+    assert_eq!(load_results(dir).unwrap(), all);
+}
+
+#[test]
+fn unreadable_result_files_are_never_overwritten() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join(RESULT_FILE);
+    let backend = FakeBench::new();
+    let (_, results) = run(&backend, &plan(vec![prompt("Eins", "1")]));
+    let row = results[0].clone().unwrap();
+    save_results(directory.path(), std::slice::from_ref(&row)).unwrap();
+    let good = fs::read_to_string(&path).unwrap();
+    for bad in [
+        "Eigene;Tabelle\r\n1;2\r\n".to_owned(),
+        format!("{good}nur;drei;Felder\r\n"),
+    ] {
+        fs::write(&path, &bad).unwrap();
+        assert!(save_results(directory.path(), std::slice::from_ref(&row)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+    }
+}
+
+#[test]
+fn custom_prompts_come_from_txt_files() {
+    let directory = TempDir::new().unwrap();
+    let (prompts, problems) = load_custom_prompts(directory.path());
+    assert!(prompts.is_empty() && problems.is_empty());
+    let folder = directory.path().join(PROMPT_DIR);
+    assert!(folder.is_dir(), "Ordner wird angelegt");
+    fs::write(folder.join("b.txt"), "\u{feff}Zwei\n").unwrap();
+    fs::write(folder.join("a.TXT"), "Eins").unwrap();
+    fs::write(folder.join("notiz.md"), "nein").unwrap();
+    fs::write(folder.join("leer.txt"), " \n").unwrap();
+    fs::write(folder.join("binär.txt"), [0xff, 0xfe]).unwrap();
+    let (prompts, problems) = load_custom_prompts(directory.path());
+    let found: Vec<_> = prompts.iter().map(|p| (&*p.name, &*p.text)).collect();
+    assert_eq!(found, [("a.TXT", "Eins"), ("b.txt", "Zwei")]);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+}
+
+#[test]
+fn standard_prompts_are_complete() {
+    let prompts = standard_prompts();
+    assert_eq!(prompts.len(), 8);
+    assert!(prompts.iter().all(|prompt| !prompt.text.is_empty()));
+}

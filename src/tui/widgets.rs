@@ -91,6 +91,15 @@ pub(in crate::tui) fn scrollbar_area_for_list(area: Rect, total: usize) -> Optio
     ))
 }
 
+/// Listenanfang, wenn der Scrollbalken in Zeile `row` angefasst wird.
+pub(in crate::tui) fn scrollbar_jump(list: Rect, total: usize, row: u16) -> Option<usize> {
+    let track = scrollbar_area_for_list(list, total)?;
+    let last = usize::from(track.height.saturating_sub(1)).max(1);
+    let position = usize::from(row.saturating_sub(track.y)).min(last);
+    let hidden = total.saturating_sub(table_visible_rows(list));
+    Some((hidden * position + last / 2) / last)
+}
+
 pub(in crate::tui) fn scrollbar_thumb_bounds(
     track_len: usize,
     viewport: usize,

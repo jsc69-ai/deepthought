@@ -23,6 +23,7 @@ Ergänzt AGENTS.md; dortige Regeln gelten weiter.
 | `config/` | Parameterlisten, Bearbeiten, Entfernen, Auswahl neuer Parameter (`picker`) |
 | `delete/` | Modell löschen |
 | `download/` | HuggingFace; Tasten und Inhalt je Phase |
+| `bench/` | Benchmark: Testauswahl, Lauf, Ergebnistabelle |
 | `telemetry/` | Telemetrie-Ansicht |
 | `simulation/` | alle Abweichungen mit `--simulation` |
 | Wurzel | `screen`, `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
@@ -42,7 +43,7 @@ Neuen Code in den Ordner der Funktion legen. Aufgeteilt wird nach Aufgaben, nie 
 | Dialog mit zwei Schaltflächen | `draw_dialog_popup`, `popup_area`, `popup_button_rects` |
 | Zeilen untereinander in einer Fläche | `RowStack` |
 | Liste mit Pfeilen, `j`/`k`, `Pos1`, `Ende` | `moved_selection` |
-| Scrollbalken | `draw_table_scrollbar` |
+| Scrollbalken, Klick darauf | `draw_table_scrollbar`, `scrollbar_jump` |
 | Hintergrundthread | `spawn_worker` |
 | Externe Zeichenketten | `sanitize_cell` |
 
@@ -67,6 +68,7 @@ Taste/Maus → `TuiState` ändert Zustand und liefert `UiAction` → `event_loop
 - Modellwechsel und Entladen laufen nur über `Manager` mit `SwitchLock`, nach Bestätigungsdialog. Löschen hält dieselbe Sperre (`spawn_delete`). Solange `input_blocked` gilt (`active_operation` oder `deleting`), werden Eingaben ignoriert.
 
 - Messwerte laufen in Hauptfenster und Telemetrie-Ansicht (`telemetry_visible`); `/slots` im Hauptfenster nur während laufender Anfragen, weil es schlafende Modelle weckt. `/metrics` zählt erzeugte Token erst am Ende einer Antwort; laufender Durchsatz kommt aus den Slots.
+- Ein laufender Benchmark (`bench.busy()`) sperrt Beenden, Statusabfragen und Neueinlesen; er hält die Wechselsperre.
 - Nach jeder Änderung an `models.ini` `request_reload` aufrufen; den Rest erledigen Ereignisschleife und `apply_reload_result`. Worker geben die Sperre frei, bevor sie ihr Ergebnis senden, sonst scheitert der Folgevorgang.
 
 ## Neue Vollbild-Ansicht

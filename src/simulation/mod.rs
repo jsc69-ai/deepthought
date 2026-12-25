@@ -12,9 +12,11 @@ use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::app::{BackendError, ModelEntry, ModelState, RouterBackend, Snapshot};
+use crate::bench::{BenchBackend, GenerateRequest, OnProgress, RunningModel, Sample};
 use crate::lock::{LockError, SwitchLock};
 use crate::telemetry::{RouterMetrics, SlotTelemetry, TelemetryBackend};
 

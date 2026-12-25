@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use common::{StubResponse, StubServer};
 use deepthought::app::{BackendError, ModelState, RouterBackend};
+use deepthought::bench::{BenchBackend, GenerateRequest};
 use deepthought::router::HttpRouter;
 use deepthought::telemetry::TelemetryBackend;
 
@@ -460,4 +461,48 @@ fn telemetry_endpoint_errors_are_mapped_and_redact_key() {
         stub.requests()[0].path,
         "/metrics?model=alpha&autoload=false"
     );
+}
+
+#[test]
+fn benchmark_request_streams_without_autoload_and_prompt_cache() {
+    let stream = concat!(
+        "data: {\"choices\":[{\"finish_reason\":null,\"delta\":{\"content\":\"Hallo\"}}]}\n\n",
+        "data: {\"choices\":[{\"finish_reason\":\"length\",\"delta\":{}}],\"system_fingerprint\":\"b1\",",
+        "\"timings\":{\"prompt_n\":5,\"prompt_per_second\":50.0,\"predicted_n\":8,\"predicted_per_second\":25.5}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let stub = StubServer::start(vec![
+        StubResponse::text(200, stream),
+        StubResponse::json(
+            400,
+            format!(r#"{{"error":{{"message":"zu lang {TEST_KEY}"}}}}"#),
+        ),
+        StubResponse::text(200, stream).delayed(Duration::from_secs(2)),
+    ]);
+    // Die Antwort darf länger dauern als die übrigen Anfragen.
+    let client = router(&stub.base_url(), Duration::from_millis(500));
+    let request = GenerateRequest {
+        model: "m",
+        prompt: "Hi",
+        max_tokens: 8,
+    };
+    let sample = client.generate(&request, &mut |_| true).unwrap().unwrap();
+    assert_eq!(sample.predicted_per_second, Some(25.5));
+    let sent = &stub.requests()[0];
+    assert_eq!(sent.method, "POST");
+    assert_eq!(sent.path, "/v1/chat/completions?autoload=false");
+    let body = sent.json_body();
+    assert_eq!(body["cache_prompt"], false);
+    assert_eq!(body["max_tokens"], 8);
+    assert_eq!(body["messages"][0]["content"], "Hi");
+
+    let error = client.generate(&request, &mut |_| true).unwrap_err();
+    assert!(error.to_string().contains("zu lang"));
+    assert!(!error.to_string().contains(TEST_KEY));
+
+    // Ein Abbruch wartet nicht auf den Server.
+    let started = std::time::Instant::now();
+    let cancelled = client.generate(&request, &mut |_| false).unwrap();
+    assert_eq!(cancelled, None);
+    assert!(started.elapsed() < Duration::from_secs(1));
 }

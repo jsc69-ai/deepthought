@@ -1,0 +1,115 @@
+//! Tastatur der Benchmark-Ansicht.
+
+use super::*;
+
+impl TuiState {
+    pub(in crate::tui) fn handle_bench_key(&mut self, key: &KeyEvent, ctrl_c: bool) -> UiAction {
+        if self.bench.unsaved.is_some() {
+            return match key.code {
+                _ if ctrl_c => UiAction::Quit,
+                KeyCode::Char('y' | 'Y') => self.save_unsaved(),
+                KeyCode::Char('n' | 'N') => {
+                    self.bench.unsaved = None;
+                    UiAction::None
+                }
+                _ => UiAction::None,
+            };
+        }
+        if self.bench.start.is_some() {
+            return self.handle_start_key(key, ctrl_c);
+        }
+        if ctrl_c && !self.bench.busy() {
+            return UiAction::Quit;
+        }
+        if ctrl_c || key.code == KeyCode::Esc {
+            if self.bench.busy() {
+                self.cancel_bench();
+            } else {
+                self.view = ActiveView::Main;
+            }
+            return UiAction::None;
+        }
+        if self.move_bench_selection(key.code) {
+            return UiAction::None;
+        }
+        match key.code {
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.bench.focus = match self.bench.focus {
+                    BenchFocus::Tests => BenchFocus::Results,
+                    BenchFocus::Results => BenchFocus::Tests,
+                };
+            }
+            // Ab hier nur ohne laufenden Benchmark.
+            _ if self.bench.busy() => {}
+            KeyCode::Char('q' | 'Q') => return UiAction::Quit,
+            KeyCode::Char('b' | 'B') => self.view = ActiveView::Main,
+            KeyCode::Enter => return self.request_bench(),
+            KeyCode::Char('r' | 'R') | KeyCode::F(5) => return self.open_bench(),
+            KeyCode::Char(' ') => {
+                if let Some(index) = self.bench.tests_table.selected() {
+                    self.bench.focus = BenchFocus::Tests;
+                    self.bench.toggle_test(index);
+                }
+            }
+            KeyCode::Char('a' | 'A') => self.bench.toggle_all(),
+            KeyCode::Char('+') => self.bench.change_runs(1),
+            KeyCode::Char('-') => self.bench.change_runs(-1),
+            KeyCode::Right => self.bench.change_tokens(1),
+            KeyCode::Left => self.bench.change_tokens(-1),
+            _ => {}
+        }
+        UiAction::None
+    }
+
+    fn move_bench_selection(&mut self, code: KeyCode) -> bool {
+        const PAGE: usize = 10;
+        let bench = &mut self.bench;
+        let (table, len) = match bench.focus {
+            BenchFocus::Tests => (&mut bench.tests_table, bench.tests.len()),
+            BenchFocus::Results => (&mut bench.results_table, bench.results.len()),
+        };
+        let index = table.selected().unwrap_or(0);
+        let target = match code {
+            KeyCode::PageUp => Some(index.saturating_sub(PAGE)),
+            KeyCode::PageDown => Some(index + PAGE),
+            code => moved_selection(code, index, len),
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        if len > 0 {
+            table.select(Some(target.min(len - 1)));
+        }
+        true
+    }
+
+    fn handle_start_key(&mut self, key: &KeyEvent, ctrl_c: bool) -> UiAction {
+        if ctrl_c || key.code == KeyCode::Esc {
+            self.bench.start = None;
+            return UiAction::None;
+        }
+        match key.code {
+            KeyCode::Enter => return self.confirm_bench(),
+            KeyCode::Backspace => {
+                self.bench.comment.pop();
+            }
+            KeyCode::Char(character)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                self.bench.comment.push(character);
+            }
+            _ => {}
+        }
+        self.count_replaced();
+        UiAction::None
+    }
+
+    pub(super) fn save_unsaved(&mut self) -> UiAction {
+        match self.bench.unsaved.take() {
+            Some(unsaved) => UiAction::SaveBench(unsaved.rows),
+            None => UiAction::None,
+        }
+    }
+}

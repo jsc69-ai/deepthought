@@ -29,6 +29,8 @@ pub struct Config {
     pub opencode_jsonc: Option<PathBuf>,
     /// Programm `llama-server`; dessen `--help` liefert die Parameterliste.
     pub llama_server: Option<PathBuf>,
+    /// Ordner für `testprompts/` und `benchmarks.csv` (Standard: neben dem Programm).
+    pub benchmark_dir: Option<PathBuf>,
     /// Provider-Schlüssel in `opencode.jsonc` für neue Modelle (Standard: `DeepThought`).
     pub opencode_provider: Option<String>,
     /// HuggingFace-Token für gated/private Repositories. Wird nie ausgegeben.
@@ -46,6 +48,7 @@ impl fmt::Debug for Config {
             .field("models_dir", &self.models_dir)
             .field("opencode_jsonc", &self.opencode_jsonc)
             .field("llama_server", &self.llama_server)
+            .field("benchmark_dir", &self.benchmark_dir)
             .field("opencode_provider", &self.opencode_provider)
             .field("hf_token", &hf_token)
             .finish()
@@ -71,6 +74,13 @@ impl Config {
             );
         }
         None
+    }
+
+    /// Ordner für eigene Prompts und Ergebnisse des Benchmarks.
+    pub fn benchmark_dir(&self) -> Option<PathBuf> {
+        self.benchmark_dir
+            .clone()
+            .or_else(crate::bench::default_benchmark_dir)
     }
 
     /// Provider für neue `opencode.jsonc`-Einträge (konfiguriert oder Standard).
@@ -177,6 +187,9 @@ fn parse_config(path: &Path, content: &str) -> Result<Config, String> {
             "llama_server" => {
                 config.llama_server = Some(path_field(value, "llama_server", path, config_dir)?);
             }
+            "benchmark_dir" => {
+                config.benchmark_dir = Some(path_field(value, "benchmark_dir", path, config_dir)?);
+            }
             "opencode_provider" => {
                 let value = string_field(value, "opencode_provider", path)?;
                 if value.trim().is_empty() || value.chars().any(char::is_control) {
@@ -203,7 +216,7 @@ fn parse_config(path: &Path, content: &str) -> Result<Config, String> {
             }
             _ => {
                 return Err(format!(
-                    "Konfigurationsdatei '{}': unbekanntes Feld; erlaubt sind url, api_key, models_dir, opencode_jsonc, llama_server, opencode_provider und hf_token.",
+                    "Konfigurationsdatei '{}': unbekanntes Feld; erlaubt sind url, api_key, models_dir, opencode_jsonc, llama_server, benchmark_dir, opencode_provider und hf_token.",
                     path.display()
                 ));
             }
@@ -370,6 +383,7 @@ url = "http://127.0.0.1:9931"
 api_key = "synthetic-secret-key"
 models_dir = "router"
 llama_server = "bin/llama-server"
+benchmark_dir = "bench"
 opencode_jsonc = "/etc/opencode/opencode.jsonc"
 "#,
         );
@@ -387,6 +401,7 @@ opencode_jsonc = "/etc/opencode/opencode.jsonc"
             config.llama_server,
             Some(directory.path().join("bin/llama-server"))
         );
+        assert_eq!(config.benchmark_dir(), Some(directory.path().join("bench")));
         assert_eq!(
             config.opencode_jsonc.as_deref(),
             Some(Path::new("/etc/opencode/opencode.jsonc"))

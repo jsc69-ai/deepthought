@@ -100,7 +100,7 @@ pub(super) fn run_router_command<B>(
     mode: RunMode,
 ) -> u8
 where
-    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
+    B: RouterBackend + TelemetryBackend + BenchBackend + Send + Sync + 'static,
 {
     let clock = SystemClock::new();
     let options = SwitchOptions {

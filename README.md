@@ -179,7 +179,7 @@ Die TUI legt im Simulationsmodus ein Wegwerf-Verzeichnis
 (`deepthought-simulation-…` im temporären Systemverzeichnis) mit Beispiel-`models.ini`,
 -`opencode.jsonc` und Platzhalterdateien an. Parameter ansehen, bearbeiten und
 Modelle löschen funktioniert dort wie im echten Betrieb, als SIMULATION
-gekennzeichnet; das Verzeichnis wird beim Beenden entfernt (nach einem harten
+gekennzeichnet; auch der Benchmark speichert dort seine erfundenen Werte; das Verzeichnis wird beim Beenden entfernt (nach einem harten
 Abbruch, etwa beim Schließen des Terminals, kann es liegen bleiben).
 `--config` und `--models-dir` werden mit `--simulation` nicht beachtet.
 
@@ -200,13 +200,14 @@ api_key = "..."                     # niemals in Git einchecken
 models_dir = "/pfad/zu/modellen"    # enthält models.ini; Zielort für TUI-Downloads
 opencode_jsonc = "/pfad/zu/opencode.jsonc"
 llama_server = "/pfad/zu/llama-server"  # optional; Programm für die Parameterliste der TUI
+benchmark_dir = "/pfad/zum/ordner"  # optional; für testprompts/ und benchmarks.csv (Standard: neben dem Programm)
 opencode_provider = "DeepThought"  # optional; Provider-Schlüssel in opencode.jsonc (Standard: DeepThought)
 hf_token = "..."                    # optional, nur für HuggingFace (gated/privat)
 ```
 
 Alle Felder sind optional; unbekannte Felder und falsche Typen werden
 abgelehnt. `models_ini` wird automatisch als `<models_dir>/models.ini` ermittelt.
-Pfade für `models_dir`, `opencode_jsonc` und `llama_server` können absolut, relativ zur Konfigurationsdatei
+Pfade für `models_dir`, `opencode_jsonc`, `llama_server` und `benchmark_dir` können absolut, relativ zur Konfigurationsdatei
 oder mit führendem `~/` (gegen `HOME` aufgelöst) angegeben werden. `--models-dir` überschreibt
 `models_dir` und löst einen relativen Pfad gegen das aktuelle Arbeitsverzeichnis auf. Aus
 `llama_server` liest die TUI mit `--help` die möglichen llama-Parameter; ohne
@@ -228,7 +229,7 @@ angezeigt.
 
 Gibt die geladene Konfigurationsdatei, die Adresse des Routers, die Quelle des API-Keys (ohne dessen
 Wert), die aufgelösten Pfade zu `models_dir` und `models.ini` (automatisch aus
-`models_dir`), und `opencode_jsonc` (bei `--models-dir` mit Überschreibhinweis), `llama_server`
+`models_dir`), und `opencode_jsonc` (bei `--models-dir` mit Überschreibhinweis), `llama_server`, `benchmark_dir`
 sowie den gesetzten Zustand von `hf_token` ohne Wert aus. Das Kommando benötigt
 keinen API-Key und sendet keine HTTP-Anfrage; ohne Konfigurationsdatei meldet
 es die Felder als nicht konfiguriert.
@@ -551,6 +552,36 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   Bestätigung mit `y` oder Klick (nicht mit Enter). In `opencode.jsonc` bleibt
   ein dadurch leeres Objekt stehen.
 
+- **Benchmark (`b`):** Misst die Geschwindigkeit des geladenen Modells, nicht die
+  Güte der Antworten. Oben links stehen die Tests, rechts der Prompt, unten
+  dauerhaft die letzten Ergebnisse als Tabelle mit den Einzelheiten der
+  gewählten Zeile.
+  - Tests: sieben Fragen aus MT-Bench (englisches Original) und eine lange
+    Eingabe. Eigene Prompts sind `.txt`-Dateien (UTF-8, höchstens 1 MiB) im
+    Unterordner `testprompts`; `r` liest sie neu ein.
+  - `Leertaste` oder ein Klick auf das Kästchen schaltet einen Test an oder
+    aus, `a` alle. `+`/`-` ändert die Zahl der Läufe je Test (Standard 3),
+    `←`/`→` die größte Antwortlänge (Standard 256 Token). `Tab` wechselt zu den
+    Ergebnissen.
+  - `Enter` fragt nach einem Kommentar und warnt, wenn dabei Ergebnisse
+    überschrieben werden. Danach folgen ein Warmlauf, der nicht zählt, und die
+    Tests. Der Startwert ist fest, der Prompt-Cache aus; Temperatur und andere
+    Einstellungen bleiben die des Modells.
+  - Gemessen werden Erzeugen und Einlesen in Token/s (Mittelwert und
+    Standardabweichung), Wartezeit bis zum ersten Token, Gesamtdauer,
+    MTP-Trefferquote, belegter VRAM der Grafikkarte und Tokenzahlen.
+  - `Esc` bricht ab; fertige Tests lassen sich trotzdem speichern. Währenddessen
+    gilt die Wechselsperre. Andere Anfragen, etwa aus Open WebUI, verfälschen
+    die Werte; bemerkt DeepThought welche (über `/metrics`), steht `!` am
+    Ergebnis. Kurze Anfragen können unbemerkt bleiben.
+  - `benchmarks.csv` (Semikolon, Dezimalkomma) hat eine Zeile je Test. Key sind
+    Modell-ID, Einstellungen und Kommentar. Bei gleichem Key ersetzt ein neuer
+    Lauf die Zeilen der erneut gelaufenen Tests. Die Einstellungen meldet der
+    Router für das laufende Modell; Adresse, Port und Schlüssel fehlen darin.
+    Eine Datei mit fremden oder unlesbaren Zeilen wird nie überschrieben.
+  - Beides liegt neben dem Programm, bei `cargo run` also in `target/debug` (von
+    `cargo clean` gelöscht), oder im Ordner aus `benchmark_dir`.
+
 - **HuggingFace-Download (`d`/`D`):** Öffnet eine eigene Ansicht nur in der
   TUI; es gibt bewusst keinen CLI-Downloadbefehl. `Esc`/`Strg+C` schließt die
   Sucheingabe, während eines laufenden Downloads fordert `Esc`/`q`/`Strg+C`
@@ -679,15 +710,16 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | `src/params/` | Mögliche Parameter mit Erklärung: `llama` (liest `llama-server --help`), `opencode` (Felder nach dem Schema von OpenCode) |
 | `src/opencode.rs` | JSONC-Lesen/-Bearbeiten über den CST (`jsonc-parser`), JSON-Pointer, Typinterpretation und Maskierung sensibler Felder |
 | `src/cli/` | `args` (clap-Argumente), `runner` (Einstieg, Befehlsverteilung), `commands` (Router-Befehle und TUI-Start), `simulation` (Einstieg für `--simulation`), `files` (`models`/`opencode`), `report` (Ausgaben, Statusformatierung), `apikey` (API-Key-Quellen) und Exitcodes |
+| `src/bench/` | Benchmark: `prompts` (Standardtests, `testprompts/`), `stream` (Antwortstrom), `run` (Ablauf, Mittelwerte), `store` (`benchmarks.csv`), `model` (Typen, `BenchBackend`); `mt_bench/` enthält Fragen aus MT-Bench unter Apache-2.0 |
 | `src/simulation/` | Simulationsmodus: `mode` (`RunMode`), `router` (simulierter Router), `sandbox` (Beispieldateien), `models` (gemeinsame Modelldaten) |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
-| `src/tui/` | `ratatui`-Oberfläche, nach Funktionen gegliedert: `main_view/` (Modellliste, Aktionen, Modellwechsel, Maus und Scrollbalken), `config/` (Parameter anzeigen, hinzufügen, bearbeiten und entfernen), `delete/`, `download/`, `telemetry/`, `simulation/` (alle Abweichungen mit `--simulation`); gemeinsam `screen` (Trait `Screen`, Verteilung von Tasten, Maus und Zeichnen), `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
+| `src/tui/` | `ratatui`-Oberfläche, nach Funktionen gegliedert: `main_view/` (Modellliste, Aktionen, Modellwechsel, Maus und Scrollbalken), `config/` (Parameter anzeigen, hinzufügen, bearbeiten und entfernen), `delete/`, `download/`, `bench/`, `telemetry/`, `simulation/` (alle Abweichungen mit `--simulation`); gemeinsam `screen` (Trait `Screen`, Verteilung von Tasten, Maus und Zeichnen), `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
 | `src/hf/` | `http` (Token-Hostschutz, Redirects), `types`, `client` (Suche, Dateilisten, GGUF-Metadaten), `repo` (Parsing, Shard-Gruppierung), `gguf` (Kopfparser), `fit` (Einschätzung und Ranking für diesen Rechner), `plan` (Validierung), `download` (Range-Resume, SHA256), `register` (formatwahrende Registrierung) |
 | `src/telemetry/` | Lesende Telemetrie: `model` (Datentypen), `collector` (Momentaufnahme), `parse` (Prometheus/Slots), `host` (`/proc`, `nvidia-smi`), `format` (Text mit Balken/ANSI für das CLI); die TUI rendert dieselbe Momentaufnahme als Dashboard |
 | `src/main.rs` | Dünner Einstieg |
 | `config.example.toml` | Eingecheckte, schlüsselfreie Vorlage für die lokale Tool-Konfiguration |
 
-TUI und spätere Benchmark-/Testläufe verwenden dieselbe Verwaltungslogik
+TUI und Benchmark verwenden dieselbe Verwaltungslogik
 (`app`) und denselben Telemetrie-Collector wie das CLI.
 
 ### Modell löschen (TUI)

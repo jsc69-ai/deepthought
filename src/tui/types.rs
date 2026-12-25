@@ -70,7 +70,7 @@ impl Focus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(in crate::tui) enum UiAction {
     None,
     Quit,
@@ -80,6 +80,10 @@ pub(in crate::tui) enum UiAction {
     SaveConfig(ConfigEditDialog),
     LoadLlamaOptions,
     MoveParam(ParamMove),
+    BenchLoad,
+    BenchPrepare,
+    StartBench(BenchPlan),
+    SaveBench(Vec<ResultRow>),
     StartDownload(DownloadPlan),
     StartDelete(crate::remove::RemovalPlan),
     HfSearch {
@@ -132,6 +136,10 @@ pub(in crate::tui) enum WorkerEvent {
         seq: u64,
         needs: ModelNeeds,
     },
+    BenchLoaded(BenchFiles),
+    BenchPrepared(Result<Option<RunningModel>, String>),
+    BenchProgress(BenchEvent),
+    BenchFinished(Result<bool, String>),
     LlamaOptions(Result<Vec<ParamSpec>, String>),
     HfRepo {
         seq: u64,
@@ -163,4 +171,5 @@ pub(in crate::tui) enum ActiveView {
     Main,
     Telemetry,
     Download,
+    Bench,
 }

@@ -122,14 +122,9 @@ impl ParamPicker {
 
     /// Springt an die Stelle des Scrollbalkens in Zeile `row`.
     fn scroll_to(&mut self, list: Rect, row: u16) {
-        let total = self.rows().len();
-        let visible = table_visible_rows(list);
-        let Some(track) = scrollbar_area_for_list(list, total) else {
+        let Some(offset) = scrollbar_jump(list, self.rows().len(), row) else {
             return;
         };
-        let last = usize::from(track.height.saturating_sub(1)).max(1);
-        let position = usize::from(row.saturating_sub(track.y)).min(last);
-        let offset = (total.saturating_sub(visible) * position + last / 2) / last;
         self.select(offset, true);
         *self.table_state.offset_mut() = offset;
     }

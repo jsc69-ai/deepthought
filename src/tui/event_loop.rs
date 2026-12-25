@@ -9,12 +9,13 @@ pub(super) fn run_loop<B>(
     options: TuiOptions,
 ) -> Result<(), String>
 where
-    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
+    B: RouterBackend + TelemetryBackend + BenchBackend + Send + Sync + 'static,
 {
     let mut state = TuiState::new();
     state.configure_files(options.models_ini.clone(), options.opencode_jsonc.clone());
     state.models_dir = options.models_dir.clone();
     state.mode = options.mode;
+    state.bench.dir = options.benchmark_dir.clone();
     state.colors = theme::ColorDepth::detect();
     state.opencode_provider = options.opencode_provider.clone();
 
@@ -105,7 +106,7 @@ struct Runtime<B> {
 
 impl<B> Runtime<B>
 where
-    B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
+    B: RouterBackend + TelemetryBackend + BenchBackend + Send + Sync + 'static,
 {
     fn new(backend: Arc<B>, options: TuiOptions) -> (Self, mpsc::Receiver<WorkerEvent>) {
         let (sender, receiver) = mpsc::channel();
@@ -128,7 +129,10 @@ where
     }
 
     fn run_due_tasks(&mut self, state: &mut TuiState) {
-        if state.reload.as_ref().is_some_and(|request| request.due) && !state.input_blocked() {
+        if state.reload.as_ref().is_some_and(|request| request.due)
+            && !state.input_blocked()
+            && !state.bench.busy()
+        {
             self.start_reload(state);
         }
 
@@ -155,15 +159,16 @@ where
 
     /// Wie lange höchstens auf eine Eingabe gewartet wird.
     fn poll_timeout(&self, state: &TuiState) -> Duration {
-        if state.awaits_llama_options() {
+        if state.awaits_llama_options() || state.bench.waiting {
             FAST_POLL_INTERVAL
         } else if state.input_blocked()
             || state.refreshing
             || state.telemetry_refreshing
             || state.download_worker_active()
+            || state.bench.busy()
         {
             WORKER_POLL_INTERVAL
-        } else if state.dialog_open() || state.download_open() {
+        } else if state.dialog_open() || !state.telemetry_visible() {
             IDLE_POLL_INTERVAL
         } else {
             let next = if state.telemetry_open() {
@@ -228,6 +233,22 @@ where
             UiAction::MoveParam(request) => state.save_param_move(&request),
             UiAction::SaveConfig(edit) => state.save_config_edit(edit),
             UiAction::StartDelete(plan) => self.start_delete(state, plan),
+            UiAction::BenchLoad => {
+                if let Err(message) =
+                    spawn_bench_load(self.sender.clone(), self.options.benchmark_dir.clone())
+                {
+                    state.bench.fail(message);
+                }
+            }
+            UiAction::BenchPrepare => {
+                if let Err(message) =
+                    spawn_bench_prepare(Arc::clone(&self.backend), self.sender.clone())
+                {
+                    state.bench.fail(message);
+                }
+            }
+            UiAction::StartBench(plan) => self.start_bench(state, plan),
+            UiAction::SaveBench(rows) => state.save_bench(rows),
             UiAction::StartDownload(plan) => self.start_download(state, plan),
             UiAction::HfSearch { seq, query } => {
                 if let Err(message) = spawn_hf_search(
@@ -290,6 +311,24 @@ where
                     format!("Wechselsperre konnte nicht angelegt werden: {message}")
                 }
             })
+    }
+
+    fn start_bench(&self, state: &mut TuiState, plan: BenchPlan) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        // Mit Wechselsperre: Ein eigener Wechsel würde das Modell entladen.
+        let spawned = self.acquire_lock().and_then(|lock| {
+            spawn_bench(
+                Arc::clone(&self.backend),
+                self.sender.clone(),
+                plan.clone(),
+                Arc::clone(&cancel),
+                lock,
+            )
+        });
+        match spawned {
+            Ok(()) => state.begin_bench(plan, cancel),
+            Err(message) => state.bench.fail(message),
+        }
     }
 
     fn start_delete(&self, state: &mut TuiState, plan: RemovalPlan) {

@@ -34,6 +34,7 @@ pub(super) fn execute_simulation(cli: &Cli) -> u8 {
     let config = Config {
         models_dir: sandbox.as_ref().map(SimulationSandbox::models_dir),
         opencode_jsonc: sandbox.as_ref().map(SimulationSandbox::opencode_jsonc),
+        benchmark_dir: sandbox.as_ref().map(SimulationSandbox::benchmark_dir),
         ..Config::default()
     };
 

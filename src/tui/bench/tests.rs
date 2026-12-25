@@ -1,0 +1,277 @@
+use super::*;
+use crate::bench::{PROMPT_DIR, Stat, load_results};
+use crate::simulation::SimulatedRouter;
+use crate::tui::tests::{click_in, key, mouse, render, snapshot_ab, state_with};
+use std::fs;
+use std::sync::mpsc::Receiver;
+use std::thread;
+use tempfile::TempDir;
+
+fn wait(state: &mut TuiState, receiver: &Receiver<WorkerEvent>) {
+    let event = receiver
+        .recv_timeout(Duration::from_secs(10))
+        .expect("Ergebnis des Workers");
+    state.handle_worker_event(event);
+}
+
+fn press(state: &mut TuiState, code: KeyCode) -> UiAction {
+    state.handle_key(key(code))
+}
+
+/// Geöffnete Ansicht mit eingelesenen Dateien aus `directory`.
+fn open(directory: &TempDir) -> TuiState {
+    let mut state = state_with(snapshot_ab());
+    state.bench.dir = Some(directory.path().to_owned());
+    assert_eq!(press(&mut state, KeyCode::Char('b')), UiAction::BenchLoad);
+    let (sender, receiver) = mpsc::channel();
+    spawn_bench_load(sender, state.bench.dir.clone()).unwrap();
+    wait(&mut state, &receiver);
+    state
+}
+
+fn model() -> RunningModel {
+    RunningModel {
+        id: "alpha".to_owned(),
+        settings: "ctx-size=8192".to_owned(),
+    }
+}
+
+fn row(test: &str, comment: &str) -> ResultRow {
+    ResultRow {
+        model: "alpha".to_owned(),
+        settings: "ctx-size=8192".to_owned(),
+        comment: comment.to_owned(),
+        test: test.to_owned(),
+        date: "2026-12-24 18:00".to_owned(),
+        build: "b12977".to_owned(),
+        runs: 3,
+        max_tokens: 256,
+        generation: Stat::of(&[28.0, 29.0]),
+        prompt: Stat::of(&[410.0]),
+        first_token: Some(0.25),
+        total: Some(9.5),
+        accepted_percent: Some(81.0),
+        vram_mib: Some(2048),
+        prompt_tokens: 30,
+        predicted_tokens: 256,
+        disturbed: Disturbed::Yes,
+    }
+}
+
+/// Öffnet den Startdialog und bestätigt ihn.
+fn start(state: &mut TuiState) -> BenchPlan {
+    assert_eq!(press(state, KeyCode::Enter), UiAction::BenchPrepare);
+    state.handle_worker_event(WorkerEvent::BenchPrepared(Ok(Some(model()))));
+    let UiAction::StartBench(plan) = press(state, KeyCode::Enter) else {
+        panic!("Benchmark sollte starten");
+    };
+    state.begin_bench(plan.clone(), Arc::new(AtomicBool::new(false)));
+    plan
+}
+
+#[test]
+fn tests_and_options_can_be_chosen_by_key_and_mouse() {
+    let directory = TempDir::new().unwrap();
+    fs::create_dir(directory.path().join(PROMPT_DIR)).unwrap();
+    fs::write(directory.path().join(PROMPT_DIR).join("eigen.txt"), "Hallo").unwrap();
+    let mut state = open(&directory);
+    let text = render(&mut state, 120, 34);
+    assert!(text.contains("Tests (9 von 9)"), "{text}");
+    assert!(text.contains("Noch keine Ergebnisse"), "{text}");
+    assert!(text.contains("MT-Bench, Frage 121"), "{text}");
+
+    press(&mut state, KeyCode::Char(' '));
+    assert!(!state.bench.tests[0].enabled);
+    press(&mut state, KeyCode::Char('a'));
+    assert_eq!(state.bench.enabled_prompts().len(), 9);
+    press(&mut state, KeyCode::Char('+'));
+    press(&mut state, KeyCode::Right);
+    assert_eq!((state.bench.runs, state.bench.max_tokens), (4, 512));
+
+    let layout = BenchLayout::compute(state.last_area);
+    for button in option_buttons(layout.options, false) {
+        let action = click_in(&mut state, button.rect);
+        let starts = button.kind == BenchButton::Start;
+        assert_eq!(action == UiAction::BenchPrepare, starts);
+    }
+    assert_eq!((state.bench.runs, state.bench.max_tokens), (4, 512));
+    state.bench.waiting = false;
+
+    // Kästchen schaltet sofort, der Name erst, wenn die Zeile gewählt ist.
+    let at = |x: u16, line: u16| Rect::new(layout.tests.x + x, layout.tests.y + 2 + line, 1, 1);
+    click_in(&mut state, at(3, 1));
+    assert!(!state.bench.tests[1].enabled);
+    click_in(&mut state, at(12, 2));
+    assert!(state.bench.tests[2].enabled);
+    click_in(&mut state, at(12, 2));
+    assert!(!state.bench.tests[2].enabled);
+
+    // Abgewählte bleiben beim Neueinlesen abgewählt.
+    state.handle_worker_event(WorkerEvent::BenchLoaded(BenchFiles {
+        prompts: Vec::new(),
+        results: Ok(Vec::new()),
+        problems: Vec::new(),
+    }));
+    assert_eq!(state.bench.enabled_prompts().len(), 6);
+    press(&mut state, KeyCode::Esc);
+    assert_eq!(state.view, ActiveView::Main);
+}
+
+#[test]
+fn start_dialog_asks_for_the_comment_and_warns_before_overwriting() {
+    let directory = TempDir::new().unwrap();
+    save(&directory, &[row("Mathe", "neu"), row("Mathe", "alt")]);
+    let mut state = open(&directory);
+    press(&mut state, KeyCode::Enter);
+    state.handle_worker_event(WorkerEvent::BenchPrepared(Ok(Some(model()))));
+    assert!(!render(&mut state, 80, 24).contains("überschreibt"));
+    for character in "neu".chars() {
+        press(&mut state, KeyCode::Char(character));
+    }
+    let text = render(&mut state, 80, 24);
+    assert!(text.contains("Kommentar: neu"), "{text}");
+    assert!(text.contains("überschreibt 1"), "{text}");
+    press(&mut state, KeyCode::Backspace);
+    assert_eq!(state.bench.start.as_ref().unwrap().replaces, 0);
+
+    let popup = bench_popup_area(state.last_area);
+    let (begin, cancel) = popup_button_rects(popup, START_LABEL, START_CANCEL_LABEL);
+    let mut again = |rect| {
+        let action = click_in(&mut state, rect);
+        assert!(state.bench.start.is_none());
+        state.handle_worker_event(WorkerEvent::BenchPrepared(Ok(Some(model()))));
+        action
+    };
+    assert_eq!(again(cancel), UiAction::None);
+    assert!(matches!(again(begin), UiAction::StartBench(plan) if plan.comment == "ne"));
+}
+
+fn save(directory: &TempDir, rows: &[ResultRow]) {
+    crate::bench::save_results(directory.path(), rows).unwrap();
+}
+
+#[test]
+fn nothing_starts_without_model_or_tests() {
+    let directory = TempDir::new().unwrap();
+    let mut state = open(&directory);
+    press(&mut state, KeyCode::Enter);
+    state.handle_worker_event(WorkerEvent::BenchPrepared(Ok(None)));
+    assert!(render(&mut state, 80, 24).contains("Kein Modell geladen"));
+    press(&mut state, KeyCode::Char('a'));
+    assert_eq!(press(&mut state, KeyCode::Enter), UiAction::None);
+    assert!(render(&mut state, 80, 24).contains("Kein Test ausgewählt"));
+}
+
+#[test]
+fn simulated_run_fills_table_and_file() {
+    let directory = TempDir::new().unwrap();
+    let mut state = open(&directory);
+    state.mode = RunMode::Simulation;
+    press(&mut state, KeyCode::Char('a'));
+    press(&mut state, KeyCode::Char(' '));
+    press(&mut state, KeyCode::Char('-'));
+
+    let backend = Arc::new(SimulatedRouter::new());
+    if backend.running_model().unwrap().is_none() {
+        let id = backend.fetch_snapshot().unwrap().models[0].id.clone();
+        backend.load_model(&id).unwrap();
+        while backend.running_model().unwrap().is_none() {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let (sender, receiver) = mpsc::channel();
+    press(&mut state, KeyCode::Enter);
+    spawn_bench_prepare(Arc::clone(&backend), sender.clone()).unwrap();
+    wait(&mut state, &receiver);
+    let UiAction::StartBench(plan) = press(&mut state, KeyCode::Enter) else {
+        panic!("Benchmark sollte starten");
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    spawn_bench(backend, sender, plan.clone(), Arc::clone(&cancel), None).unwrap();
+    state.begin_bench(plan, cancel);
+    while state.bench.busy() {
+        wait(&mut state, &receiver);
+    }
+    let stored = load_results(directory.path()).unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(
+        (stored[0].test.as_str(), stored[0].runs),
+        ("Code schreiben", 2)
+    );
+    let text = render(&mut state, 120, 34);
+    assert!(text.contains("Letzte Ergebnisse"), "{text}");
+    assert!(text.contains("SIMULATION"), "{text}");
+}
+
+#[test]
+fn running_benchmark_blocks_quitting_and_offers_finished_tests_after_abort() {
+    let directory = TempDir::new().unwrap();
+    let mut state = open(&directory);
+    let plan = start(&mut state);
+    assert!(render(&mut state, 80, 24).contains("Warmlauf"));
+    state.handle_worker_event(WorkerEvent::BenchProgress(BenchEvent::Run {
+        test: 0,
+        run: 1,
+    }));
+    state.handle_worker_event(WorkerEvent::BenchProgress(BenchEvent::Tokens(128)));
+    let text = render(&mut state, 80, 24);
+    assert!(text.contains("Test 1 von 8 · Lauf 2 von 3"), "{text}");
+    assert!(text.contains("▸ Lauf 2"), "{text}");
+    assert_eq!(press(&mut state, KeyCode::Char('q')), UiAction::None);
+    assert_eq!(state.view, ActiveView::Bench);
+
+    state.handle_worker_event(WorkerEvent::BenchProgress(BenchEvent::TestDone {
+        test: 0,
+        result: Box::new(Ok(row(&plan.prompts[0].name, ""))),
+    }));
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(state.handle_key(ctrl_c), UiAction::None);
+    let run = state.bench.run.as_ref().unwrap();
+    assert!(run.cancel.load(Ordering::Relaxed));
+    state.handle_worker_event(WorkerEvent::BenchFinished(Ok(false)));
+    assert!(render(&mut state, 80, 24).contains("Speichern?"));
+    assert_eq!(state.handle_key(ctrl_c), UiAction::Quit);
+    let UiAction::SaveBench(rows) = press(&mut state, KeyCode::Char('y')) else {
+        panic!("fertige Tests sollten gespeichert werden");
+    };
+    state.save_bench(rows);
+    assert_eq!(load_results(directory.path()).unwrap().len(), 1);
+    assert_eq!(state.bench.results.len(), 1);
+}
+
+#[test]
+fn results_stay_available_when_saving_fails() {
+    let directory = TempDir::new().unwrap();
+    let mut state = open(&directory);
+    fs::write(
+        directory.path().join(crate::bench::RESULT_FILE),
+        "fremd;x\n",
+    )
+    .unwrap();
+    state.save_bench(vec![row("Mathe", "")]);
+    assert_eq!(state.bench.unsaved.as_ref().unwrap().rows.len(), 1);
+    assert!(render(&mut state, 80, 24).contains("Speichern fehlgeschlagen"));
+}
+
+#[test]
+fn view_fits_the_smallest_terminal_and_scrolls_results() {
+    let directory = TempDir::new().unwrap();
+    let rows: Vec<_> = (0..40).map(|n| row(&format!("Test {n}"), "")).collect();
+    save(&directory, &rows);
+    let mut state = open(&directory);
+    for (width, height) in [(60, 22), (80, 24), (200, 60)] {
+        let text = render(&mut state, width, height);
+        assert!(text.contains("Token/s"), "{text}");
+        assert!(text.contains("28,5 ±0,7 !"), "{text}");
+        assert!(text.contains("Esc: zurück"), "{text}");
+    }
+    render(&mut state, 80, 24);
+    let results = BenchLayout::compute(state.last_area).results;
+    let track = scrollbar_area_for_list(results, 40).unwrap();
+    click_in(&mut state, Rect::new(track.x, track.bottom() - 1, 1, 1));
+    assert!(render(&mut state, 80, 24).contains("Test 39"));
+    let up = MouseEventKind::ScrollUp;
+    let before = state.bench.results_table.selected();
+    state.handle_mouse(mouse(up, results.x + 5, results.y + 3));
+    assert!(state.bench.results_table.selected() < before);
+}

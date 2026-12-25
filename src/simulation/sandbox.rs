@@ -1,6 +1,7 @@
 //! Wegwerf-Verzeichnis mit Beispieldateien.
 
 use super::*;
+use crate::bench::PROMPT_DIR;
 
 /// Wegwerf-Verzeichnis mit Beispiel-`models.ini`, -`opencode.jsonc` und
 /// Platzhalterdateien für die TUI im Simulationsmodus.
@@ -41,7 +42,18 @@ impl SimulationSandbox {
         self.root.join("opencode.jsonc")
     }
 
+    /// Ordner für eigene Prompts und Ergebnisse des Benchmarks.
+    pub fn benchmark_dir(&self) -> PathBuf {
+        self.root.clone()
+    }
+
     fn populate(&self) -> io::Result<()> {
+        let prompts = self.root.join(PROMPT_DIR);
+        fs::create_dir(&prompts)?;
+        fs::write(
+            prompts.join("beispiel.txt"),
+            "Eigener Prompt des Simulationsmodus: Erkläre in drei Sätzen, was ein Benchmark ist.\n",
+        )?;
         let models_dir = self.models_dir();
         fs::create_dir(&models_dir)?;
 
