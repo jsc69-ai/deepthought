@@ -52,7 +52,32 @@ impl TuiState {
             return UiAction::None;
         }
 
+        if self.bench.delete.is_some() {
+            let (delete, keep) =
+                popup_button_rects(bench_popup_area(area), DELETE_LABEL, KEEP_LABEL);
+            if hit(delete) {
+                return self.confirm_delete_results();
+            }
+            if hit(keep) {
+                self.bench.delete = None;
+            }
+            return UiAction::None;
+        }
+
+        self.sync_result_filter();
+        self.bench.filter.typing = false;
         let layout = BenchLayout::compute(area);
+        for (button, _, rect) in result_buttons(layout.results) {
+            if hit(rect) {
+                match button {
+                    ResultButton::Model => self.bench.next_model_filter(),
+                    ResultButton::Search => self.bench.start_search(),
+                    ResultButton::Delete => self.bench.request_delete_results(false),
+                    ResultButton::DeleteAll => self.bench.request_delete_results(true),
+                }
+                return UiAction::None;
+            }
+        }
         for button in option_buttons(layout.options, self.bench.busy()) {
             if hit(button.rect) {
                 return self.press_bench_button(button.kind);
@@ -63,7 +88,7 @@ impl TuiState {
             (
                 BenchFocus::Results,
                 layout.results,
-                self.bench.results_len(),
+                self.bench.filter.shown_count(),
             ),
             (BenchFocus::Text, text, self.bench.panel.total()),
         ];
@@ -124,14 +149,14 @@ impl TuiState {
             return;
         }
         let list = layout.results;
-        if let Some(offset) = scrollbar_jump(list, self.bench.results_len(), row) {
+        if let Some(offset) = scrollbar_jump(list, self.bench.filter.shown_count(), row) {
             *self.bench.table_of(BenchFocus::Results).0 =
                 TableState::new().with_offset(offset).with_selected(offset);
         }
     }
 
     fn scroll_bench(&mut self, column: u16, row: u16, area: Rect, delta: isize) -> UiAction {
-        if self.bench.start.is_some() || self.bench.unsaved.is_some() {
+        if self.bench.dialog_open() {
             return UiAction::None;
         }
         let layout = BenchLayout::compute(area);

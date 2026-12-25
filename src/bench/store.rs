@@ -1,6 +1,7 @@
 //! Ergebnisse als CSV-Datei: Semikolon, Dezimalkomma, UTF-8 mit Kennung, damit
 //! deutsch eingestellte Tabellenprogramme sie direkt öffnen.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write as _};
 use std::path::Path;
@@ -193,28 +194,51 @@ pub fn load_results<T: StoredRow>(dir: &Path) -> Result<Vec<T>, String> {
 /// Lässt sich die vorhandene Datei nicht ganz lesen, bleibt sie unverändert.
 pub fn save_results<T: StoredRow>(dir: &Path, rows: &[T]) -> Result<Vec<T>, String> {
     let path = dir.join(T::FILE);
-    let text = |error: crate::edit::FileEditError| error.to_string();
     let mut all = load_results::<T>(dir)?;
     all.retain(|old| !rows.iter().any(|new| new.replaces(old)));
     all.extend(rows.iter().cloned());
+    write_results(&path, &all)?;
+    Ok(all)
+}
 
+/// Löscht genau diese Zeilen; liefert den Rest und die Zahl der gelöschten.
+/// Lässt sich die Datei nicht ganz lesen, bleibt sie unverändert.
+pub fn delete_results<T: StoredRow>(dir: &Path, rows: &[T]) -> Result<(Vec<T>, usize), String> {
+    let mut all = load_results::<T>(dir)?;
+    let before = all.len();
+    // Frisch gemessene Werte sind genauer als die Datei; dort zählt der Text.
+    let unwanted: HashSet<Vec<String>> = rows.iter().map(T::fields).collect();
+    all.retain(|row| !unwanted.contains(&row.fields()));
+    let deleted = before - all.len();
+    if deleted == 0 {
+        return Err(format!(
+            "{} wurde inzwischen geändert; bitte mit r neu lesen.",
+            T::FILE
+        ));
+    }
+    write_results(&dir.join(T::FILE), &all)?;
+    Ok((all, deleted))
+}
+
+fn write_results<T: StoredRow>(path: &Path, all: &[T]) -> Result<(), String> {
+    let text = |error: crate::edit::FileEditError| error.to_string();
     let mut content = String::from(BOM);
     push_line(&mut content, T::HEADER);
-    for row in &all {
+    for row in all {
         push_line(&mut content, &row.fields());
     }
-    let created = OpenOptions::new().write(true).create_new(true).open(&path);
+    let created = OpenOptions::new().write(true).create_new(true).open(path);
     match created {
         Ok(mut file) => file
             .write_all(content.as_bytes())
             .map_err(|error| format!("{}: {error}", path.display()))?,
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            let stored = read_text(&path, T::FILE).map_err(text)?;
-            write_text_preserving_format(&path, T::FILE, &stored, &content).map_err(text)?;
+            let stored = read_text(path, T::FILE).map_err(text)?;
+            write_text_preserving_format(path, T::FILE, &stored, &content).map_err(text)?;
         }
         Err(error) => return Err(format!("{}: {error}", path.display())),
     }
-    Ok(all)
+    Ok(())
 }
 
 fn push_line<S: AsRef<str>>(content: &mut String, fields: &[S]) {

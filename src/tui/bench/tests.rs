@@ -1,7 +1,9 @@
 use super::*;
-use crate::bench::{PROMPT_DIR, Reply, Stat, Verdict, load_results};
+use crate::bench::{
+    PROMPT_DIR, Reply, Stat, StoredRow, Tally, Verdict, delete_results, load_results, save_results,
+};
 use crate::simulation::SimulatedRouter;
-use crate::tui::tests::{click_in, key, mouse, render, snapshot_ab, state_with};
+use crate::tui::tests::{click_in, entry, key, mouse, render, snapshot_ab, state_with};
 use std::fs;
 use std::sync::mpsc::Receiver;
 use std::thread;
@@ -209,7 +211,7 @@ fn simulated_run_fills_table_and_file() {
         ("Code schreiben", 2)
     );
     let text = render(&mut state, 120, 34);
-    assert!(text.contains("Letzte Ergebnisse"), "{text}");
+    assert!(text.contains("Ergebnisse (1 von 1)"), "{text}");
     assert!(text.contains("SIMULATION"), "{text}");
 }
 
@@ -353,7 +355,7 @@ fn simulated_check_judges_answers_and_keeps_its_own_file() {
             .is_empty()
     );
     let text = render(&mut state, 130, 34);
-    assert!(text.contains("Letzte Prüfungen (SIMULATION) (1)"), "{text}");
+    assert!(text.contains("Prüfungen (1 von 1)"), "{text}");
     assert!(text.contains(&stored[0].tally.summary()), "{text}");
     assert!(text.contains("SIMULATION"), "{text}");
 
@@ -507,4 +509,234 @@ fn long_prompts_scroll_by_key_wheel_and_scrollbar() {
     press(&mut state, KeyCode::Home);
     render(&mut state, 100, 30);
     assert_eq!(state.bench.panel.offset, 0);
+}
+
+fn row_of(model: &str, test: &str, comment: &str) -> ResultRow {
+    ResultRow {
+        model: model.to_owned(),
+        ..row(test, comment)
+    }
+}
+
+fn check_of(model: &str, wrong: &str) -> CheckRow {
+    CheckRow {
+        model: model.to_owned(),
+        settings: "ctx-size=8192".to_owned(),
+        comment: String::new(),
+        date: "2026-12-25 18:00".to_owned(),
+        build: "b12977".to_owned(),
+        runs: 1,
+        max_tokens: 2048,
+        tasks: 3,
+        tally: Tally {
+            correct: 2,
+            wrong: 1,
+            ..Tally::default()
+        },
+        wrong_tasks: wrong.to_owned(),
+        cut_tasks: String::new(),
+    }
+}
+
+fn shown(state: &BenchState) -> Vec<(String, String)> {
+    let rows = state.shown_results().into_iter();
+    rows.map(|row| (row.model.clone(), row.test.clone()))
+        .collect()
+}
+
+#[test]
+fn results_are_filtered_by_model_and_search() {
+    let directory = TempDir::new().unwrap();
+    let rows = [
+        row_of("alpha", "Mathe", "mit MTP"),
+        row_of("alpha", "Logik", ""),
+        row_of("alpha-q4", "Mathe", ""),
+        row_of("beta", "Mathe", ""),
+    ];
+    save(&directory, &rows);
+    let mut state = open(&directory);
+    // Vorgabe ist das geladene Modell, genau und nicht nur dem Anfang nach.
+    let text = render(&mut state, 130, 34);
+    assert!(
+        text.contains("Ergebnisse (2 von 4) · alpha (geladen)"),
+        "{text}"
+    );
+    assert_eq!(state.bench.filter.shown_count(), 2);
+
+    press(&mut state, KeyCode::Char('f'));
+    assert_eq!(state.bench.filter.shown_count(), 4);
+    press(&mut state, KeyCode::Char('f'));
+    assert_eq!(shown(&state.bench), [("alpha-q4".into(), "Mathe".into())]);
+    press(&mut state, KeyCode::Char('f'));
+    assert_eq!(shown(&state.bench), [("beta".into(), "Mathe".into())]);
+    press(&mut state, KeyCode::Char('f'));
+    assert_eq!(state.bench.filter.shown_count(), 2);
+
+    // Alle Wörter müssen passen; Ziffern und Buchstaben gehören zur Suche.
+    press(&mut state, KeyCode::Char('/'));
+    for character in "mtp mathe 2026".chars() {
+        assert_eq!(press(&mut state, KeyCode::Char(character)), UiAction::None);
+    }
+    assert_eq!(state.view, ActiveView::Bench);
+    assert_eq!(shown(&state.bench), [("alpha".into(), "Mathe".into())]);
+    for (width, height) in [(60, 22), (80, 24), (130, 34)] {
+        let text = render(&mut state, width, height);
+        assert!(text.contains("Suche: mtp mathe 2026▏"), "{text}");
+        assert!(text.contains("[ X: Alle ]"), "{text}");
+    }
+    press(&mut state, KeyCode::Enter);
+    assert_eq!(state.bench.filter.shown_count(), 1);
+    press(&mut state, KeyCode::Char('/'));
+    press(&mut state, KeyCode::Esc);
+    assert_eq!(state.bench.filter.shown_count(), 2);
+}
+
+#[test]
+fn filter_follows_the_loaded_model_and_shows_all_without_one() {
+    let directory = TempDir::new().unwrap();
+    save(
+        &directory,
+        &[row_of("alpha", "A", ""), row_of("beta", "B", "")],
+    );
+    let mut state = open(&directory);
+    render(&mut state, 80, 24);
+    assert_eq!(shown(&state.bench), [("alpha".into(), "A".into())]);
+    state.snapshot = Some(Snapshot::new(vec![entry("beta", ModelState::Loaded)]));
+    render(&mut state, 80, 24);
+    assert_eq!(shown(&state.bench), [("beta".into(), "B".into())]);
+    state.snapshot = Some(Snapshot::new(vec![entry("beta", ModelState::Unloaded)]));
+    let text = render(&mut state, 80, 24);
+    assert!(text.contains("alle Modelle (keines geladen)"), "{text}");
+    assert_eq!(state.bench.filter.shown_count(), 2);
+}
+
+#[test]
+fn one_or_all_shown_results_can_be_deleted() {
+    let directory = TempDir::new().unwrap();
+    // Mehr Stellen als in der Datei: Gelöscht wird trotzdem die richtige Zeile.
+    let mut precise = row_of("alpha", "A", "");
+    precise.generation = Stat::of(&[28.123_456, 29.0]);
+    let rows = [
+        precise.clone(),
+        row_of("alpha", "B", ""),
+        row_of("alpha", "C", ""),
+        row_of("beta", "D", ""),
+    ];
+    save(&directory, &rows);
+    let mut state = open(&directory);
+    state.bench.set_results(rows.to_vec());
+    let stored = |directory: &TempDir| -> Vec<String> {
+        let rows = load_results::<ResultRow>(directory.path()).unwrap();
+        rows.into_iter().map(|row| row.test).collect()
+    };
+
+    render(&mut state, 80, 24);
+    press(&mut state, KeyCode::Char('x'));
+    let text = render(&mut state, 60, 22);
+    assert!(text.contains("Dieses Ergebnis löschen"), "{text}");
+    // Enter löscht nicht, Esc bricht ab, und die Tabs sind gesperrt.
+    assert_eq!(press(&mut state, KeyCode::Enter), UiAction::None);
+    press(&mut state, KeyCode::Char('1'));
+    assert_eq!(state.view, ActiveView::Bench);
+    press(&mut state, KeyCode::Esc);
+    assert_eq!(stored(&directory).len(), 4);
+
+    press(&mut state, KeyCode::Delete);
+    let UiAction::DeleteBench(rows) = press(&mut state, KeyCode::Char('y')) else {
+        panic!("sollte löschen");
+    };
+    state.delete_bench(rows);
+    assert_eq!(stored(&directory), ["B", "C", "D"]);
+
+    // Alle angezeigten per Maus; das andere Modell bleibt.
+    render(&mut state, 80, 24);
+    let results = BenchLayout::compute(state.last_area).results;
+    let button = result_buttons(results)[3].2;
+    click_in(&mut state, button);
+    let text = render(&mut state, 80, 24);
+    assert!(
+        text.contains("Alle angezeigten Ergebnisse löschen: 2"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Nicht angezeigte bleiben erhalten: 1"),
+        "{text}"
+    );
+    let (delete, _) =
+        popup_button_rects(bench_popup_area(state.last_area), DELETE_LABEL, KEEP_LABEL);
+    let UiAction::DeleteBench(rows) = click_in(&mut state, delete) else {
+        panic!("sollte löschen");
+    };
+    state.delete_bench(rows);
+    assert_eq!(stored(&directory), ["D"]);
+    assert!(render(&mut state, 80, 24).contains("Nichts passt zum Filter"));
+}
+
+#[test]
+fn correctness_results_have_the_same_filter_and_deletion() {
+    let directory = TempDir::new().unwrap();
+    let mut rows = [
+        check_of("alpha", "Logik"),
+        check_of("alpha", "Mathe"),
+        check_of("beta", "Mathe"),
+    ];
+    rows[1].comment = "zweiter".to_owned();
+    save_results(directory.path(), &rows).unwrap();
+    save(&directory, &[row("A", "")]);
+    let mut state = open(&directory);
+    press(&mut state, KeyCode::Char('m'));
+    let text = render(&mut state, 80, 24);
+    assert!(text.contains("Prüfungen (2 von 3)"), "{text}");
+    press(&mut state, KeyCode::Char('/'));
+    for character in "mathe".chars() {
+        press(&mut state, KeyCode::Char(character));
+    }
+    press(&mut state, KeyCode::Enter);
+    press(&mut state, KeyCode::Char('X'));
+    let UiAction::DeleteBench(rows) = press(&mut state, KeyCode::Char('y')) else {
+        panic!("sollte löschen");
+    };
+    state.delete_bench(rows);
+    let left = load_results::<CheckRow>(directory.path()).unwrap();
+    let left: Vec<_> = left
+        .iter()
+        .map(|row| (&*row.model, &*row.wrong_tasks))
+        .collect();
+    assert_eq!(left, [("alpha", "Logik"), ("beta", "Mathe")]);
+    // Die Datei der anderen Art bleibt unberührt.
+    assert_eq!(
+        load_results::<ResultRow>(directory.path()).unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn deleting_waits_for_the_run_and_respects_foreign_changes() {
+    let directory = TempDir::new().unwrap();
+    save(&directory, &[row("A", "")]);
+    let mut state = open(&directory);
+    start(&mut state);
+    press(&mut state, KeyCode::Char('X'));
+    assert!(state.bench.delete.is_none());
+    state.bench.run = None;
+
+    // Inzwischen steht etwas anderes in der Datei.
+    let file = directory.path().join(ResultRow::FILE);
+    fs::remove_file(&file).unwrap();
+    save(&directory, &[row("B", "")]);
+    press(&mut state, KeyCode::Char('X'));
+    let UiAction::DeleteBench(rows) = press(&mut state, KeyCode::Char('y')) else {
+        panic!("sollte löschen");
+    };
+    state.delete_bench(rows);
+    assert!(render(&mut state, 100, 24).contains("inzwischen geändert"));
+    assert_eq!(
+        load_results::<ResultRow>(directory.path()).unwrap().len(),
+        1
+    );
+
+    // Eine unlesbare Datei bleibt, wie sie ist.
+    fs::write(&file, "fremd;anders\r\n").unwrap();
+    assert!(delete_results(directory.path(), &[row("B", "")]).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "fremd;anders\r\n");
 }

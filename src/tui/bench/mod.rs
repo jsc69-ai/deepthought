@@ -5,6 +5,7 @@ use super::*;
 mod keys;
 mod mouse;
 mod panel;
+mod results;
 mod state;
 mod view;
 mod workers;
@@ -13,6 +14,7 @@ mod workers;
 pub(super) mod tests;
 
 use self::panel::*;
+pub(in crate::tui) use self::results::*;
 pub(in crate::tui) use self::state::*;
 pub(in crate::tui) use self::view::*;
 pub(in crate::tui) use self::workers::*;

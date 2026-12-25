@@ -599,6 +599,15 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
     Lauf die Zeilen der erneut gelaufenen Tests. Die Einstellungen meldet der
     Router für das laufende Modell; Adresse, Port und Schlüssel fehlen darin.
     Eine Datei mit fremden oder unlesbaren Zeilen wird nie überschrieben.
+  - Die Ergebnistabelle zeigt in beiden Arten zuerst nur das geladene Modell;
+    ohne geladenes Modell alle. `f` wechselt zu allen und dann zu jedem
+    einzelnen Modell mit Ergebnissen. `/` sucht zusätzlich in Modell, Kommentar,
+    Test, Einstellungen und Datum; alle Wörter müssen vorkommen, `Esc` leert die
+    Suche.
+  - `x`/`Entf` löscht das ausgewählte Ergebnis, `X` alle angezeigten. Die
+    Rückfrage nennt Zahl und Filter; bestätigt wird mit `y` oder Klick.
+    Gelöscht wird endgültig aus der CSV-Datei, während eines Laufs gar nicht.
+    Für alles gibt es Schaltflächen unter der Tabelle.
   - **Richtigkeitsprüfung (`m` oder `[ Modus ]`):** 15 Aufgaben mit eindeutiger
     Lösung (drei aus MT-Bench, zwölf eigene, auf Englisch). Das Modell soll mit
     der Zeile `ANSWER: <Lösung>` enden; DeepThought vergleicht sie mit der

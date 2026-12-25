@@ -152,6 +152,8 @@ pub(in crate::tui) struct BenchState {
     pub(super) run: Option<BenchRun>,
     pub(super) unsaved: Option<UnsavedResults>,
     pub(super) notice: Option<Notice>,
+    pub(super) filter: ResultFilter,
+    pub(super) delete: Option<DeleteDialog>,
     /// Dateien wurden schon gelesen; danach nur noch mit `r`.
     loaded: bool,
 }
@@ -177,6 +179,8 @@ impl BenchState {
             run: None,
             unsaved: None,
             notice: None,
+            filter: ResultFilter::new(),
+            delete: None,
             loaded: false,
         }
     }
@@ -194,7 +198,7 @@ impl BenchState {
     }
 
     pub(in crate::tui) fn dialog_open(&self) -> bool {
-        self.start.is_some() || self.has_unsaved()
+        self.start.is_some() || self.has_unsaved() || self.delete.is_some()
     }
 
     pub(in crate::tui) fn has_unsaved(&self) -> bool {
@@ -206,8 +210,15 @@ impl BenchState {
         Arc::clone(&self.run.as_ref().expect("laufender Benchmark").cancel)
     }
 
-    pub(in crate::tui) fn stop_dragging(&mut self) {
+    /// Ziffern gehören zum Suchtext.
+    pub(in crate::tui) fn typing(&self) -> bool {
+        self.filter.typing
+    }
+
+    /// Beim Wechsel in einen anderen Tab.
+    pub(in crate::tui) fn leave(&mut self) {
         self.dragging = None;
+        self.filter.typing = false;
     }
 
     /// Fortschritt für die Tab-Leiste.
@@ -236,13 +247,6 @@ impl BenchState {
         }
     }
 
-    pub(super) fn results_len(&self) -> usize {
-        match self.kind {
-            BenchKind::Speed => self.results.len(),
-            BenchKind::Check => self.checks.len(),
-        }
-    }
-
     /// Tabelle und Zeilenzahl eines Bereichs in der gewählten Art.
     pub(super) fn table_of(&mut self, focus: BenchFocus) -> (&mut TableState, usize) {
         match (focus, self.kind) {
@@ -251,10 +255,10 @@ impl BenchState {
                 (&mut list.table, list.tests.len())
             }
             (BenchFocus::Results | BenchFocus::Text, BenchKind::Speed) => {
-                (&mut self.results_table, self.results.len())
+                (&mut self.results_table, self.filter.shown_count())
             }
             (BenchFocus::Results | BenchFocus::Text, BenchKind::Check) => {
-                (&mut self.checks_table, self.checks.len())
+                (&mut self.checks_table, self.filter.shown_count())
             }
         }
     }
@@ -273,6 +277,7 @@ impl BenchState {
             BenchKind::Speed => BenchKind::Check,
             BenchKind::Check => BenchKind::Speed,
         };
+        self.refilter();
     }
 
     pub(super) fn enabled_prompts(&self) -> Vec<BenchPrompt> {
@@ -290,7 +295,8 @@ impl BenchState {
     }
 
     pub(super) fn selected_result(&self) -> Option<&ResultRow> {
-        self.results.get(self.results_table.selected()?)
+        let shown = self.shown_results();
+        shown.get(self.results_table.selected()?).copied()
     }
 
     pub(super) fn toggle_test(&mut self, index: usize) {
@@ -334,19 +340,19 @@ impl BenchState {
         list.max_tokens = steps[index.saturating_add_signed(delta).min(steps.len() - 1)];
     }
 
-    fn set_results(&mut self, mut results: Vec<ResultRow>) {
+    pub(super) fn set_results(&mut self, mut results: Vec<ResultRow>) {
         // Stabil: Die Tests eines Laufs behalten ihre Reihenfolge.
         results.sort_by(|a, b| b.date.cmp(&a.date));
-        let selected = (!results.is_empty()).then_some(0);
         self.results = results;
-        self.results_table = TableState::new().with_selected(selected);
+        self.results_table = TableState::new();
+        self.refilter();
     }
 
-    fn set_checks(&mut self, mut checks: Vec<CheckRow>) {
+    pub(super) fn set_checks(&mut self, mut checks: Vec<CheckRow>) {
         checks.sort_by(|a, b| b.date.cmp(&a.date));
-        let selected = (!checks.is_empty()).then_some(0);
         self.checks = checks;
-        self.checks_table = TableState::new().with_selected(selected);
+        self.checks_table = TableState::new();
+        self.refilter();
     }
 }
 
@@ -463,6 +469,8 @@ impl TuiState {
     pub(in crate::tui) fn begin_bench(&mut self, plan: BenchPlan, cancel: Arc<AtomicBool>) {
         self.bench.notice = None;
         self.bench.panel.stale = true;
+        self.sync_result_filter();
+        self.bench.set_loaded_model(Some(plan.model.id.clone()));
         if plan.kind == BenchKind::Check {
             self.bench.replies.clear();
             self.bench.panel.show_output = true;

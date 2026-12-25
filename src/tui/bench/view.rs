@@ -9,7 +9,8 @@ const CHECK_HINTS: &str = "Leertaste: an/aus   a: alle   +/-: Durchläufe   ←/
 const TEXT_HINTS: &str =
     "↑/↓: Blättern   Tab: Bereich   Enter: Start   m: Modus   r: neu lesen   Esc: zurück";
 const OUTPUT_HINTS: &str = "↑/↓: Blättern   ←/→: Lauf   p: Prompt/Ausgabe   Tab: Bereich   Enter: Start   m: Modus   Esc: zurück";
-const RESULT_HINTS: &str = "↑/↓: Ergebnis   Tab: Bereich   Enter: Start   m: Modus   r: neu lesen   Esc: zurück   q: Beenden";
+const RESULT_HINTS: &str = "↑/↓: Ergebnis   f: Modell   /: Suche   x/Entf: Löschen   X: alle löschen   Tab: Bereich   Enter: Start   Esc: zurück";
+const SEARCH_HINTS: &str = "Tippen: Suchen   Enter: Fertig   Esc: Suche leeren";
 const RUN_HINTS: &str =
     "Esc: Abbrechen   ↑/↓: Auswahl   Tab: Bereich   1-4: Ansicht, Lauf geht weiter";
 const RUN_CHECK_HINTS: &str = "Esc: Abbrechen   ↑/↓: Auswahl   p: Prompt/Ausgabe   Tab: Bereich   1-4: Ansicht, Lauf geht weiter";
@@ -116,6 +117,7 @@ pub(super) fn bench_popup_area(area: Rect) -> Rect {
 }
 
 pub(in crate::tui) fn draw_bench_view(frame: &mut Frame, area: Rect, state: &mut TuiState) {
+    state.sync_result_filter();
     let layout = BenchLayout::compute(area);
     draw_status(frame, layout.status, state);
     draw_options(frame, layout.options, state);
@@ -134,6 +136,7 @@ pub(in crate::tui) fn draw_bench_view(frame: &mut Frame, area: Rect, state: &mut
     }
     let bench = &state.bench;
     let hints = match (bench.focus, bench.kind) {
+        _ if bench.filter.typing => SEARCH_HINTS,
         (_, BenchKind::Speed) if bench.busy() => RUN_HINTS,
         (_, BenchKind::Check) if bench.busy() => RUN_CHECK_HINTS,
         (BenchFocus::Results, _) => RESULT_HINTS,
@@ -149,6 +152,8 @@ pub(in crate::tui) fn draw_bench_view(frame: &mut Frame, area: Rect, state: &mut
         draw_unsaved(frame, area, unsaved, state.mode);
     } else if let Some(dialog) = &state.bench.start {
         draw_start(frame, area, dialog, &state.bench, state.mode);
+    } else if let Some(dialog) = &state.bench.delete {
+        draw_delete(frame, area, dialog, state.mode);
     }
 }
 
@@ -333,25 +338,33 @@ type Column<T> = (u16, &'static str, Constraint, fn(&T) -> String);
 fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState) {
     let bench = &mut state.bench;
     let name = match bench.kind {
-        BenchKind::Speed => "Letzte Ergebnisse",
-        BenchKind::Check => "Letzte Prüfungen",
+        BenchKind::Speed => "Ergebnisse",
+        BenchKind::Check => "Prüfungen",
     };
-    let title = format!(" {} ({}) ", state.mode.title(name), bench.results_len());
+    let (shown, total) = (bench.filter.shown_count(), bench.total_len());
+    let filter = sanitize_cell(&bench.filter.describe());
+    let title = format!(" {name} ({shown} von {total}) · {filter} ");
     let focused = bench.focus == BenchFocus::Results;
-    if bench.results_len() == 0 {
+    if shown == 0 {
         let text = if bench.waiting {
             "Ergebnisse werden gelesen …"
-        } else {
+        } else if total == 0 {
             "Noch keine Ergebnisse."
+        } else {
+            "Nichts passt zum Filter. f wechselt das Modell, / ändert die Suche."
         };
         frame.render_widget(
-            Paragraph::new(text).style(theme::muted()).block(
-                panel_block()
-                    .title(styled_line(title, theme::accent_bold()))
-                    .border_style(theme::border(focused)),
-            ),
+            Paragraph::new(text)
+                .wrap(Wrap { trim: true })
+                .style(theme::muted())
+                .block(
+                    panel_block()
+                        .title(styled_line(title, theme::accent_bold()))
+                        .border_style(theme::border(focused)),
+                ),
             area,
         );
+        draw_result_buttons(frame, area);
         return;
     }
     if bench.kind == BenchKind::Check {
@@ -374,8 +387,10 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState) {
                 row.wrong_tasks.clone()
             }),
         ];
-        let table = &mut bench.checks_table;
-        draw_rows(frame, area, title, &columns, &bench.checks, table, focused);
+        let mut table = std::mem::take(&mut bench.checks_table);
+        let rows = bench.shown_checks();
+        draw_rows(frame, area, title, &columns, &rows, &mut table, focused);
+        bench.checks_table = table;
         return;
     }
     let columns: [Column<ResultRow>; 9] = [
@@ -415,8 +430,10 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState) {
             }
         }),
     ];
-    let table = &mut bench.results_table;
-    draw_rows(frame, area, title, &columns, &bench.results, table, focused);
+    let mut table = std::mem::take(&mut bench.results_table);
+    let rows = bench.shown_results();
+    draw_rows(frame, area, title, &columns, &rows, &mut table, focused);
+    bench.results_table = table;
 }
 
 fn draw_rows<T>(
@@ -424,7 +441,7 @@ fn draw_rows<T>(
     area: Rect,
     title: String,
     columns: &[Column<T>],
-    results: &[T],
+    results: &[&T],
     state: &mut TableState,
     focused: bool,
 ) {
@@ -448,6 +465,40 @@ fn draw_rows<T>(
     );
     frame.render_stateful_widget(table, area, state);
     draw_table_scrollbar(frame, area, results.len(), state.offset());
+    draw_result_buttons(frame, area);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ResultButton {
+    Model,
+    Search,
+    Delete,
+    DeleteAll,
+}
+
+/// Schaltflächen rechts im unteren Rahmen, auch für Klicks.
+pub(super) fn result_buttons(area: Rect) -> [(ResultButton, &'static str, Rect); 4] {
+    let buttons = [
+        (ResultButton::Model, "[ f: Modell ]"),
+        (ResultButton::Search, "[ /: Suche ]"),
+        (ResultButton::Delete, "[ x: Löschen ]"),
+        (ResultButton::DeleteAll, "[ X: Alle ]"),
+    ];
+    let width = |label: &str| label.chars().count() as u16;
+    let total: u16 = buttons.iter().map(|(_, label)| width(label) + 1).sum();
+    let mut x = area.right().saturating_sub(total + 1).max(area.x + 1);
+    let y = area.bottom().saturating_sub(1);
+    buttons.map(|(button, label)| {
+        let rect = Rect::new(x, y, width(label), 1).intersection(area);
+        x += width(label) + 1;
+        (button, label, rect)
+    })
+}
+
+fn draw_result_buttons(frame: &mut Frame, area: Rect) {
+    for (_, label, rect) in result_buttons(area) {
+        frame.render_widget(styled_line(label, theme::chip()), rect);
+    }
 }
 
 /// Alles zum gewählten Ergebnis, was nicht in die Tabelle passt.
@@ -488,7 +539,8 @@ fn draw_detail(frame: &mut Frame, area: Rect, bench: &BenchState) {
 
 fn draw_check_detail(frame: &mut Frame, area: Rect, bench: &BenchState) {
     let selected = bench.checks_table.selected();
-    let Some(row) = selected.and_then(|index| bench.checks.get(index)) else {
+    let shown = bench.shown_checks();
+    let Some(row) = selected.and_then(|index| shown.get(index)) else {
         return;
     };
     // Die Fehler zuerst: rechts wird auf schmalen Fenstern abgeschnitten.
@@ -558,6 +610,28 @@ fn draw_start(
         content,
         START_LABEL,
         START_CANCEL_LABEL,
+    );
+}
+
+fn draw_delete(frame: &mut Frame, area: Rect, dialog: &DeleteDialog, mode: RunMode) {
+    let mut content: Vec<Line> = dialog
+        .lines
+        .iter()
+        .map(|line| Line::from(sanitize_cell(line)))
+        .collect();
+    content[0] = content[0].clone().style(theme::warning_bold());
+    content.push(Line::default());
+    content.push(styled_line(
+        "Das lässt sich nicht rückgängig machen.",
+        theme::muted(),
+    ));
+    draw_dialog_popup(
+        frame,
+        bench_popup_area(area),
+        &mode.title("Ergebnisse löschen"),
+        content,
+        DELETE_LABEL,
+        KEEP_LABEL,
     );
 }
 

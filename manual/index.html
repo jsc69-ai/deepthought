@@ -687,12 +687,12 @@ ist nur in der TUI verfügbar.
 │ [x] Buchstaben                 ✓ richtig│││                                                                          │
 │ [x] Programm lesen             ✓ richtig│││                                                                          │
 ╰──────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────╯
-╭ Letzte Prüfungen (SIMULATION) (1) ───────────────────────────────────────────────────────────────────────────────────╮
+╭ Prüfungen (1 von 1) · sim-qwen3-8b (geladen) ────────────────────────────────────────────────────────────────────────╮
 │ Datum            Modell               Kommentar            Richtig     Falsch Gekürzt Falsche Aufgaben               │
 │&gt;2026-12-25 14:12 sim-qwen3-8b                              14 von 15   1      0       Logik                          │
 │                                                                                                                      │
 │                                                                                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╰────────────────────────────────────────────────────────────────[ f: Modell ]─[ /: Suche ]─[ x: Löschen ]─[ X: Alle ]─╯
  Falsch: Logik · 15 Aufgaben · Läufe: 1 · bis 2048 Token · 2026-12-25 14:12 · llama.cpp Simulation
  ctx-size=16384 flash-attn=on n-gpu-layers=99
 ✓ SIMULATION (nur Beispieldateien): 14 von 15 richtig, 1 falsch, 0 abgeschnitten. In richtigkeit.csv gespeichert.
@@ -712,6 +712,10 @@ r: neu lesen   Esc: zurück</pre>
   <tr><td><kbd>Tab</kbd></td><td>Zwischen Testliste, rechtem Feld und Ergebnissen wechseln</td></tr>
   <tr><td><kbd>↑</kbd> / <kbd>↓</kbd>, <kbd>Bild↑</kbd> / <kbd>Bild↓</kbd></td><td>Auswählen, im rechten Feld blättern. Mausrad und Scrollbalken gehen ebenfalls.</td></tr>
   <tr><td><kbd>p</kbd></td><td>Rechtes Feld zwischen Prompt und Ausgabe umschalten (nur Richtigkeit)</td></tr>
+  <tr><td><kbd>f</kbd></td><td>Ergebnisse nach Modell filtern: geladenes Modell, alle, dann jedes einzelne</td></tr>
+  <tr><td><kbd>/</kbd></td><td>In den Ergebnissen suchen; <kbd>Enter</kbd> beendet die Eingabe, <kbd>Esc</kbd> leert die Suche</td></tr>
+  <tr><td><kbd>x</kbd> / <kbd>Entf</kbd></td><td>Ausgewähltes Ergebnis löschen, mit Rückfrage</td></tr>
+  <tr><td><kbd>X</kbd></td><td>Alle angezeigten Ergebnisse löschen, mit Rückfrage</td></tr>
   <tr><td><kbd>r</kbd></td><td>Eigene Prompts und Ergebnisse neu einlesen</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>Lauf abbrechen, sonst zurück zum Hauptfenster</td></tr>
 </table>
@@ -754,6 +758,8 @@ von Modellen reichen 15 Aufgaben nicht.
 <ul>
   <li>Die Dateien liegen neben dem Programm oder im Ordner aus <code>benchmark_dir</code> (<a href="#konfiguration">Kapitel 11</a>).</li>
   <li>Gleiches Modell, gleiche Einstellungen und gleicher Kommentar ersetzen ältere Ergebnisse. Ein anderer Kommentar, etwa „mit MTP“, hält sie auseinander.</li>
+  <li>Die Tabelle zeigt zuerst nur das geladene Modell; ohne geladenes Modell alle. Gesucht wird in Modell, Kommentar, Test, Einstellungen und Datum, alle Wörter müssen vorkommen.</li>
+  <li>Gelöscht wird endgültig aus der CSV-Datei. Nicht angezeigte Ergebnisse bleiben erhalten. Bestätigt wird mit <kbd>y</kbd> oder Klick, nicht mit <kbd>Enter</kbd>; während eines Laufs ist Löschen gesperrt.</li>
   <li>Während eines Laufs sind eigene Modellwechsel gesperrt.</li>
 </ul>
 

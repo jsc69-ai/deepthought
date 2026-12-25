@@ -256,6 +256,7 @@ where
             }
             UiAction::StartBench(plan) => self.start_bench(state, plan),
             UiAction::SaveBench(rows) => state.save_bench(rows),
+            UiAction::DeleteBench(rows) => state.delete_bench(rows),
             UiAction::StartDownload(plan) => self.start_download(state, plan),
             UiAction::HfSearch { seq, query } => {
                 if let Err(message) = spawn_hf_search(

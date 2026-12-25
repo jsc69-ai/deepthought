@@ -183,7 +183,7 @@ impl TuiState {
             return UiAction::None;
         }
         self.scrollbar_drag = None;
-        self.bench.stop_dragging();
+        self.bench.leave();
         match view {
             ActiveView::Main => self.show_main(),
             ActiveView::Telemetry => {
@@ -204,8 +204,11 @@ impl TuiState {
 
     /// Tab einer Zifferntaste; im Suchfeld gehören Ziffern zum Text.
     pub(super) fn tab_for_key(&self, key: &KeyEvent) -> Option<ActiveView> {
-        let typing = self.view == ActiveView::Download
-            && self.download.phase == DownloadUiPhase::SearchInput;
+        let typing = match self.view {
+            ActiveView::Download => self.download.phase == DownloadUiPhase::SearchInput,
+            ActiveView::Bench => self.bench.typing(),
+            ActiveView::Main | ActiveView::Telemetry => false,
+        };
         let KeyCode::Char(digit @ '1'..='4') = key.code else {
             return None;
         };

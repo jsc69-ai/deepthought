@@ -596,6 +596,14 @@ Vom Nutzer am 25.12.2026 freigegeben.
 
 Vom Nutzer am 25.12.2026 freigegeben.
 
+### Ergebnisse filtern und löschen (25.12.2026)
+
+- In beiden Arten: geladenes Modell als Vorgabe, `f` für andere Modelle, `/` für
+  die Suche, `x`/`Entf` löscht eines, `X` alle angezeigten.
+- Automatisiert geprüft; in der Simulation bei 60×22 und 100×30 angesehen.
+
+Vom Nutzer am 25.12.2026 freigegeben; auf DeepThought noch nicht geprüft.
+
 ### Tabs (25.12.2026)
 
 Automatisiert und in der Simulation geprüft (60×22, 80×36, 120×36). Noch zu

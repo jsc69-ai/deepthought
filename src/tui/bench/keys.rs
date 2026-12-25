@@ -18,6 +18,20 @@ impl TuiState {
         if self.bench.start.is_some() {
             return self.handle_start_key(key, ctrl_c);
         }
+        if self.bench.delete.is_some() {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => return self.confirm_delete_results(),
+                KeyCode::Char('n' | 'N') | KeyCode::Esc => self.bench.delete = None,
+                _ if ctrl_c => self.bench.delete = None,
+                _ => {}
+            }
+            return UiAction::None;
+        }
+        self.sync_result_filter();
+        if self.bench.filter.typing {
+            self.bench.handle_search_key(key, ctrl_c);
+            return UiAction::None;
+        }
         if ctrl_c && !self.bench.busy() {
             return UiAction::Quit;
         }
@@ -48,6 +62,10 @@ impl TuiState {
                 };
             }
             KeyCode::Char('p' | 'P') => self.bench.toggle_output(),
+            KeyCode::Char('f' | 'F') => self.bench.next_model_filter(),
+            KeyCode::Char('/') => self.bench.start_search(),
+            KeyCode::Char('x') | KeyCode::Delete => self.bench.request_delete_results(false),
+            KeyCode::Char('X') => self.bench.request_delete_results(true),
             KeyCode::Left | KeyCode::Right
                 if self.bench.focus == BenchFocus::Text && self.bench.output_shown() =>
             {
