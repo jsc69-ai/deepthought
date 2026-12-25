@@ -5,14 +5,18 @@ Rust-Werkzeug zur Verwaltung des lokalen llama.cpp-Routers **DeepThought**
 Bedarf: ein Bibliothekskern mit dünnem CLI, kein Verwaltungsdienst, kein
 Webfrontend und kein Proxy.
 
-**Stand (23.12.2026):** Meilensteine 1 bis 6 sind umgesetzt. Dazu kommen in der
+**Stand (25.12.2026):** Meilensteine 1 bis 6 sind umgesetzt. Dazu kommen in der
 TUI der HuggingFace-Modell-Download (`d`/`D`, seit 21.12.2026 im Einsatz) mit
 Detailangaben aus der Suche, Ranking der Dateien für den eigenen Rechner und
 MTP, das Löschen von Modellen, das automatische Neueinlesen der Modellliste
-sowie der Simulationsmodus; alles automatisiert geprüft und vom Nutzer
-freigegeben. Am echten Router geprüft sind
-`deepthought status`, `deepthought switch <MODELL>`, das bestätigte Entladen
-mit `deepthought unload <MODELL>`, die interaktive SSH-TUI `deepthought tui`
+sowie der Simulationsmodus. Seit dem 24.12.2026 zeigt das Hauptfenster laufende
+Messwerte, und Parameter lassen sich hinzufügen, verschieben und entfernen. Neu
+ist der Benchmark (`b`) mit Geschwindigkeitsmessung und Richtigkeitsprüfung
+(`m`). Alles ist automatisiert geprüft und vom Nutzer freigegeben; der Benchmark
+ist auf DeepThought (Build 12977) und mit MTP noch nicht geprüft.
+
+Am echten Router geprüft sind `deepthought status`,
+`deepthought switch <MODELL>`, das bestätigte Entladen mit `deepthought unload <MODELL>`, die interaktive SSH-TUI `deepthought tui`
 (`ratatui`, mit Modellliste, Lade-/Entlade-Schaltflächen, Maus- und
 Scrollbar-Bedienung sowie integrierter Parameteranzeige) und eine lokale
 Tool-Konfigurationsdatei mit API-Key und Pfaden (`deepthought config`;
@@ -179,8 +183,9 @@ Die TUI legt im Simulationsmodus ein Wegwerf-Verzeichnis
 (`deepthought-simulation-…` im temporären Systemverzeichnis) mit Beispiel-`models.ini`,
 -`opencode.jsonc` und Platzhalterdateien an. Parameter ansehen, bearbeiten und
 Modelle löschen funktioniert dort wie im echten Betrieb, als SIMULATION
-gekennzeichnet; auch der Benchmark speichert dort seine erfundenen Werte; das Verzeichnis wird beim Beenden entfernt (nach einem harten
-Abbruch, etwa beim Schließen des Terminals, kann es liegen bleiben).
+gekennzeichnet; auch der Benchmark speichert dort seine erfundenen Werte. Das
+Verzeichnis wird beim Beenden entfernt (nach einem harten Abbruch, etwa beim
+Schließen des Terminals, kann es liegen bleiben).
 `--config` und `--models-dir` werden mit `--simulation` nicht beachtet.
 
 ```bash
@@ -553,9 +558,9 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   ein dadurch leeres Objekt stehen.
 
 - **Benchmark (`b`):** Misst die Geschwindigkeit des geladenen Modells; `m`
-  wechselt zur Richtigkeitsprüfung (siehe unten). Oben links stehen die Tests, rechts der Prompt, unten
-  dauerhaft die letzten Ergebnisse als Tabelle mit den Einzelheiten der
-  gewählten Zeile.
+  wechselt zur Richtigkeitsprüfung (siehe unten). Oben links stehen die Tests,
+  rechts der Prompt, unten dauerhaft die letzten Ergebnisse als Tabelle mit den
+  Einzelheiten der gewählten Zeile.
   - Tests: sieben Fragen aus MT-Bench (englisches Original) und eine lange
     Eingabe. Eigene Prompts sind `.txt`-Dateien (UTF-8, höchstens 1 MiB) im
     Unterordner `testprompts`; `r` liest sie neu ein.
@@ -597,15 +602,16 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
       der abgeschnittenen Aufgaben. Gleiches Modell, gleiche Einstellungen und
       gleicher Kommentar ersetzen die alte Zeile, auch wenn andere Aufgaben
       gewählt waren. Eine abgebrochene Prüfung wird nicht gespeichert.
-    - Rechts steht nach jeder fertigen Antwort die Ausgabe des Modells, auch
-      schon während der Prüfung: Bewertung, `Lösung` (das richtige Ergebnis), `Antwort`
-      (was das Modell in der Schlusszeile meldet), gedämpft die
+    - Die Aufgabenliste zeigt je Aufgabe „richtig“, „falsch“ oder „gekürzt“.
+      Rechts steht nach jeder fertigen Antwort die Ausgabe des Modells, auch
+      schon während der Prüfung: Bewertung, `Lösung` (das richtige Ergebnis),
+      `Antwort` (was das Modell in der Schlusszeile meldet), gedämpft die
       Überlegungen und der Text. `p` wechselt zwischen Prompt und Ausgabe,
       `←`/`→` im rechten Feld zwischen den Läufen. Die Ausgaben bleiben nur im
       Speicher, bis eine neue Prüfung beginnt oder das Programm endet.
-    - Das Ergebnis zeigt,
-      ob eine Quantisierung oder Einstellung ein Modell merklich verschlechtert;
-      eine Rangliste von Modellen ergeben 15 Aufgaben nicht.
+    - Das Ergebnis zeigt, ob eine Quantisierung oder Einstellung ein Modell
+      merklich verschlechtert; eine Rangliste von Modellen ergeben 15 Aufgaben
+      nicht.
   - Alles liegt neben dem Programm, bei `cargo run` also in `target/debug` (von
     `cargo clean` gelöscht), oder im Ordner aus `benchmark_dir`.
 
@@ -837,6 +843,9 @@ und benötigen keine Zugangsdaten:
   Dateilisten, erneute Registrierung fertiger Dateien, Ablehnung doppelter/unsicherer Ziele,
   externe Konfigurationsänderung und formatwahrende Registrierung in
   synthetischen `models.ini`-/`opencode.jsonc`-Dateien.
+- Unit-Tests in `src/bench/tests.rs` und `src/tui/bench/tests.rs`: Ablauf und
+  Mittelwerte, Antwortstrom, Vergleich der Antworten mit den Lösungen, eigene
+  Prompts, Ergebnisdateien sowie Bedienung und Darstellung der Ansicht.
 - TUI-Tests in `src/tui/download/tests.rs` für die Download-Ansicht (Suche, Repository-Auswahl,
   Quantisierungs-/`mmproj`-Auswahl, Bestätigungsformular mit Vorschau,
   Validierungsfehler, Fortschritt/Abbruch/Fehler/Erfolg, veraltete

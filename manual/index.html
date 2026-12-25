@@ -103,9 +103,10 @@
   <a href="#einlesen">7. Modellliste neu einlesen</a>
   <a href="#telemetrie">8. Telemetrie-Ansicht</a>
   <a href="#werte">9. Werte im Detail</a>
-  <a href="#konfiguration">10. Konfiguration</a>
-  <a href="#probleme">11. Hilfe bei Problemen</a>
-  <a href="#sicherheit">12. Sicherheit</a>
+  <a href="#benchmark">10. Benchmark</a>
+  <a href="#konfiguration">11. Konfiguration</a>
+  <a href="#probleme">12. Hilfe bei Problemen</a>
+  <a href="#sicherheit">13. Sicherheit</a>
 </nav>
 
 <h2 id="ueberblick">1. Überblick</h2>
@@ -116,10 +117,11 @@ Umgesetzt sind:
 </p>
 <ul>
   <li>ein <strong>Bibliothekskern</strong> mit dünnem <strong>CLI</strong> (<code>status</code>, <code>switch</code>, <code>unload</code>, <code>telemetry</code>, <code>config</code>, <code>models</code>, <code>opencode</code>),</li>
-  <li>eine <strong>SSH-TUI</strong> auf Basis von <code>ratatui</code> mit Modellliste, Modellwechsel und Parameterbearbeitung,</li>
+  <li>eine <strong>SSH-TUI</strong> auf Basis von <code>ratatui</code> mit Modellliste, laufenden Messwerten, Modellwechsel und Parameterbearbeitung,</li>
   <li><strong>Herunterladen</strong> von GGUF-Modellen aus HuggingFace und <strong>Löschen</strong> von Modellen, beides nur in der TUI,</li>
   <li>die formatwahrende Anzeige und Bearbeitung der konfigurierten <code>models.ini</code> und <code>opencode.jsonc</code>,</li>
   <li>lesende <strong>Telemetrie</strong> für Router und lokalen Host (CLI-Momentaufnahme und grafische TUI-Ansicht im Stil von <code>btop</code>),</li>
+  <li>ein <strong>Benchmark</strong> in der TUI, der Geschwindigkeit und Richtigkeit des geladenen Modells prüft,</li>
   <li>ein <strong>Simulationsmodus</strong> zum gefahrlosen Ausprobieren.</li>
 </ul>
 <p>
@@ -155,8 +157,8 @@ Fremde Clients wie Open WebUI werden nicht gesperrt.
 <p>
 Mit <code>--simulation</code> laufen <code>status</code>, <code>switch</code>, <code>unload</code>, <code>telemetry</code>
 und <code>tui</code> gegen drei simulierte Modelle, ohne Konfiguration, API-Key und Router. Die TUI arbeitet auf
-Beispieldateien in einem temporären Ordner, der beim Beenden entfernt wird. Bearbeiten und Löschen lassen sich so ohne
-Risiko ausprobieren. Echt sind nur die Host-Werte der Telemetrie sowie Suche und Dateiliste von HuggingFace; der Download
+Beispieldateien in einem temporären Ordner, der beim Beenden entfernt wird. Bearbeiten, Löschen und der Benchmark lassen sich so
+ohne Risiko ausprobieren; die Benchmark-Werte sind dabei erfunden. Echt sind nur die Host-Werte der Telemetrie sowie Suche und Dateiliste von HuggingFace; der Download
 selbst wird simuliert. <code>config</code>, <code>models</code> und <code>opencode</code> gibt es in diesem Modus nicht.
 </p>
 
@@ -181,8 +183,8 @@ Laden oder Entladen wird nicht wiederholt.
 <h3>Wichtige Optionen</h3>
 <table>
   <tr><th>Option</th><th>Standard</th><th>Bedeutung</th></tr>
-  <tr><td><code>--url &lt;URL&gt;</code></td><td><code>http://192.168.178.42:8080</code></td><td>Adresse des Routers</td></tr>
-  <tr><td><code>--config &lt;Pfad&gt;</code></td><td>siehe <a href="#konfiguration">Kapitel 10</a></td><td>Andere Konfigurationsdatei verwenden</td></tr>
+  <tr><td><code>--url &lt;URL&gt;</code></td><td><code>http://192.168.178.42:8080</code></td><td>Adresse des Routers; überschreibt <code>url</code> aus der Konfiguration</td></tr>
+  <tr><td><code>--config &lt;Pfad&gt;</code></td><td>siehe <a href="#konfiguration">Kapitel 11</a></td><td>Andere Konfigurationsdatei verwenden</td></tr>
   <tr><td><code>--api-key-file &lt;Pfad&gt;</code></td><td>–</td><td>Datei mit <code>LLAMA_API_KEY=…</code></td></tr>
   <tr><td><code>--models-dir &lt;Pfad&gt;</code></td><td>–</td><td>Überschreibt <code>models_dir</code> aus der Konfiguration</td></tr>
   <tr><td><code>--wait-timeout &lt;Sekunden&gt;</code></td><td>300</td><td>So lange wird höchstens auf bestätigtes Laden oder Entladen gewartet</td></tr>
@@ -204,57 +206,67 @@ Laden oder Entladen wird nicht wiederholt.
 <h2 id="tui">4. TUI-Hauptfenster</h2>
 <figure class="figure">
 <pre>
- DeepThought · Simulationsmodus
-┌ Status · Stand vor 1 s ──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│Geladen: sim-qwen3-8b                                                                                                     │
-│                                                                                                                          │
-└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-┌ Modelle (3) · ● geladen ───────────────────────┐┌ Info · sim-qwen3-8b ───────────────────────────────────────────────────┐
-│    ID                                Zustand   ││Zustand: loaded                                                         │
-│&gt; ● sim-qwen3-8b                      loaded    ││Aliase: qwen                                                            │
-│    sim-llama-70b                     unloaded  ││Hinweis: geladen                                                        │
-│    sim-gemma-27b                     downloaded│└────────────────────────────────────────────────────────────────────────┘
-│                                                │┌ llama · models.ini (5) ────────────────────────────────────────────────┐
-│                                                ││  Parameter                    Wert                                     │
-│                                                ││&gt; [*] n-gpu-layers             99                                       │
-│                                                ││  [*] flash-attn               on                                       │
-│                                                ││  model                        /tmp/deepthought-simulation-31039-1798032│
-│                                                ││  ctx-size                     16384                                    │
-│                                                ││  temp                         0.7                                      │
-│                                                ││                                                                        │
-│                                                ││                                                                        │
-│                                                │└────────────────────────────────────────────────────────────────────────┘
-│                                                │┌ OpenCode · opencode.jsonc (3) ─────────────────────────────────────────┐
-│                                                ││  Parameter                    Wert                                     │
-│                                                ││&gt; name                         Qwen3 8B (Simulation)                    │
-└────────────────────────────────────────────────┘│  limit/context                16384                                    │
-┌ Aktionen ──────────────────────────────────────┐│  limit/output                 4096                                     │
-│  [ Laden/Wechseln ]                            ││                                                                        │
-│  [ Entladen ]                                  ││                                                                        │
-│  [ Löschen (x) ]                               ││                                                                        │
-└────────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────┘
-┌ Meldung ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│Modellwechsel bestätigt: sim-qwen3-8b ist geladen (vorher: kein Modell geladen).                                          │
-│                                                                                                                          │
-└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie
-d: Download   q: Beenden</pre>
-  <figcaption>Hauptfenster, aufgenommen im Simulationsmodus. Links die Modellliste mit Aktionen, rechts Infos und Parameter zum ausgewählten Modell.</figcaption>
+DeepThought  Simulationsmodus                                                                     Status · Stand vor 0 s
+● Geladen: sim-qwen3-8b
+╭ Durchsatz ───────────────────────────╮╭ GPU ─────────────────────────────────╮╭ CPU ─────────────────────────────────╮
+│ 28 tok/s            Prompt 406 tok/s ││ 0 %                        42 °C · – ││ 51 %             RAM 11.2 / 11.6 GiB │
+│                                    █ ││                                      ││                                      │
+│                                    █ ││                                      ││                                  ▁▂  │
+│                                    █ ││                                      ││                                  ██▅ │
+│                                    █ ││                                      ││                                 ████ │
+│                                    █ ││                                      ││                                 ████ │
+╰──────────────────────────────────────╯╰──────────────────────────────────────╯╰──────────────────────────────────────╯
+╭ Modelle (3) · ● geladen ──────────────────────────────────────╮╭ Info · sim-qwen3-8b ────────────────────────────────╮
+│    ID                   Zustand    Größe     VRAM-Bedarf      ││Zustand: loaded                                      │
+│&gt; ● sim-qwen3-8b         loaded     4.68 GiB  ██████████  359 %││Aliase: qwen                                         │
+│    sim-llama-70b        unloaded   39.58 GiB ██████████ 2104 %││VRAM: passt nicht ganz in die GPU · etwa 7.2 von 2.0 │
+│    sim-gemma-27b        downloaded 9.69 GiB  ██████████  609 %│╰─────────────────────────────────────────────────────╯
+│                                                               │╭ llama · models.ini (5) ───────────────────[ + Neu ]─╮
+│                                                               ││  Parameter          Wert                            │
+│                                                               ││&gt; [*] n-gpu-layers   99                              │
+│                                                               ││  [*] flash-attn     on                              │
+│                                                               ││  model              /tmp/deepthought-simulation-2427│
+│                                                               ││  ctx-size           16384                           │
+│                                                               ││  temp               0.7                             │
+│                                                               ││                                                     │
+│                                                               ││                                                     │
+│                                                               │╰─────────────────────────────────────────────────────╯
+│                                                               │╭ OpenCode · opencode.jsonc (3) ────────────[ + Neu ]─╮
+│                                                               ││  Parameter       Wert                               │
+│                                                               ││&gt; name            Qwen3 8B (Simulation)              │
+╰───────────────────────────────────────────────────────────────╯│  limit/context   16384                              │
+╭ VRAM belegt ──────────────────────────────────────────────────╮│  limit/output    4096                               │
+│ ██████████████████████████████████████▌         1.6 / 2.0 GiB ││                                                     │
+╰───────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────╯
+ [ Laden/Wechseln ]  [ Entladen ]  [ Löschen (x) ]
+✓ Modellwechsel bestätigt: sim-qwen3-8b ist geladen (vorher: kein Modell geladen).
+↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren
+t: Telemetrie   d: Download   b: Benchmark   q: Beenden</pre>
+  <figcaption>Hauptfenster, aufgenommen im Simulationsmodus. Die Modelle sind erfunden; VRAM und CPU gehören zum Rechner der Aufnahme mit 2 GiB Grafikspeicher, daher die hohen Prozentwerte.</figcaption>
 </figure>
 
 <h3>Bereiche</h3>
 <table>
   <tr><th>Bereich</th><th>Inhalt</th></tr>
   <tr>
+    <td><strong>Messwerte</strong></td>
+    <td>
+      Durchsatz, GPU und CPU/RAM mit Verlauf, etwa jede Sekunde neu. Bei wenig Höhe schrumpft der Bereich oder entfällt.
+      Ohne <code>--slots</code> am Router erscheint der Durchsatz erst am Ende einer Antwort.
+    </td>
+  </tr>
+  <tr>
     <td><strong>Modelle</strong></td>
     <td>
-      Liste aller Modelle am Router mit Spalten <code>ID</code> und <code>Zustand</code>.
+      Liste aller Modelle am Router mit <code>ID</code> und <code>Zustand</code>, bei genug Breite auch
+      mit Dateigröße und geschätztem VRAM-Bedarf in Prozent des gesamten Grafikspeichers. <code>≥</code> heißt: Der Kontext ist
+      nicht eingerechnet. Unter der Liste steht der belegte VRAM.
       Das geladene Modell ist mit <span style="color:var(--green)">●</span> gekennzeichnet und vorausgewählt.
       Zustände: <span class="tag loaded">loaded</span>
       <span class="tag loading">loading</span> / <span class="tag loading">sleeping</span>
       <span class="tag unloaded">unloaded</span> bzw. „unbekannt“ bei Statusfehlern.
       Ein rotes <code>unloaded</code> bedeutet, dass der letzte Lauf fehlgeschlagen ist oder beim Laden abgebrochen wurde
-      (<a href="#probleme">Kapitel 11</a>).
+      (<a href="#probleme">Kapitel 12</a>).
       Überlaufende Listen zeigen einen Scrollbar (Klick und Ziehen).
     </td>
   </tr>
@@ -269,7 +281,7 @@ d: Download   q: Beenden</pre>
   </tr>
   <tr>
     <td><strong>Info</strong></td>
-    <td>Zum ausgewählten Modell: Zustand, Aliase und Hinweis (z. B. „fehlgeschlagen (exit_code …)“).</td>
+    <td>Zum ausgewählten Modell: Zustand, Aliase, Hinweis (z. B. „fehlgeschlagen (exit_code …)“) und ob es in den Grafikspeicher passt.</td>
   </tr>
   <tr>
     <td><strong>Parameter</strong></td>
@@ -281,8 +293,8 @@ d: Download   q: Beenden</pre>
     </td>
   </tr>
   <tr>
-    <td><strong>Meldung / Status</strong></td>
-    <td>Rückmeldungen zu laufenden Vorgängen; bei Statusfehlern erscheint „Status unbekannt“ mit dem letzten bekannten Bestand.</td>
+    <td><strong>Status / Meldung</strong></td>
+    <td>Der Status steht ganz oben, Meldungen stehen unter den Schaltflächen. Rückmeldungen zu laufenden Vorgängen; bei Statusfehlern erscheint „Status unbekannt“ mit dem letzten bekannten Bestand.</td>
   </tr>
 </table>
 
@@ -293,14 +305,52 @@ d: Download   q: Beenden</pre>
   <tr><td><kbd>Tab</kbd> / <kbd>Umschalt+Tab</kbd></td><td>Fokus wechseln (Modelle ↔ Aktionen ↔ Parameter)</td></tr>
   <tr><td><kbd>Enter</kbd></td><td>In der Modellliste: Laden/Wechseln; auf einer Schaltfläche: deren Aktion; bei Parametern: bearbeiten (auch <kbd>e</kbd>)</td></tr>
   <tr><td><kbd>u</kbd></td><td>Ausgewähltes Modell entladen (in der Modellliste)</td></tr>
-  <tr><td><kbd>x</kbd> / <kbd>Entf</kbd></td><td>Ausgewähltes Modell löschen</td></tr>
+  <tr><td><kbd>x</kbd> / <kbd>Entf</kbd></td><td>Ausgewähltes Modell löschen; in einer Parameterliste entfernt <kbd>Entf</kbd> den Parameter</td></tr>
+  <tr><td><kbd>n</kbd></td><td>In einer Parameterliste: neuen Parameter hinzufügen</td></tr>
+  <tr><td><kbd>v</kbd></td><td>In der llama-Liste: Parameter zwischen <code>[*]</code> und dem Modell verschieben</td></tr>
+  <tr><td><kbd>b</kbd></td><td>Benchmark öffnen (<a href="#benchmark">Kapitel 10</a>)</td></tr>
   <tr><td><kbd>d</kbd></td><td>Download-Ansicht öffnen</td></tr>
-  <tr><td><kbd>y</kbd> / <kbd>n</kbd></td><td>Dialog bestätigen bzw. abbrechen. <kbd>Enter</kbd> bestätigt ebenfalls, außer beim Löschen; <kbd>Esc</kbd> bricht ab.</td></tr>
+  <tr><td><kbd>y</kbd> / <kbd>n</kbd></td><td>Dialog bestätigen bzw. abbrechen. <kbd>Enter</kbd> bestätigt ebenfalls, außer beim Löschen, Entfernen und Verschieben; <kbd>Esc</kbd> bricht ab.</td></tr>
   <tr><td><kbd>r</kbd> / <kbd>F5</kbd></td><td>Status und Konfigurationsdateien neu laden; holt ein gescheitertes Neueinlesen nach (<a href="#einlesen">Kapitel 7</a>)</td></tr>
   <tr><td><kbd>t</kbd> / <kbd>T</kbd></td><td>Telemetrie-Ansicht öffnen</td></tr>
   <tr><td><kbd>q</kbd> / <kbd>Esc</kbd></td><td>Beenden (gesperrt, solange ein Wechsel, Löschen oder Neueinlesen läuft)</td></tr>
   <tr><td>Maus</td><td>Klick auf Modell-/Parameterzeilen, Schaltflächen und Dialoge; Mausrad zum Scrollen</td></tr>
 </table>
+
+<h3>Parameter hinzufügen, bearbeiten, verschieben und entfernen</h3>
+<figure class="figure">
+<pre>
+╭ Neuer Parameter · llama (SIMULATION) ────────────────────────────────────────────────────────────────────────────╮
+│Suche: ▏                                                                                                 12 von 12│
+│Gilt für: sim-qwen3-8b   (Tab: alle Modelle)                                                                      │
+│╭─────────────────────────────────────────────────────╮╭ Erklärung ──────────────────────────────────────────────╮│
+││ Parameter                              Gesetzt      ││ctx-size  N                                              ││
+││ Häufig                                              ││                                                         ││
+││&gt; ctx-size                              ✓ 16384      ││SIMULATION: how many tokens fit into the context of a    ││
+││  n-gpu-layers                          [*] 99       ││request                                                  ││
+││  cache-type-k                                       ││                                                         ││
+││  cache-type-v                                       ││Aktuell: 16384                                           ││
+││  flash-attn                            [*] on       ││                                                         ││
+││  threads                                            ││                                                         ││
+││  temperature                           ✓ 0.7        ││                                                         ││
+││  top-k                                              ││                                                         ││
+││  top-p                                              ││                                                         ││
+││  jinja                                              ││                                                         ││
+││  reasoning-budget                                   ││                                                         ││
+││ sampling params                                     ││                                                         ││
+││  seed                                               ││                                                         ││
+│╰─────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────╯│
+│[ Enter: Auswählen ]  [ Esc: Abbrechen ]                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯</pre>
+  <figcaption>Auswahl für neue Parameter, aufgenommen im Simulationsmodus (gekürzt).</figcaption>
+</figure>
+<ul>
+  <li><strong>Hinzufügen:</strong> <kbd>n</kbd> oder <code>[ + Neu ]</code> öffnet die Auswahl. Tippen sucht in Namen und Erklärungen. <code>✓</code> heißt schon gesetzt, <code>[*]</code> gilt über die globale Sektion. <kbd>Tab</kbd> wechselt bei llama zwischen diesem Modell und allen Modellen.</li>
+  <li><strong>Bearbeiten:</strong> <kbd>Enter</kbd> oder <kbd>e</kbd>. Der Dialog zeigt die Erklärung des Parameters; bekannte Werte sind mit <kbd>↑</kbd>/<kbd>↓</kbd> wählbar.</li>
+  <li><strong>Verschieben:</strong> <kbd>v</kbd> verschiebt einen llama-Parameter zwischen <code>[*]</code> (alle Modelle) und dem ausgewählten Modell. Der Dialog nennt die Folgen für andere Modelle. Dateiangaben wie <code>model</code> gehen nicht nach <code>[*]</code>, sensible Werte gar nicht.</li>
+  <li><strong>Entfernen:</strong> <kbd>Entf</kbd>. Entfernen und Verschieben bestätigst du mit <kbd>y</kbd> oder Klick, nicht mit <kbd>Enter</kbd>.</li>
+  <li>Die llama-Parameter samt englischer Erklärung stammen aus <code>llama-server --help</code> und passen damit zur installierten Version (<code>llama_server</code> in der <a href="#konfiguration">Konfiguration</a>). Namen, die nicht in der Liste stehen, lassen sich mit einer Warnung trotzdem eintragen.</li>
+</ul>
 
 <h2 id="download">5. Modelle herunterladen</h2>
 <p>
@@ -458,8 +508,8 @@ gelöscht wird: der Abschnitt in <code>models.ini</code>, die Einträge in <code
 <h2 id="einlesen">7. Modellliste neu einlesen</h2>
 <p>
 Nach Änderungen an <code>models.ini</code> muss der Router nicht neu gestartet werden. Die TUI lässt ihn die Datei automatisch
-neu einlesen: nach einem erfolgreichen Download, nach dem Speichern eines <code>models.ini</code>-Parameters und nach dem
-Löschen eines Modells. Das Ergebnis steht unter „Meldung“.
+neu einlesen: nach einem erfolgreichen Download, nach jeder gespeicherten Änderung an <code>models.ini</code> und nach dem
+Löschen eines Modells. Das Ergebnis steht in der Meldungszeile unter den Schaltflächen.
 </p>
 <ul>
   <li>Neue Modelle erscheinen, gelöschte verschwinden, geänderte Parameter gelten ab dem nächsten Laden.</li>
@@ -471,34 +521,48 @@ Löschen eines Modells. Das Ergebnis steht unter „Meldung“.
 <h2 id="telemetrie">8. Telemetrie-Ansicht</h2>
 <figure class="figure">
 <pre>
- DeepThought  Telemetrie · http://192.168.178.42:8080                                                                 ● LIVE
-┌─ Modell / Router ──────────────────────────────────────────┐┌─ CPU ──────────────────────────────────────────────────────┐
-│qwen3-14b [loaded] · Laufzeit: 2h 14m 07s                   ││AMD Ryzen 9 5950X 16-Core Processor                         │
-│Anfragen 0 aktiv · 0 wartend · Busy/Decode 0.00             ││CPU 12.3%  [██░░░░░░░░░░░░░░░░░░]                           │
-│Ø-Durchsatz Prompt 120.4 tok/s · Generierung 18.7 tok/s     ││CPU %       ▁▂▁▃▂▁▂▄▃▁▂▃▂▁▂▁                                │
-│Tokens Prompt 45210 · Cache 12030 · Generiert 8940          ││RAM 9.1/31.4 GiB  [█████░░░░░░░░░░░░░░░░░]                  │
-│Decode 8940 · Max. Sequenz 4096                             ││Swap 0.0/2.0 GiB                                            │
-│Prompt tok/s       ▁▂▁▃▂▁▂▃▂▁▂▃▂▁▂▃                         ││Load Average 0.42 / 0.38 / 0.35                             │
-│Generierung tok/s  ▁▁▂▁▂▁▂▁▂▂▁▂▁▂▁▂                         ││nvidia-smi verfügbar                                        │
-└────────────────────────────────────────────────────────────┘│                                                            │
-┌─ GPU ──────────────────────────────────────────────────────┐└────────────────────────────────────────────────────────────┘
-│NVIDIA GeForce GTX 1080 Ti                                  │┌─ CPU-Threads · 16 ─────────────────────────────────────────┐
-│GPU   47%  [████████░░░░░░░░░░░░]                           ││T00 [████░░░░░░] 45%   T01 [░░░░░░░░░░]  3%                 │
-│GPU %       ▂▃▂▄▃▅▄▆▅▇▆▅▄▃▂▁                                ││T02 [██████░░░░] 67%   T03 [██░░░░░░░░] 15%                 │
-│VRAM  6.2/11.0 GiB  [██████████░░░░░░░░░░]                  ││T04 [█░░░░░░░░░]  9%   T05 [███░░░░░░░] 31%                 │
-│Temperatur 61.0°C · Leistung 85/250 W · Takt 1850 MHz       ││T06 [░░░░░░░░░░]  4%   T07 [█████░░░░░] 55%                 │
-└────────────────────────────────────────────────────────────┘│T08 [█░░░░░░░░░] 12%   T09 [██░░░░░░░░] 22%                 │
-┌─ Slots · 1/2 aktiv ────────────────────────────────────────┐│T10 [░░░░░░░░░░]  5%   T11 [████░░░░░░] 38%                 │
-│● Slot 0 aktiv  Kontext [██████░░░░░░] 2450/4096 Gen. 512   ││T12 [█░░░░░░░░░] 11%   T13 [░░░░░░░░░░]  7%                 │
-│○ Slot 1 frei   Kontext [░░░░░░░░░░░░] 0/4096 Gen. 0        ││T14 [████░░░░░░] 38%   T15 [░░░░░░░░░░]  6%                 │
-└────────────────────────────────────────────────────────────┘└────────────────────────────────────────────────────────────┘
+ DeepThought  Telemetrie · Simulationsmodus ● LIVE
+╭ Modell / Router ─────────────────────────────────────────╮╭ CPU ─────────────────────────────────────────────────────╮
+│sim-qwen3-8b [loaded]  ·  Laufzeit: unbekannt             ││Intel(R) Core(TM) i7-7500U CPU @ 2.70GHz                  │
+│Anfragen  0 aktiv · 0 wartend · Busy/Decode 0.00          ││CPU  55.1 % █████████████████████████░░░░░░░░░░░░░░░░░░░░░│
+│Ø-Durchsatz Prompt 409.0 tok/s · Generierung 27.9 tok/s   ││                                                          │
+│Tokens    Prompt 344 · Cache 0 · Generiert 211            ││                                                          │
+│          Decode 0 · Max. Sequenz 16384                   ││                                                          │
+│Prompt tok/s                                      ████████││                                                          │
+│Generierung tok/s                                 ████████││                                                          │
+╰──────────────────────────────────────────────────────────╯│                                                          │
+╭ GPU ─────────────────────────────────────────────────────╮│                                                          │
+│NVIDIA GeForce GTX 950M                                   ││                                                   ▄▆     │
+│GPU  0.0 % ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░││                                                ▁▄ ██▄    │
+│                                                          ││                                                ██ ███▁   │
+│                                                          ││                                                ██ ████▂ ▆│
+│                                                          ││                                                ██▆█████▄█│
+│                                                          ││                                                ██████████│
+│                                                          ││                                               ▂██████████│
+│                                                          ││                                               ███████████│
+│                                                          ││                                               ███████████│
+│                                                          ││                                               ███████████│
+│                                                          ││                                               ███████████│
+│                                                          ││                                               ███████████│
+│                                                          ││                                               ███████████│
+│                                                          ││                                               ███████████│
+│                                                          ││                                               ███████████│
+│                                                          ││                                               ███████████│
+│                                                          ││RAM  11.23 / 11.58 GiB (97.0 %) █████████████████████████░│
+│                                                          ││Swap 0.00 / 2.00 GiB (0.0 %) ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░│
+│VRAM 1.64 / 2.00 GiB (81.8 %) ██████████████████████░░░░░░││Load Average  3.02 / 3.04 / 2.80                          │
+│Temperatur 42.0 °C · Leistung – · Takt 135 MHz            │╰──────────────────────────────────────────────────────────╯
+╰──────────────────────────────────────────────────────────╯╭ CPU-Threads · 4 ─────────────────────────────────────────╮
+╭ Slots · 0/1 aktiv ───────────────────────────────────────╮│T00 ██████████░░░░░░░░░  50%  T01 ██████████░░░░░░░░░  52%│
+│○ Slot 0 frei  Kontext [░░░░░░░░░░░░░░░░░░] 0/16384 Gen. 0││T02 ███████████░░░░░░░░  57%  T03 ██████████░░░░░░░░░  53%│
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
  1-s-Aktualisierung   r/F5: aktualisieren  ·  Esc/t: zurück  ·  q: beenden</pre>
-  <figcaption>Textbasierte Nachbildung der Telemetrie-Ansicht im Stil von <code>btop</code> (illustrativ, keine echte Aufnahme). Links Modell/Router über GPU und Slots, rechts CPU über CPU-Threads.</figcaption>
+  <figcaption>Telemetrie-Ansicht, aufgenommen im Simulationsmodus: Modell und Slots sind simuliert, GPU und CPU gehören zum Rechner der Aufnahme. Links Modell/Router über GPU und Slots, rechts CPU über CPU-Threads.</figcaption>
 </figure>
 <p>
 Die Telemetrie-Ansicht öffnet mit <kbd>t</kbd>/<kbd>T</kbd> und schließt mit <kbd>Esc</kbd>/<kbd>t</kbd>.
 Sie zeigt sofort eine erste Probe und aktualisiert sekündlich, ohne überlappende Abfragen und ohne Countdown.
-Die Sparklines der letzten 60 Sekunden werden nur im Speicher gehalten. Verlaufsdiagramme gibt es für CPU, GPU und den Durchsatz; RAM und VRAM erscheinen nur als Balken. Das Layout ist responsiv:
+Die Verläufe haben eine Spalte je Sekunde über die ganze Breite, neuester Wert rechts, und werden nur im Speicher gehalten. Verlaufsdiagramme gibt es für CPU, GPU und den Durchsatz; RAM und VRAM erscheinen nur als Balken. Das Layout ist responsiv:
 bei schmalem Terminal werden die Panels gestapelt (Slots dort in voller Breite), bei knapper Höhe ohne Sparklines gezeichnet.
 </p>
 <p>
@@ -522,7 +586,7 @@ Kein oder mehrere aktive Modelle werden ausdrücklich gemeldet; fehlende optiona
   <tr><td><code>Ø-Durchsatz Generierung … tok/s</code></td><td>Kumulierter Durchschnitt seit Serverstart: <code>tokens_predicted_total / tokens_predicted_seconds_total</code>. (Fallback: Router-Gauge.)</td></tr>
   <tr><td><code>Tokens Prompt · Cache · Generiert</code></td><td>Bisher verarbeitete Prompt-Token, davon aus dem Cache (<code>prompt_tokens_cached_total</code>), und generierte Token.</td></tr>
   <tr><td><code>Decode · Max. Sequenz</code></td><td>Gesamtzahl Decode-Schritte (<code>decode_total</code>) und längste je verarbeitete Sequenz (<code>max_sequence_tokens</code>).</td></tr>
-  <tr><td><code>Prompt tok/s</code> / <code>Generierung tok/s</code> (Sparklines)</td><td>Durchsatz <em>je Messintervall</em> aus den Deltas der Token-/Zeit-Zähler – die letzte Minute, nur im Speicher.</td></tr>
+  <tr><td><code>Prompt tok/s</code> / <code>Generierung tok/s</code> (Sparklines)</td><td>Durchsatz <em>je Messintervall</em>, während einer Antwort aus dem Fortschritt der Slots, sonst aus den Token-/Zeit-Zählern; nur im Speicher.</td></tr>
 </table>
 <div class="note">
 Die alten Router-Gauges <code>llamacpp:prompt_tokens_seconds</code>/<code>llamacpp:predicted_tokens_seconds</code>
@@ -534,7 +598,7 @@ DeepThought berechnet den Durchsatz daher kumuliert aus den Monoton-Zählern; di
 <table>
   <tr><th>Anzeige</th><th>Bedeutung</th></tr>
   <tr><td>GPU-Name</td><td>Bezeichnung aus <code>nvidia-smi</code> (z. B. NVIDIA GeForce GTX 1080 Ti).</td></tr>
-  <tr><td><code>GPU X %</code> + Balken + Sparkline</td><td>Auslastung der GPU; Balken und Sparkline der letzten 60 s.</td></tr>
+  <tr><td><code>GPU X %</code> + Balken + Sparkline</td><td>Auslastung der GPU; Balken und Verlauf.</td></tr>
   <tr><td><code>VRAM genutzt/gesamt</code> + Balken</td><td>Belegter Videospeicher. Balkenfarbe: magenta &lt; 60 %, gelb ≥ 60 %, rot ≥ 85 %.</td></tr>
   <tr><td><code>Temperatur X °C · Leistung X/Y W · Takt X MHz</code></td><td>Eine Zeile: GTX-Temperatur (grün &lt; 65 °C, gelb ≥ 65 °C, rot ≥ 80 °C), aufgenommene Leistung mit Leistungsgrenze und Grafik-Takt. Reicht die Breite nicht, erscheinen <code>Temp.</code> und <code>Leist.</code> abgekürzt.</td></tr>
 </table>
@@ -579,15 +643,113 @@ Thread-Auslastungen als Balkenraster mit Prozentwerten und optionalen ANSI-Farbe
 Keine Verlaufsdaten, kein Sampling-Loop, kein JSON.
 </p>
 
-<h2 id="konfiguration">10. Konfiguration</h2>
+<h2 id="benchmark">10. Benchmark</h2>
+<p>
+<kbd>b</kbd> öffnet im Hauptfenster den Benchmark für das geladene Modell. <kbd>m</kbd> oder <code>[ Modus ]</code> wechselt
+zwischen zwei Prüfungen: <strong>Geschwindigkeit</strong> und <strong>Richtigkeit</strong>. Beide laufen getrennt. Der Benchmark
+ist nur in der TUI verfügbar.
+</p>
+<figure class="figure">
+<pre>
+ DeepThought  Benchmark · Richtigkeit · Simulationsmodus ○ BEREIT
+ Modell: sim-qwen3-8b
+ Läufe [-]  1 [+]   Länge [-] 2048 [+]  [ Start ] [ Modus ]
+╭ Aufgaben (15 von 15) ────────────────────╮╭ Ausgabe · Logik · Lauf 1 von 1 ──────────────────────────────────────────╮
+│     Test                       Ergebnis  ││✗ falsch                                                                  │
+│ [x] Mathe                      ✓ richtig█││Lösung:  Alice                                                            │
+│&gt;[x] Logik                      ✗ falsch █││Antwort: – (keine Zeile mit ANSWER)                                       │
+│ [x] Daten auslesen             ✓ richtig█││                                                                          │
+│ [x] Prozente                   ✓ richtig█││Überlegungen:                                                             │
+│ [x] Tempo                      ✓ richtig█││Simulierte Überlegungen                                                   │
+│ [x] Primzahlen                 ✓ richtig│││                                                                          │
+│ [x] Alter                      ✓ richtig│││Simulierte Antwort                                                        │
+│ [x] Wochentag                  ✓ richtig│││                                                                          │
+│ [x] Reihenfolge                ✓ richtig│││                                                                          │
+│ [x] Buchstaben                 ✓ richtig│││                                                                          │
+│ [x] Programm lesen             ✓ richtig│││                                                                          │
+╰──────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────────────╯
+╭ Letzte Prüfungen (SIMULATION) (1) ───────────────────────────────────────────────────────────────────────────────────╮
+│ Datum            Modell               Kommentar            Richtig     Falsch Gekürzt Falsche Aufgaben               │
+│&gt;2026-12-25 14:12 sim-qwen3-8b                              14 von 15   1      0       Logik                          │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Falsch: Logik · 15 Aufgaben · Läufe: 1 · bis 2048 Token · 2026-12-25 14:12 · llama.cpp Simulation
+ ctx-size=16384 flash-attn=on n-gpu-layers=99
+✓ SIMULATION (nur Beispieldateien): 14 von 15 richtig, 1 falsch, 0 abgeschnitten. In richtigkeit.csv gespeichert.
+Leertaste: an/aus   a: alle   +/-: Durchläufe   ←/→: Länge   Enter: Start   m: Modus   p: Prompt/Ausgabe   Tab: Bereich
+r: neu lesen   Esc: zurück</pre>
+  <figcaption>Richtigkeitsprüfung, aufgenommen im Simulationsmodus mit erfundenen Antworten.</figcaption>
+</figure>
+
+<h3>Bedienung</h3>
+<table>
+  <tr><th>Taste</th><th>Bedeutung</th></tr>
+  <tr><td><kbd>m</kbd></td><td>Geschwindigkeit oder Richtigkeit</td></tr>
+  <tr><td><kbd>Leertaste</kbd> / <kbd>a</kbd></td><td>Ausgewählten Test an- oder abwählen / alle. Auch per Klick auf das Kästchen.</td></tr>
+  <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td>Zahl der Läufe je Test</td></tr>
+  <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td>Größte Antwortlänge; im rechten Feld mit einer Ausgabe: anderer Lauf</td></tr>
+  <tr><td><kbd>Enter</kbd></td><td>Starten. Der Dialog fragt nach einem Kommentar und warnt, wenn Ergebnisse überschrieben werden.</td></tr>
+  <tr><td><kbd>Tab</kbd></td><td>Zwischen Testliste, rechtem Feld und Ergebnissen wechseln</td></tr>
+  <tr><td><kbd>↑</kbd> / <kbd>↓</kbd>, <kbd>Bild↑</kbd> / <kbd>Bild↓</kbd></td><td>Auswählen, im rechten Feld blättern. Mausrad und Scrollbalken gehen ebenfalls.</td></tr>
+  <tr><td><kbd>p</kbd></td><td>Rechtes Feld zwischen Prompt und Ausgabe umschalten (nur Richtigkeit)</td></tr>
+  <tr><td><kbd>r</kbd></td><td>Eigene Prompts und Ergebnisse neu einlesen</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Lauf abbrechen, sonst zurück zum Hauptfenster</td></tr>
+</table>
+
+<h3>Geschwindigkeit</h3>
+<ul>
+  <li>Sieben Fragen aus MT-Bench und eine lange Eingabe, dazu eigene Prompts. Standard sind 3 Läufe mit höchstens 256 Token; davor läuft ein Warmlauf, der nicht zählt.</li>
+  <li>Gemessen werden Erzeugen und Einlesen in Token/s (Mittelwert und Streuung), Wartezeit bis zum ersten Token, Gesamtdauer, MTP-Trefferquote, belegter VRAM und Tokenzahlen. Weitere Spalten erscheinen bei breitem Fenster.</li>
+  <li>Ein <code>!</code> hinter Token/s heißt, dass andere Anfragen mitliefen, etwa aus Open WebUI. Solche Messungen besser wiederholen.</li>
+  <li>Nach einem Abbruch lassen sich fertige Tests trotzdem speichern.</li>
+</ul>
+
+<h3>Richtigkeit</h3>
+<ul>
+  <li>15 Aufgaben mit eindeutiger Lösung, etwa Rechnen, Logik und Wissen. Standard ist 1 Lauf mit höchstens 2048 Token.</li>
+  <li>Das Modell soll mit der Zeile <code>ANSWER: …</code> enden. DeepThought vergleicht sie mit der Lösung. Fehlt die Zeile, zählt die Antwort als falsch. „Daten auslesen“ wird stattdessen als JSON geprüft.</li>
+  <li><strong>gekürzt</strong> heißt: Die Höchstlänge war erreicht, bevor das Modell fertig war. Das zählt nicht als falsch. Bei Modellen, die lange nachdenken, die Länge mit <kbd>→</kbd> auf 4096 oder 8192 erhöhen.</li>
+  <li>Eine abgebrochene Prüfung wird nicht gespeichert.</li>
+</ul>
+<table>
+  <tr><th>Rechtes Feld</th><th>Bedeutung</th></tr>
+  <tr><td><code>Lösung</code></td><td>Das richtige Ergebnis</td></tr>
+  <tr><td><code>Antwort</code></td><td>Was das Modell in der Schlusszeile meldet</td></tr>
+  <tr><td><code>Überlegungen</code></td><td>Was das Modell vorher gedacht hat, sofern es das ausgibt; wird nicht bewertet</td></tr>
+</table>
+<p>
+Die Ausgaben sind schon während der Prüfung lesbar. Sie bleiben nur im Speicher, bis eine neue Prüfung beginnt oder das
+Programm endet. Das Ergebnis zeigt, ob eine Quantisierung oder Einstellung ein Modell merklich verschlechtert; für eine Rangliste
+von Modellen reichen 15 Aufgaben nicht.
+</p>
+
+<h3>Eigene Prompts und Ergebnisse</h3>
+<table>
+  <tr><th>Datei</th><th>Inhalt</th></tr>
+  <tr><td><code>testprompts/aufgabe.txt</code></td><td>Eigener Prompt</td></tr>
+  <tr><td><code>testprompts/aufgabe.antwort.txt</code></td><td>Lösung dazu, je Zeile eine erlaubte. Erst damit erscheint der Prompt auch in der Richtigkeitsprüfung.</td></tr>
+  <tr><td><code>benchmarks.csv</code></td><td>Geschwindigkeit, eine Zeile je Test</td></tr>
+  <tr><td><code>richtigkeit.csv</code></td><td>Richtigkeit, eine Zeile je Prüfung mit den Namen der falschen und gekürzten Aufgaben</td></tr>
+</table>
+<ul>
+  <li>Die Dateien liegen neben dem Programm oder im Ordner aus <code>benchmark_dir</code> (<a href="#konfiguration">Kapitel 11</a>).</li>
+  <li>Gleiches Modell, gleiche Einstellungen und gleicher Kommentar ersetzen ältere Ergebnisse. Ein anderer Kommentar, etwa „mit MTP“, hält sie auseinander.</li>
+  <li>Während eines Laufs sind eigene Modellwechsel gesperrt.</li>
+</ul>
+
+<h2 id="konfiguration">11. Konfiguration</h2>
 <div class="panel">
 <p>
 Lokale Tool-Konfiguration: <code>--config</code>, Standard <code>$XDG_CONFIG_HOME/deepthought/config.toml</code>
 bzw. <code>~/.config/deepthought/config.toml</code>. Schlüsselfreie Vorlage: <code>config.example.toml</code>.
 </p>
-<pre><code>api_key = "..."                            # Router-Authentifizierung
+<pre><code>url = "http://192.168.178.42:8080"         # Adresse des Routers (Standard)
+api_key = "..."                            # Router-Authentifizierung
 models_dir = "/pfad/zu/modellen"           # enthält models.ini; Ziel für Downloads
 opencode_jsonc = "~/pfad/zu/opencode.jsonc"
+llama_server = "/pfad/zu/llama-server"     # für die Parameterliste der TUI, sonst aus PATH
+benchmark_dir = "/pfad/zum/ordner"         # für testprompts/ und Ergebnisse, sonst neben dem Programm
 opencode_provider = "DeepThought"          # Provider in opencode.jsonc (Standard)
 hf_token = "..."                           # nur für geschützte/private HuggingFace-Repositories</code></pre>
 </div>
@@ -600,7 +762,7 @@ hf_token = "..."                           # nur für geschützte/private Huggin
   <li>Fehlermeldungen und Debug-Ausgaben enthalten keine Dateiinhalte oder Schlüssel.</li>
 </ul>
 
-<h2 id="probleme">11. Hilfe bei Problemen</h2>
+<h2 id="probleme">12. Hilfe bei Problemen</h2>
 <table>
   <tr><th>Beobachtung</th><th>Ursache und Abhilfe</th></tr>
   <tr><td>Ein Modell steht rot als <code>unloaded</code> in der Liste</td><td>Der letzte Lauf ist fehlgeschlagen oder wurde während des Ladens abgebrochen; rechts unter „Hinweis“ steht der Exitcode. Die Markierung verschwindet nach dem nächsten Laden und normalen Entladen oder nach dem Neueinlesen der Modellliste. Wird das Modell ohne Abbruch wieder rot, ist es ein echter Fehler, zum Beispiel zu wenig Grafikspeicher.</td></tr>
@@ -608,20 +770,23 @@ hf_token = "..."                           # nur für geschützte/private Huggin
   <tr><td>„Ein eigener Modellwechsel läuft bereits“</td><td>Eine andere DeepThought-Sitzung lädt, entlädt, löscht oder liest gerade neu ein. Kurz warten und wiederholen.</td></tr>
   <tr><td>„Status unbekannt“ mit HTTP 401</td><td>Der API-Key stimmt nicht.</td></tr>
   <tr><td>„Terminal zu klein“</td><td>Fenster auf mindestens 60 × 22 Zeichen vergrößern.</td></tr>
+  <tr><td>In der Richtigkeitsprüfung steht „gekürzt“</td><td>Die Antwort war zu lang für die eingestellte Länge. Mit <kbd>→</kbd> erhöhen und neu starten.</td></tr>
+  <tr><td>Bei „Antwort“ steht „keine Zeile mit ANSWER“</td><td>Das Modell hat sich nicht an die verlangte Schlusszeile gehalten. In der Ausgabe siehst du, ob es trotzdem richtig lag.</td></tr>
 </table>
 
-<h2 id="sicherheit">12. Sicherheit</h2>
+<h2 id="sicherheit">13. Sicherheit</h2>
 <ul>
   <li>Keine Secrets in Quellcode, Logs, Fehlermeldungen, Tests, Argumenten oder Commits; echte Konfigurationen mit <code>api_key</code> oder <code>hf_token</code> werden nicht eingecheckt.</li>
   <li>Der <code>hf_token</code> geht ausschließlich an <code>https://huggingface.co</code>, nie an Weiterleitungsziele. Downloads werden vor der Verwendung per SHA256 geprüft.</li>
   <li>Die Telemetrie ist ausschließlich lesend: keine Zustandsänderungen, keine Prompt-/Generierungstexte, keine Verlaufsdateien, kein Cloud-Zugriff.</li>
+  <li>Der Benchmark speichert keine Ausgaben des Modells, nur Messwerte und Bewertungen.</li>
   <li>Automatisierte Tests nutzen FakeRouter beziehungsweise lokale synthetische Stubs – keine echten Dienste oder Zugangsdaten.</li>
   <li>Modellwechsel: Ziel wird vor dem Entladen validiert; bei nicht bestätigtem Entladen wird abgebrochen; nie auf ein anderes Modell ausweichen.</li>
 </ul>
 
 <footer>
-  DeepThought – Handbuch. Die Abbildungen in den Kapiteln 4 bis 6 sind Textaufnahmen aus dem Simulationsmodus, die Telemetrie-Abbildung ist eine illustrative Nachbildung.
-  Stand: 23.12.2026.
+  DeepThought – Handbuch. Die Abbildungen sind Textaufnahmen aus dem Simulationsmodus.
+  Stand: 25.12.2026.
   Router: llama.cpp b12977 (Commit 1579b0254) unter <code>/opt/llm/bin/llama-b12977</code>.
 </footer>
 
