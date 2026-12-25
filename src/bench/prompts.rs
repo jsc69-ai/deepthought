@@ -4,7 +4,11 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::Solution;
+
 pub const PROMPT_DIR: &str = "testprompts";
+/// Endung der Lösung zu `<Name>.txt`.
+const ANSWER_SUFFIX: &str = ".antwort.txt";
 const PROMPT_LIMIT: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +18,8 @@ pub struct BenchPrompt {
     pub source: String,
     pub text: String,
     pub custom: bool,
+    /// Nur damit eignet sich der Prompt für die Richtigkeitsprüfung.
+    pub solution: Option<Solution>,
 }
 
 /// Verzeichnis für Prompts und Ergebnisse, wenn keines konfiguriert ist.
@@ -39,6 +45,7 @@ pub fn standard_prompts() -> Vec<BenchPrompt> {
             source: format!("MT-Bench, Frage {number}"),
             text: text.trim_end().to_owned(),
             custom: false,
+            solution: None,
         })
         .collect();
     prompts.push(BenchPrompt {
@@ -46,6 +53,7 @@ pub fn standard_prompts() -> Vec<BenchPrompt> {
         source: "DeepThought, etwa 2000 Token".to_owned(),
         text: long_prompt(),
         custom: false,
+        solution: None,
     });
     prompts
 }
@@ -94,7 +102,37 @@ pub fn load_custom_prompts(dir: &Path) -> (Vec<BenchPrompt>, Vec<String>) {
             .is_some_and(|extension| extension.eq_ignore_ascii_case("txt"))
     });
     paths.sort();
+    let (answers, paths): (Vec<_>, Vec<_>) = paths
+        .into_iter()
+        .partition(|path| answer_stem(path).is_some());
+    let mut solutions = Vec::new();
+    for path in answers {
+        let stem = answer_stem(&path).unwrap_or_default();
+        let belongs = |prompt: &PathBuf| {
+            prompt
+                .file_stem()
+                .is_some_and(|name| name.to_string_lossy() == stem)
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if !paths.iter().any(belongs) {
+            problems.push(format!("{name}: {stem}.txt fehlt"));
+            continue;
+        }
+        match read_prompt(&path) {
+            Ok(text) => {
+                let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+                let answers = lines.map(str::to_owned).collect();
+                solutions.push((stem, Solution::Answers(answers)));
+            }
+            Err(error) => problems.push(format!("{name}: {error}")),
+        }
+    }
     for path in paths {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let solution = solutions
+            .iter()
+            .find(|(name, _)| *name == stem)
+            .map(|(_, solution)| solution.clone());
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         match read_prompt(&path) {
             Ok(text) => prompts.push(BenchPrompt {
@@ -102,11 +140,22 @@ pub fn load_custom_prompts(dir: &Path) -> (Vec<BenchPrompt>, Vec<String>) {
                 source: format!("{PROMPT_DIR}/"),
                 text,
                 custom: true,
+                solution,
             }),
             Err(error) => problems.push(format!("{name}: {error}")),
         }
     }
     (prompts, problems)
+}
+
+/// `aufgabe` bei `aufgabe.antwort.txt`.
+fn answer_stem(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy();
+    let split = name.len().checked_sub(ANSWER_SUFFIX.len())?;
+    let suffix = name.get(split..)?;
+    suffix
+        .eq_ignore_ascii_case(ANSWER_SUFFIX)
+        .then(|| name[..split].to_owned())
 }
 
 fn read_prompt(path: &Path) -> Result<String, String> {

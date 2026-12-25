@@ -22,6 +22,6 @@
 # models_dir = "/pfad/zu/models"
 # opencode_jsonc = "/pfad/zu/opencode.jsonc"
 # llama_server = "/pfad/zu/llama-server"   # für die Parameterliste der TUI
-# benchmark_dir = "/pfad/zum/ordner"   # für testprompts/ und benchmarks.csv (Standard: neben dem Programm)
+# benchmark_dir = "/pfad/zum/ordner"   # für testprompts/ und die Ergebnisse (Standard: neben dem Programm)
 # opencode_provider = "DeepThought"   # Provider-Schlüssel in opencode.jsonc (Standard)
 # hf_token = "HIER_HF_TOKEN_EINTRAGEN"

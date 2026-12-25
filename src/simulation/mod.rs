@@ -16,7 +16,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::app::{BackendError, ModelEntry, ModelState, RouterBackend, Snapshot};
-use crate::bench::{BenchBackend, GenerateRequest, OnProgress, RunningModel, Sample};
+use crate::bench::{
+    BenchBackend, GenerateRequest, OnProgress, RunningModel, Sample, check_prompts,
+};
 use crate::lock::{LockError, SwitchLock};
 use crate::telemetry::{RouterMetrics, SlotTelemetry, TelemetryBackend};
 

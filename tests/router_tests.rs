@@ -485,6 +485,7 @@ fn benchmark_request_streams_without_autoload_and_prompt_cache() {
         model: "m",
         prompt: "Hi",
         max_tokens: 8,
+        seed: 43,
     };
     let sample = client.generate(&request, &mut |_| true).unwrap().unwrap();
     assert_eq!(sample.predicted_per_second, Some(25.5));
@@ -494,6 +495,7 @@ fn benchmark_request_streams_without_autoload_and_prompt_cache() {
     let body = sent.json_body();
     assert_eq!(body["cache_prompt"], false);
     assert_eq!(body["max_tokens"], 8);
+    assert_eq!(body["seed"], 43);
     assert_eq!(body["messages"][0]["content"], "Hi");
 
     let error = client.generate(&request, &mut |_| true).unwrap_err();

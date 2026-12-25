@@ -56,16 +56,16 @@ impl TuiState {
                 return self.press_bench_button(button.kind);
             }
         }
-        let track = scrollbar_area_for_list(layout.results, self.bench.results.len());
+        let track = scrollbar_area_for_list(layout.results, self.bench.results_len());
         if track.is_some_and(hit) {
             self.bench.focus = BenchFocus::Results;
             self.bench.dragging = true;
             self.scroll_results_to(layout.results, row);
         } else if hit(layout.tests) {
             self.bench.focus = BenchFocus::Tests;
-            let table = &mut self.bench.tests_table;
+            let (table, len) = self.bench.focused_table();
             let clicked = table_row_at(layout.tests, table.offset(), column, row)
-                .filter(|index| *index < self.bench.tests.len());
+                .filter(|index| *index < len);
             if let Some(index) = clicked {
                 // Das Kästchen schaltet sofort, der Name erst beim zweiten Klick.
                 let on_box = column < layout.tests.x + 6;
@@ -77,9 +77,9 @@ impl TuiState {
             }
         } else if hit(layout.results) {
             self.bench.focus = BenchFocus::Results;
-            let table = &mut self.bench.results_table;
+            let (table, len) = self.bench.focused_table();
             let clicked = table_row_at(layout.results, table.offset(), column, row)
-                .filter(|index| *index < self.bench.results.len());
+                .filter(|index| *index < len);
             if clicked.is_some() {
                 table.select(clicked);
             }
@@ -93,6 +93,7 @@ impl TuiState {
             BenchButton::MoreRuns => self.bench.change_runs(1),
             BenchButton::Shorter => self.bench.change_tokens(-1),
             BenchButton::Longer => self.bench.change_tokens(1),
+            BenchButton::Kind => self.bench.switch_kind(),
             BenchButton::Start => return self.request_bench(),
             BenchButton::Cancel => self.cancel_bench(),
         }
@@ -100,8 +101,9 @@ impl TuiState {
     }
 
     fn scroll_results_to(&mut self, list: Rect, row: u16) {
-        if let Some(offset) = scrollbar_jump(list, self.bench.results.len(), row) {
-            self.bench.results_table = TableState::new().with_offset(offset).with_selected(offset);
+        if let Some(offset) = scrollbar_jump(list, self.bench.results_len(), row) {
+            *self.bench.table_of(BenchFocus::Results).0 =
+                TableState::new().with_offset(offset).with_selected(offset);
         }
     }
 
@@ -111,13 +113,14 @@ impl TuiState {
         }
         let layout = BenchLayout::compute(area);
         let bench = &mut self.bench;
-        let (table, len, step) = if rect_contains(layout.results, column, row) {
-            (&mut bench.results_table, bench.results.len(), WHEEL_ROWS)
+        let (focus, step) = if rect_contains(layout.results, column, row) {
+            (BenchFocus::Results, WHEEL_ROWS)
         } else if rect_contains(layout.tests, column, row) {
-            (&mut bench.tests_table, bench.tests.len(), 1)
+            (BenchFocus::Tests, 1)
         } else {
             return UiAction::None;
         };
+        let (table, len) = bench.table_of(focus);
         if len > 0 {
             let index = table.selected().unwrap_or(0);
             table.select(Some(index.saturating_add_signed(delta * step).min(len - 1)));

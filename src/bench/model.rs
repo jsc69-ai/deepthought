@@ -14,11 +14,15 @@ pub struct RunningModel {
     pub settings: String,
 }
 
+/// Startwert des ersten Laufs.
+pub const BASE_SEED: u32 = 42;
+
 #[derive(Debug, Clone, Copy)]
 pub struct GenerateRequest<'a> {
     pub model: &'a str,
     pub prompt: &'a str,
     pub max_tokens: u32,
+    pub seed: u32,
 }
 
 /// Messwerte einer Anfrage.
@@ -34,6 +38,10 @@ pub struct Sample {
     /// Von MTP oder einem Entwurfsmodell vorgeschlagene und übernommene Token.
     pub drafted: Option<(u64, u64)>,
     pub build: String,
+    /// Antwort ohne Überlegungen; nur zum Vergleichen, nie anzeigen oder speichern.
+    pub answer: String,
+    /// Die Höchstlänge war erreicht, bevor das Modell fertig war.
+    pub cut: bool,
 }
 
 /// Wird während einer Anfrage regelmäßig mit der Zahl der bisher empfangenen

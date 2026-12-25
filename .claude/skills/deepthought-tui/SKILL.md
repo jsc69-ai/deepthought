@@ -23,7 +23,7 @@ Ergänzt AGENTS.md; dortige Regeln gelten weiter.
 | `config/` | Parameterlisten, Bearbeiten, Entfernen, Auswahl neuer Parameter (`picker`) |
 | `delete/` | Modell löschen |
 | `download/` | HuggingFace; Tasten und Inhalt je Phase |
-| `bench/` | Benchmark: Testauswahl, Lauf, Ergebnistabelle |
+| `bench/` | Benchmark: Testauswahl, Lauf, Ergebnistabelle; `BenchKind` trennt Geschwindigkeit und Richtigkeit |
 | `telemetry/` | Telemetrie-Ansicht |
 | `simulation/` | alle Abweichungen mit `--simulation` |
 | Wurzel | `screen`, `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |

@@ -35,7 +35,8 @@ use crate::app::{
     UnloadOutcome,
 };
 use crate::bench::{
-    BenchBackend, BenchEvent, BenchPlan, BenchPrompt, Disturbed, ResultRow, RunningModel,
+    BenchBackend, BenchEvent, BenchKind, BenchPlan, BenchPrompt, CheckRow, Disturbed, ResultRow,
+    RunningModel, TestResult,
 };
 use crate::cli::{describe_unknown, summarize_snapshot};
 use crate::edit::{read_text, write_text_preserving_format};
@@ -79,7 +80,7 @@ pub struct TuiOptions {
     pub opencode_jsonc: Option<PathBuf>,
     /// Programm, dessen `--help` die llama-Parameter liefert (sonst aus dem `PATH`).
     pub llama_server: Option<PathBuf>,
-    /// Ordner für `testprompts/` und `benchmarks.csv`.
+    /// Ordner für `testprompts/` und die Ergebnisdateien.
     pub benchmark_dir: Option<PathBuf>,
     /// Zielverzeichnis für heruntergeladene Modelle.
     pub models_dir: Option<PathBuf>,

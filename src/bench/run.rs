@@ -4,20 +4,38 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use super::{BenchBackend, BenchPrompt, GenerateRequest, ResultRow, RunningModel, Sample, Stat};
+use super::{
+    BASE_SEED, BenchBackend, BenchPrompt, CheckRow, GenerateRequest, ResultRow, RunningModel,
+    Sample, Stat, Tally,
+};
 use crate::app::BackendError;
 use crate::telemetry::TelemetryBackend;
 
 /// Abstand, in dem während einer Messung nach fremden Anfragen gesehen wird.
 const BUSY_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BenchKind {
+    Speed,
+    /// Richtigkeit der Antworten, ohne Zeitmessung.
+    Check,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BenchPlan {
+    pub kind: BenchKind,
     pub model: RunningModel,
     pub comment: String,
     pub prompts: Vec<BenchPrompt>,
     pub runs: u32,
     pub max_tokens: u32,
+}
+
+/// Ergebnis eines einzelnen Tests.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TestResult {
+    Speed(Box<ResultRow>),
+    Check(Tally),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -31,8 +49,10 @@ pub enum BenchEvent {
     Tokens(u32),
     TestDone {
         test: usize,
-        result: Box<Result<ResultRow, String>>,
+        result: Result<TestResult, String>,
     },
+    /// Gesamtergebnis einer Richtigkeitsprüfung.
+    Checked(Box<CheckRow>),
 }
 
 /// Ob andere Anfragen die Messung gestört haben.
@@ -99,15 +119,12 @@ pub fn run_benchmark<B: BenchBackend + TelemetryBackend + ?Sized>(
         }
         let result = match failure {
             Some(message) => Err(message),
-            None => Ok(ResultRow {
+            None => Ok(TestResult::Speed(Box::new(ResultRow {
                 date: date.clone(),
                 ..result_row(plan, prompt, &samples, vram_bytes, disturbed)
-            }),
+            }))),
         };
-        progress(BenchEvent::TestDone {
-            test,
-            result: Box::new(result),
-        });
+        progress(BenchEvent::TestDone { test, result });
     }
     // Sonst gälten die Werte womöglich für andere Einstellungen.
     ensure_unchanged(backend, plan)?;
@@ -115,7 +132,7 @@ pub fn run_benchmark<B: BenchBackend + TelemetryBackend + ?Sized>(
 }
 
 /// Der Server lehnt genau diese Eingabe ab, etwa weil sie zu lang ist.
-fn is_prompt_error(error: &BackendError) -> bool {
+pub(super) fn is_prompt_error(error: &BackendError) -> bool {
     matches!(
         error,
         BackendError::Http {
@@ -125,7 +142,10 @@ fn is_prompt_error(error: &BackendError) -> bool {
     )
 }
 
-fn ensure_unchanged<B: BenchBackend + ?Sized>(backend: &B, plan: &BenchPlan) -> Result<(), String> {
+pub(super) fn ensure_unchanged<B: BenchBackend + ?Sized>(
+    backend: &B,
+    plan: &BenchPlan,
+) -> Result<(), String> {
     match backend.running_model().map_err(|error| error.to_string())? {
         Some(model) if model == plan.model => Ok(()),
         Some(model) if model.id == plan.model.id => {
@@ -155,6 +175,7 @@ impl<B: BenchBackend + TelemetryBackend + ?Sized> Runner<'_, B> {
             model: &self.plan.model.id,
             prompt: &prompt.text,
             max_tokens: self.plan.max_tokens,
+            seed: BASE_SEED,
         };
         let mut last_check = Instant::now();
         let mut shown = 0;
@@ -229,7 +250,7 @@ fn result_row(
 
 /// Ortszeit als `JJJJ-MM-TT hh:mm`. Die Standardbibliothek kennt keine
 /// Zeitzonen; dafür allein lohnt keine Abhängigkeit.
-fn local_time() -> String {
+pub(super) fn local_time() -> String {
     Command::new("date")
         .arg("+%Y-%m-%d %H:%M")
         .output()

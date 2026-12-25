@@ -81,35 +81,45 @@ fn tests_and_options_can_be_chosen_by_key_and_mouse() {
     assert!(text.contains("MT-Bench, Frage 121"), "{text}");
 
     press(&mut state, KeyCode::Char(' '));
-    assert!(!state.bench.tests[0].enabled);
+    assert!(!state.bench.speed.tests[0].enabled);
     press(&mut state, KeyCode::Char('a'));
     assert_eq!(state.bench.enabled_prompts().len(), 9);
     press(&mut state, KeyCode::Char('+'));
     press(&mut state, KeyCode::Right);
-    assert_eq!((state.bench.runs, state.bench.max_tokens), (4, 512));
+    assert_eq!(
+        (state.bench.speed.runs, state.bench.speed.max_tokens),
+        (4, 512)
+    );
 
     let layout = BenchLayout::compute(state.last_area);
     for button in option_buttons(layout.options, false) {
+        if button.kind == BenchButton::Kind {
+            continue;
+        }
         let action = click_in(&mut state, button.rect);
         let starts = button.kind == BenchButton::Start;
         assert_eq!(action == UiAction::BenchPrepare, starts);
     }
-    assert_eq!((state.bench.runs, state.bench.max_tokens), (4, 512));
+    assert_eq!(
+        (state.bench.speed.runs, state.bench.speed.max_tokens),
+        (4, 512)
+    );
     state.bench.waiting = false;
 
     // Kästchen schaltet sofort, der Name erst, wenn die Zeile gewählt ist.
     let at = |x: u16, line: u16| Rect::new(layout.tests.x + x, layout.tests.y + 2 + line, 1, 1);
     click_in(&mut state, at(3, 1));
-    assert!(!state.bench.tests[1].enabled);
+    assert!(!state.bench.speed.tests[1].enabled);
     click_in(&mut state, at(12, 2));
-    assert!(state.bench.tests[2].enabled);
+    assert!(state.bench.speed.tests[2].enabled);
     click_in(&mut state, at(12, 2));
-    assert!(!state.bench.tests[2].enabled);
+    assert!(!state.bench.speed.tests[2].enabled);
 
     // Abgewählte bleiben beim Neueinlesen abgewählt.
     state.handle_worker_event(WorkerEvent::BenchLoaded(BenchFiles {
         prompts: Vec::new(),
         results: Ok(Vec::new()),
+        checks: Ok(Vec::new()),
         problems: Vec::new(),
     }));
     assert_eq!(state.bench.enabled_prompts().len(), 6);
@@ -192,7 +202,7 @@ fn simulated_run_fills_table_and_file() {
     while state.bench.busy() {
         wait(&mut state, &receiver);
     }
-    let stored = load_results(directory.path()).unwrap();
+    let stored = load_results::<ResultRow>(directory.path()).unwrap();
     assert_eq!(stored.len(), 1);
     assert_eq!(
         (stored[0].test.as_str(), stored[0].runs),
@@ -222,7 +232,7 @@ fn running_benchmark_blocks_quitting_and_offers_finished_tests_after_abort() {
 
     state.handle_worker_event(WorkerEvent::BenchProgress(BenchEvent::TestDone {
         test: 0,
-        result: Box::new(Ok(row(&plan.prompts[0].name, ""))),
+        result: Ok(TestResult::Speed(Box::new(row(&plan.prompts[0].name, "")))),
     }));
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert_eq!(state.handle_key(ctrl_c), UiAction::None);
@@ -235,7 +245,10 @@ fn running_benchmark_blocks_quitting_and_offers_finished_tests_after_abort() {
         panic!("fertige Tests sollten gespeichert werden");
     };
     state.save_bench(rows);
-    assert_eq!(load_results(directory.path()).unwrap().len(), 1);
+    assert_eq!(
+        load_results::<ResultRow>(directory.path()).unwrap().len(),
+        1
+    );
     assert_eq!(state.bench.results.len(), 1);
 }
 
@@ -248,8 +261,9 @@ fn results_stay_available_when_saving_fails() {
         "fremd;x\n",
     )
     .unwrap();
-    state.save_bench(vec![row("Mathe", "")]);
-    assert_eq!(state.bench.unsaved.as_ref().unwrap().rows.len(), 1);
+    let rows = FinishedRows::Speed(vec![row("Mathe", "")]);
+    state.save_bench(rows.clone());
+    assert_eq!(state.bench.unsaved.as_ref().unwrap().rows, rows);
     assert!(render(&mut state, 80, 24).contains("Speichern fehlgeschlagen"));
 }
 
@@ -274,4 +288,111 @@ fn view_fits_the_smallest_terminal_and_scrolls_results() {
     let before = state.bench.results_table.selected();
     state.handle_mouse(mouse(up, results.x + 5, results.y + 3));
     assert!(state.bench.results_table.selected() < before);
+}
+
+#[test]
+fn simulated_check_judges_answers_and_keeps_its_own_file() {
+    let directory = TempDir::new().unwrap();
+    let folder = directory.path().join(PROMPT_DIR);
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("frei.txt"), "Erzähle etwas.").unwrap();
+    fs::write(folder.join("rechnen.txt"), "Was ist 2 + 3?").unwrap();
+    fs::write(folder.join("rechnen.antwort.txt"), "5\n").unwrap();
+    let mut state = open(&directory);
+    state.mode = RunMode::Simulation;
+    press(&mut state, KeyCode::Char('m'));
+    for (width, height) in [(60, 22), (80, 24), (130, 34)] {
+        let text = render(&mut state, width, height);
+        assert!(text.contains("Aufgaben (16 von 16)"), "{text}");
+        assert!(text.contains("Richtigkeit"), "{text}");
+        assert!(text.contains("Lösung: 280"), "{text}");
+        assert!(text.contains("[ Modus ]"), "{text}");
+        assert!(text.contains("Esc: zurück"), "{text}");
+    }
+    // Drei Aufgaben genügen.
+    press(&mut state, KeyCode::Char('a'));
+    for index in 0..3 {
+        state.bench.toggle_test(index);
+    }
+
+    let backend = Arc::new(SimulatedRouter::new());
+    if backend.running_model().unwrap().is_none() {
+        let id = backend.fetch_snapshot().unwrap().models[0].id.clone();
+        backend.load_model(&id).unwrap();
+        while backend.running_model().unwrap().is_none() {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let (sender, receiver) = mpsc::channel();
+    press(&mut state, KeyCode::Enter);
+    spawn_bench_prepare(Arc::clone(&backend), sender.clone()).unwrap();
+    wait(&mut state, &receiver);
+    assert!(render(&mut state, 80, 24).contains("Richtigkeitsprüfung starten"));
+    let UiAction::StartBench(plan) = press(&mut state, KeyCode::Enter) else {
+        panic!("Prüfung sollte starten");
+    };
+    assert_eq!((plan.kind, plan.runs), (BenchKind::Check, 1));
+    let cancel = Arc::new(AtomicBool::new(false));
+    spawn_bench(backend, sender, plan.clone(), Arc::clone(&cancel), None).unwrap();
+    state.begin_bench(plan, cancel);
+    press(&mut state, KeyCode::Char('m'));
+    assert_eq!(state.bench.kind, BenchKind::Check, "gesperrt im Lauf");
+    while state.bench.busy() {
+        wait(&mut state, &receiver);
+    }
+    let stored = load_results::<CheckRow>(directory.path()).unwrap();
+    assert_eq!((stored.len(), stored[0].tally.total()), (1, 3));
+    assert!(
+        load_results::<ResultRow>(directory.path())
+            .unwrap()
+            .is_empty()
+    );
+    let text = render(&mut state, 130, 34);
+    assert!(text.contains("Letzte Prüfungen (SIMULATION) (1)"), "{text}");
+    assert!(text.contains(&stored[0].tally.summary()), "{text}");
+    assert!(text.contains("SIMULATION"), "{text}");
+
+    // Derselbe Key warnt; das Ergebnis des anderen Modus bleibt getrennt.
+    press(&mut state, KeyCode::Enter);
+    let model = RunningModel {
+        id: stored[0].model.clone(),
+        settings: stored[0].settings.clone(),
+    };
+    state.handle_worker_event(WorkerEvent::BenchPrepared(Ok(Some(model))));
+    assert_eq!(state.bench.start.as_ref().unwrap().replaces, 1);
+    press(&mut state, KeyCode::Esc);
+    let layout = BenchLayout::compute(state.last_area);
+    let buttons = option_buttons(layout.options, false);
+    let button = buttons
+        .iter()
+        .find(|b| b.kind == BenchButton::Kind)
+        .unwrap();
+    click_in(&mut state, button.rect);
+    assert!(render(&mut state, 80, 24).contains("Tests (10 von 10)"));
+}
+
+#[test]
+fn aborted_check_reports_the_count_and_saves_nothing() {
+    let directory = TempDir::new().unwrap();
+    let mut state = open(&directory);
+    press(&mut state, KeyCode::Char('m'));
+    start(&mut state);
+    assert!(!render(&mut state, 80, 24).contains("Warmlauf"));
+    let tally = crate::bench::Tally {
+        cut: 1,
+        ..Default::default()
+    };
+    state.handle_worker_event(WorkerEvent::BenchProgress(BenchEvent::TestDone {
+        test: 0,
+        result: Ok(TestResult::Check(tally)),
+    }));
+    assert!(render(&mut state, 80, 24).contains("~ gekürzt"));
+    state.handle_worker_event(WorkerEvent::BenchFinished(Ok(false)));
+    assert!(state.bench.unsaved.is_none());
+    let text = render(&mut state, 130, 34);
+    assert!(
+        text.contains("0 von 1 richtig, 0 falsch, 1 abgeschnitten"),
+        "{text}"
+    );
+    assert!(!directory.path().join(crate::bench::CHECK_FILE).exists());
 }

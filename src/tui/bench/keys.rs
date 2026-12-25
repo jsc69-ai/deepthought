@@ -46,11 +46,12 @@ impl TuiState {
             KeyCode::Enter => return self.request_bench(),
             KeyCode::Char('r' | 'R') | KeyCode::F(5) => return self.open_bench(),
             KeyCode::Char(' ') => {
-                if let Some(index) = self.bench.tests_table.selected() {
+                if let Some(index) = self.bench.list().table.selected() {
                     self.bench.focus = BenchFocus::Tests;
                     self.bench.toggle_test(index);
                 }
             }
+            KeyCode::Char('m' | 'M') => self.bench.switch_kind(),
             KeyCode::Char('a' | 'A') => self.bench.toggle_all(),
             KeyCode::Char('+') => self.bench.change_runs(1),
             KeyCode::Char('-') => self.bench.change_runs(-1),
@@ -64,10 +65,7 @@ impl TuiState {
     fn move_bench_selection(&mut self, code: KeyCode) -> bool {
         const PAGE: usize = 10;
         let bench = &mut self.bench;
-        let (table, len) = match bench.focus {
-            BenchFocus::Tests => (&mut bench.tests_table, bench.tests.len()),
-            BenchFocus::Results => (&mut bench.results_table, bench.results.len()),
-        };
+        let (table, len) = bench.focused_table();
         let index = table.selected().unwrap_or(0);
         let target = match code {
             KeyCode::PageUp => Some(index.saturating_sub(PAGE)),

@@ -2,9 +2,8 @@
 
 use super::*;
 
-const HINTS: &str = "Leertaste: an/aus   a: alle   +/-: Durchläufe   ←/→: Länge   Enter: Start   Tab: Ergebnisse   r: neu lesen   Esc: zurück";
-const RESULT_HINTS: &str =
-    "↑/↓: Ergebnis   Tab: Tests   Enter: Start   r: neu lesen   Esc: zurück   q: Beenden";
+const HINTS: &str = "Leertaste: an/aus   a: alle   +/-: Durchläufe   ←/→: Länge   Enter: Start   m: Modus   Tab: Ergebnisse   r: neu lesen   Esc: zurück";
+const RESULT_HINTS: &str = "↑/↓: Ergebnis   Tab: Tests   Enter: Start   m: Modus   r: neu lesen   Esc: zurück   q: Beenden";
 const RUN_HINTS: &str = "Esc: Abbrechen   ↑/↓: Auswahl   Tab: Fokus";
 
 pub(super) struct BenchLayout {
@@ -72,6 +71,7 @@ pub(super) enum BenchButton {
     MoreRuns,
     Shorter,
     Longer,
+    Kind,
     Start,
     Cancel,
 }
@@ -98,7 +98,8 @@ pub(super) fn option_buttons(area: Rect, running: bool) -> Vec<PlacedButton> {
         (BenchButton::MoreRuns, "[+]", 14),
         (BenchButton::Shorter, "[-]", 26),
         (BenchButton::Longer, "[+]", 35),
-        (BenchButton::Start, "[ Start ]", 42),
+        (BenchButton::Start, "[ Start ]", 40),
+        (BenchButton::Kind, "[ Modus ]", 50),
     ]
     .map(place)
     .into()
@@ -123,7 +124,10 @@ pub(in crate::tui) fn draw_bench_view(
     draw_view_header(
         frame,
         layout.header,
-        " Benchmark ",
+        match state.bench.kind {
+            BenchKind::Speed => " Benchmark · Geschwindigkeit ",
+            BenchKind::Check => " Benchmark · Richtigkeit ",
+        },
         router_url,
         status,
         color,
@@ -180,6 +184,7 @@ fn draw_status(frame: &mut Frame, area: Rect, state: &TuiState) {
     };
     let mut text = match run.current {
         _ if run.cancel.load(Ordering::Relaxed) => "wird abgebrochen …".to_owned(),
+        None if run.plan.kind == BenchKind::Check => "beginnt …".to_owned(),
         None => "Warmlauf (zählt nicht mit)".to_owned(),
         Some((test, number)) => {
             let total = run.plan.prompts.len();
@@ -216,7 +221,8 @@ fn draw_options(frame: &mut Frame, area: Rect, state: &TuiState) {
     } else {
         let text = format!(
             " Läufe     {:>2}       Länge     {:>4}",
-            state.bench.runs, state.bench.max_tokens
+            state.bench.list().runs,
+            state.bench.list().max_tokens
         );
         frame.render_widget(Line::from(text), area);
     }
@@ -226,11 +232,15 @@ fn draw_options(frame: &mut Frame, area: Rect, state: &TuiState) {
 }
 
 fn draw_tests(frame: &mut Frame, area: Rect, bench: &mut BenchState) {
-    let enabled = bench.tests.iter().filter(|test| test.enabled).count();
-    let total = bench.tests.len();
-    let title = format!(" Tests ({enabled} von {total}) ");
-    let rows: Vec<Row> = bench
-        .tests
+    let tests = &bench.list().tests;
+    let enabled = tests.iter().filter(|test| test.enabled).count();
+    let total = tests.len();
+    let (name, value) = match bench.kind {
+        BenchKind::Speed => ("Tests", "Token/s"),
+        BenchKind::Check => ("Aufgaben", "Ergebnis"),
+    };
+    let title = format!(" {name} ({enabled} von {total}) ");
+    let rows: Vec<Row> = tests
         .iter()
         .map(|test| {
             let mark = if test.enabled { "[x]" } else { "[ ]" };
@@ -249,12 +259,13 @@ fn draw_tests(frame: &mut Frame, area: Rect, bench: &mut BenchState) {
     let table = result_table(
         rows,
         vec![Constraint::Fill(1), Constraint::Length(9)],
-        Row::new(["    Test", "Token/s"]),
+        Row::new(["    Test", value]),
         title,
         bench.focus == BenchFocus::Tests,
     );
-    frame.render_stateful_widget(table, area, &mut bench.tests_table);
-    draw_table_scrollbar(frame, area, total, bench.tests_table.offset());
+    let state = &mut bench.list_mut().table;
+    frame.render_stateful_widget(table, area, state);
+    draw_table_scrollbar(frame, area, total, state.offset());
 }
 
 fn test_status(run: Option<&BenchRun>, name: &str) -> Cell<'static> {
@@ -265,7 +276,22 @@ fn test_status(run: Option<&BenchRun>, name: &str) -> Cell<'static> {
         return Cell::default();
     };
     match (&run.results[index], run.current) {
-        (Some(Ok(row)), _) => {
+        (Some(Ok(TestResult::Check(tally))), _) => {
+            let (sign, word, style) = if tally.wrong > 0 {
+                ("✗", "falsch", theme::error())
+            } else if tally.cut > 0 {
+                ("~", "gekürzt", theme::warning())
+            } else {
+                ("✓", "richtig", theme::success())
+            };
+            Cell::from(if tally.total() == 1 {
+                format!("{sign} {word}")
+            } else {
+                format!("{sign} {}/{}", tally.correct, tally.total())
+            })
+            .style(style)
+        }
+        (Some(Ok(TestResult::Speed(row))), _) => {
             let rate = row.generation.map(|stat| stat.mean);
             Cell::from(format!("✓ {}", decimal(rate, 1))).style(theme::success())
         }
@@ -316,6 +342,11 @@ fn draw_prompt(frame: &mut Frame, area: Rect, bench: &BenchState) {
         lines.push(styled_line(sanitize_cell(message), theme::error_bold()));
         lines.push(Line::default());
     }
+    if let (BenchKind::Check, Some(solution)) = (bench.kind, &test.prompt.solution) {
+        let text = sanitize_cell(&solution.describe());
+        lines.push(labeled_line("Lösung: ", text, theme::success()));
+        lines.push(Line::default());
+    }
     // Mehr Zeilen als die Fläche hoch ist, sind nie zu sehen.
     let visible = test.prompt.text.lines().take(usize::from(area.height));
     lines.extend(visible.map(|line| Line::from(sanitize_cell(line))));
@@ -329,14 +360,18 @@ fn draw_prompt(frame: &mut Frame, area: Rect, bench: &BenchState) {
     );
 }
 
+/// Spalte mit der Fensterbreite, ab der sie Platz hat.
+type Column<T> = (u16, &'static str, Constraint, fn(&T) -> String);
+
 fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState) {
     let bench = &mut state.bench;
-    let title = format!(
-        " {} ({}) ",
-        state.mode.title("Letzte Ergebnisse"),
-        bench.results.len()
-    );
-    if bench.results.is_empty() {
+    let name = match bench.kind {
+        BenchKind::Speed => "Letzte Ergebnisse",
+        BenchKind::Check => "Letzte Prüfungen",
+    };
+    let title = format!(" {} ({}) ", state.mode.title(name), bench.results_len());
+    let focused = bench.focus == BenchFocus::Results;
+    if bench.results_len() == 0 {
         let text = if bench.waiting {
             "Ergebnisse werden gelesen …"
         } else {
@@ -346,16 +381,37 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState) {
             Paragraph::new(text).style(theme::muted()).block(
                 panel_block()
                     .title(styled_line(title, theme::accent_bold()))
-                    .border_style(theme::border(bench.focus == BenchFocus::Results)),
+                    .border_style(theme::border(focused)),
             ),
             area,
         );
         return;
     }
-
-    type Value = fn(&ResultRow) -> String;
-    // Spalten mit der Fensterbreite, ab der sie Platz haben.
-    let columns: [(u16, &str, Constraint, Value); 9] = [
+    if bench.kind == BenchKind::Check {
+        let columns: [Column<CheckRow>; 7] = [
+            (92, "Datum", Constraint::Length(16), |row| row.date.clone()),
+            (0, "Modell", Constraint::Fill(2), |row| row.model.clone()),
+            (0, "Kommentar", Constraint::Fill(2), |row| {
+                row.comment.clone()
+            }),
+            (0, "Richtig", Constraint::Length(11), |row| {
+                format!("{} von {}", row.tally.correct, row.tally.total())
+            }),
+            (0, "Falsch", Constraint::Length(6), |row| {
+                row.tally.wrong.to_string()
+            }),
+            (0, "Gekürzt", Constraint::Length(7), |row| {
+                row.tally.cut.to_string()
+            }),
+            (118, "Falsche Aufgaben", Constraint::Fill(3), |row| {
+                row.wrong_tasks.clone()
+            }),
+        ];
+        let table = &mut bench.checks_table;
+        draw_rows(frame, area, title, &columns, &bench.checks, table, focused);
+        return;
+    }
+    let columns: [Column<ResultRow>; 9] = [
         (92, "Datum", Constraint::Length(16), |row| row.date.clone()),
         (0, "Modell", Constraint::Fill(2), |row| row.model.clone()),
         (0, "Kommentar", Constraint::Fill(2), |row| {
@@ -392,32 +448,47 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState) {
             }
         }),
     ];
+    let table = &mut bench.results_table;
+    draw_rows(frame, area, title, &columns, &bench.results, table, focused);
+}
+
+fn draw_rows<T>(
+    frame: &mut Frame,
+    area: Rect,
+    title: String,
+    columns: &[Column<T>],
+    results: &[T],
+    state: &mut TableState,
+    focused: bool,
+) {
     let columns: Vec<_> = columns
-        .into_iter()
+        .iter()
         .filter(|(width, ..)| area.width >= *width)
         .collect();
-    let rows: Vec<Row> = bench
-        .results
+    let rows: Vec<Row> = results
         .iter()
         .map(|row| {
             let cells = columns.iter();
             Row::new(cells.map(|(_, _, _, value)| Cell::from(sanitize_cell(&value(row)))))
         })
         .collect();
-    let total = rows.len();
     let table = result_table(
         rows,
         columns.iter().map(|(_, _, width, _)| *width).collect(),
         Row::new(columns.iter().map(|(_, name, ..)| *name)),
         title,
-        bench.focus == BenchFocus::Results,
+        focused,
     );
-    frame.render_stateful_widget(table, area, &mut bench.results_table);
-    draw_table_scrollbar(frame, area, total, bench.results_table.offset());
+    frame.render_stateful_widget(table, area, state);
+    draw_table_scrollbar(frame, area, results.len(), state.offset());
 }
 
 /// Alles zum gewählten Ergebnis, was nicht in die Tabelle passt.
 fn draw_detail(frame: &mut Frame, area: Rect, bench: &BenchState) {
+    if bench.kind == BenchKind::Check {
+        draw_check_detail(frame, area, bench);
+        return;
+    }
     let Some(row) = bench.selected_result() else {
         return;
     };
@@ -448,6 +519,30 @@ fn draw_detail(frame: &mut Frame, area: Rect, bench: &BenchState) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
+fn draw_check_detail(frame: &mut Frame, area: Rect, bench: &BenchState) {
+    let selected = bench.checks_table.selected();
+    let Some(row) = selected.and_then(|index| bench.checks.get(index)) else {
+        return;
+    };
+    // Die Fehler zuerst: rechts wird auf schmalen Fenstern abgeschnitten.
+    let mut parts = Vec::new();
+    for (label, names) in [("Falsch", &row.wrong_tasks), ("Gekürzt", &row.cut_tasks)] {
+        if !names.is_empty() {
+            parts.push(format!("{label}: {names}"));
+        }
+    }
+    parts.push(format!("{} Aufgaben", row.tasks));
+    parts.push(format!("Läufe: {}", row.runs));
+    parts.push(format!("bis {} Token", row.max_tokens));
+    parts.push(row.date.clone());
+    parts.push(format!("llama.cpp {}", row.build));
+    let lines = vec![
+        Line::from(format!(" {}", sanitize_cell(&parts.join(" · ")))),
+        styled_line(format!(" {}", sanitize_cell(&row.settings)), theme::muted()),
+    ];
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
 fn draw_start(
     frame: &mut Frame,
     area: Rect,
@@ -455,14 +550,21 @@ fn draw_start(
     bench: &BenchState,
     mode: RunMode,
 ) {
-    let tests = bench.tests.iter().filter(|test| test.enabled).count();
+    let list = bench.list();
+    let tests = list.tests.iter().filter(|test| test.enabled).count();
     let mut content = vec![
         labeled_line("Modell: ", sanitize_cell(&dialog.model.id), theme::bold()),
         styled_line(sanitize_cell(&dialog.model.settings), theme::muted()),
-        Line::from(format!(
-            "{tests} Tests, je {} Läufe mit bis zu {} Token, vorher ein Warmlauf",
-            bench.runs, bench.max_tokens
-        )),
+        Line::from(match bench.kind {
+            BenchKind::Speed => format!(
+                "{tests} Tests, je {} Läufe mit bis zu {} Token, vorher ein Warmlauf",
+                list.runs, list.max_tokens
+            ),
+            BenchKind::Check => format!(
+                "{tests} Aufgaben, Läufe: {}, höchstens {} Token je Antwort",
+                list.runs, list.max_tokens
+            ),
+        }),
         Line::default(),
         labeled_line(
             "Kommentar: ",
@@ -482,7 +584,10 @@ fn draw_start(
     draw_dialog_popup(
         frame,
         bench_popup_area(area),
-        &mode.title("Benchmark starten"),
+        &mode.title(match bench.kind {
+            BenchKind::Speed => "Benchmark starten",
+            BenchKind::Check => "Richtigkeitsprüfung starten",
+        }),
         content,
         START_LABEL,
         START_CANCEL_LABEL,
@@ -490,13 +595,16 @@ fn draw_start(
 }
 
 fn draw_unsaved(frame: &mut Frame, area: Rect, unsaved: &UnsavedResults, mode: RunMode) {
+    let open = match &unsaved.rows {
+        FinishedRows::Speed(rows) => {
+            format!("Fertige Tests, noch nicht gespeichert: {}.", rows.len())
+        }
+        FinishedRows::Check(row) => format!("Noch nicht gespeichert: {}.", row.tally.summary()),
+    };
     let content = vec![
         styled_line(sanitize_cell(&unsaved.reason), theme::error_bold()),
         Line::default(),
-        Line::from(format!(
-            "Fertige Tests, noch nicht gespeichert: {}. Speichern?",
-            unsaved.rows.len()
-        )),
+        Line::from(format!("{open} Speichern?")),
     ];
     draw_dialog_popup(
         frame,

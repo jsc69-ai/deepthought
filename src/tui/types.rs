@@ -83,7 +83,7 @@ pub(in crate::tui) enum UiAction {
     BenchLoad,
     BenchPrepare,
     StartBench(BenchPlan),
-    SaveBench(Vec<ResultRow>),
+    SaveBench(FinishedRows),
     StartDownload(DownloadPlan),
     StartDelete(crate::remove::RemovalPlan),
     HfSearch {

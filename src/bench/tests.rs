@@ -2,6 +2,7 @@ use super::*;
 use crate::app::BackendError;
 use crate::telemetry::{RouterMetrics, SlotTelemetry, TelemetryBackend};
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -43,6 +44,9 @@ data: [DONE]
     assert_eq!(sample.predicted_per_second, Some(29.5));
     assert_eq!(sample.drafted, Some((20, 15)));
     assert_eq!(sample.build, "b1-x");
+    assert_eq!((sample.answer.as_str(), sample.cut), ("y", false));
+    let cut: &'static str = done.replace("\"stop\"", "\"length\"").leak();
+    assert!(read(cut, true).unwrap().unwrap().cut);
     assert!(sample.first_token_seconds.is_some());
     assert_eq!(read(done, false).unwrap(), None);
     assert!(read("data: {\"error\":{\"message\":\"kaputt\"}}\n", true).is_err());
@@ -65,6 +69,8 @@ struct FakeBench {
     prompts: RefCell<Vec<String>>,
     running: Cell<u64>,
     settings: RefCell<String>,
+    answers: RefCell<VecDeque<String>>,
+    seeds: RefCell<Vec<u32>>,
 }
 
 impl FakeBench {
@@ -74,6 +80,8 @@ impl FakeBench {
             prompts: RefCell::new(Vec::new()),
             running: Cell::new(0),
             settings: RefCell::new("ctx-size=8192".to_owned()),
+            answers: RefCell::default(),
+            seeds: RefCell::default(),
         }
     }
 }
@@ -92,6 +100,7 @@ impl BenchBackend for FakeBench {
         progress: &mut OnProgress<'_>,
     ) -> Result<Option<Sample>, BackendError> {
         self.prompts.borrow_mut().push(request.prompt.to_owned());
+        self.seeds.borrow_mut().push(request.seed);
         if request.prompt == "zu lang" {
             return Err(BackendError::Http {
                 status: 400,
@@ -117,6 +126,8 @@ impl BenchBackend for FakeBench {
             total_seconds: 2.0,
             drafted: Some((10, 8)),
             build: "b1".to_owned(),
+            answer: self.answers.borrow_mut().pop_front().unwrap_or_default(),
+            cut: request.max_tokens == 1,
         }))
     }
 }
@@ -140,11 +151,13 @@ fn prompt(name: &str, text: &str) -> BenchPrompt {
         source: String::new(),
         text: text.to_owned(),
         custom: false,
+        solution: None,
     }
 }
 
 fn plan(prompts: Vec<BenchPrompt>) -> BenchPlan {
     BenchPlan {
+        kind: BenchKind::Speed,
         model: RunningModel {
             id: "a".to_owned(),
             settings: "ctx-size=8192".to_owned(),
@@ -169,7 +182,10 @@ fn run(
         &cancel,
         &mut |event| {
             if let BenchEvent::TestDone { result, .. } = event {
-                results.push(*result);
+                results.push(result.map(|result| match result {
+                    TestResult::Speed(row) => *row,
+                    TestResult::Check(_) => panic!("Zeitmessung erwartet"),
+                }));
             }
         },
     );
@@ -235,7 +251,7 @@ fn cancel_and_changed_settings_stop_the_run() {
 fn results_survive_the_file_and_same_keys_are_replaced() {
     let directory = TempDir::new().unwrap();
     let dir = directory.path();
-    assert_eq!(load_results(dir), Ok(Vec::new()));
+    assert_eq!(load_results::<ResultRow>(dir), Ok(Vec::new()));
     let backend = FakeBench::new();
     let (_, results) = run(
         &backend,
@@ -243,7 +259,7 @@ fn results_survive_the_file_and_same_keys_are_replaced() {
     );
     let rows: Vec<ResultRow> = results.into_iter().map(Result::unwrap).collect();
     save_results(dir, &rows).unwrap();
-    assert_eq!(load_results(dir).unwrap(), rows);
+    assert_eq!(load_results::<ResultRow>(dir).unwrap(), rows);
     let content = fs::read_to_string(dir.join(RESULT_FILE)).unwrap();
     assert!(content.starts_with("\u{feff}Modell;Einstellungen;Kommentar;Test;"));
     assert!(content.contains(";20,000;10,000;"), "{content}");
@@ -255,7 +271,7 @@ fn results_survive_the_file_and_same_keys_are_replaced() {
     other.comment = "anders".to_owned();
     let all = save_results(dir, &[again.clone(), other.clone()]).unwrap();
     assert_eq!(all, [rows[1].clone(), again, other]);
-    assert_eq!(load_results(dir).unwrap(), all);
+    assert_eq!(load_results::<ResultRow>(dir).unwrap(), all);
 }
 
 #[test]
@@ -300,4 +316,145 @@ fn standard_prompts_are_complete() {
     let prompts = standard_prompts();
     assert_eq!(prompts.len(), 8);
     assert!(prompts.iter().all(|prompt| !prompt.text.is_empty()));
+}
+
+fn accepts(expected: &str, reply: &str) -> bool {
+    Solution::Answers(vec![expected.to_owned()]).accepts(reply)
+}
+
+#[test]
+fn final_answers_are_compared_without_formatting() {
+    for reply in [
+        "5 * 20 = 100 ...\nANSWER: 280",
+        "**ANSWER:** $280.00",
+        "ANSWER: 5*20 + 3*30 + 2*45 = 100 + 180 = 280",
+        "**Answer: 280 dollars.**",
+        "ANSWER:\n\\boxed{280}\n",
+        "<think>ANSWER: 5</think>\nANSWER: <280>",
+        "ANSWER: 1\nNein.\nANSWER: 280",
+    ] {
+        assert!(accepts("280", reply), "{reply}");
+    }
+    for reply in [
+        "280",
+        "ANSWER: 2800",
+        "ANSWER: -280",
+        "ANSWER: 280 or 290",
+        "ANSWER: 280 + 5 = 285",
+        "ANSWER: 280 =",
+        "ANSWER: 280\nANSWER: 5",
+        "ANSWER:",
+        "",
+    ] {
+        assert!(!accepts("280", reply), "{reply}");
+    }
+    assert!(accepts("Alice", "ANSWER: *alice*."));
+    assert!(!accepts("Alice", "ANSWER: Alice or Bert"));
+    assert!(accepts("1234.5", "ANSWER: 1,234.5"));
+    assert!(accepts("1234,5", "ANSWER: 1.234,5"));
+    assert!(accepts("3,5", "ANSWER: 3.5 Liter"));
+    assert!(accepts("-4", "ANSWER: x = −4"));
+    assert!(!accepts("17:10", "ANSWER: 17:11"));
+    assert!(accepts("Köln", "Größe: ẞ\nANSWER: köln"));
+}
+
+#[test]
+fn entities_need_every_name_in_the_right_group() {
+    let good = Solution::Entities.example();
+    let accepts = |reply: &str| Solution::Entities.accepts(reply);
+    assert!(accepts(&format!("Hier:\n```json\n{good}\n```\nFertig.")));
+    assert!(accepts(&format!("{{\"named_entities\": {good}}}")));
+    assert!(accepts(
+        &good
+            .replace("people", "Persons")
+            .replace(", \"Europe\"", "")
+    ));
+    for bad in [
+        good.replace("\"Volkswagen\"", "\"Berlin\""),
+        good.replace("\"Dieter Zetsche\", ", ""),
+        good.replace("Volkswagen", "Tesla"),
+        good.replace(']', ""),
+        "} {".to_owned(),
+        String::new(),
+    ] {
+        assert!(!accepts(&bad), "{bad}");
+    }
+}
+
+#[test]
+fn every_check_task_accepts_its_own_solution_only() {
+    let tasks = check_prompts();
+    assert_eq!(tasks.len(), 15);
+    for task in &tasks {
+        let solution = task.solution.as_ref().unwrap();
+        assert!(solution.accepts(&solution.example()), "{}", task.name);
+        assert!(!solution.accepts("ANSWER: ?"), "{}", task.name);
+    }
+}
+
+fn check(backend: &FakeBench, plan: &BenchPlan) -> (Result<bool, String>, Vec<BenchEvent>) {
+    let mut events = Vec::new();
+    let cancel = AtomicBool::new(false);
+    let outcome = run_check(backend, plan, &cancel, &mut |event| events.push(event));
+    (outcome, events)
+}
+
+#[test]
+fn check_counts_answers_and_varies_the_seed() {
+    let backend = FakeBench::new();
+    let task = |name: &str, text: &str| BenchPrompt {
+        solution: Some(Solution::Answers(vec!["5".to_owned()])),
+        ..prompt(name, text)
+    };
+    let mut plan = BenchPlan {
+        kind: BenchKind::Check,
+        runs: 2,
+        ..plan(vec![task("Eins", "2+3?"), task("Zwei", "1+4?")])
+    };
+    let replies = ["ANSWER: 5", "ANSWER: 5", "ANSWER: 6", "ANSWER: 5"];
+    *backend.answers.borrow_mut() = replies.map(str::to_owned).into();
+    let (outcome, events) = check(&backend, &plan);
+    assert_eq!(outcome, Ok(true));
+    assert_eq!(*backend.seeds.borrow(), [42, 43, 42, 43]);
+    assert!(backend.prompts.borrow()[0].starts_with("2+3?\n\nThink step by step"));
+    let Some(BenchEvent::Checked(row)) = events.last() else {
+        panic!("Gesamtergebnis fehlt");
+    };
+    assert_eq!(
+        row.tally.summary(),
+        "3 von 4 richtig, 1 falsch, 0 abgeschnitten"
+    );
+    assert_eq!((row.tasks, row.wrong_tasks.as_str()), (2, "Zwei"));
+
+    // Speichern, lesen, gleichen Key ersetzen.
+    let directory = TempDir::new().unwrap();
+    let rows = [(**row).clone()];
+    save_results(directory.path(), &rows).unwrap();
+    assert_eq!(save_results(directory.path(), &rows).unwrap(), rows);
+    assert_eq!(load_results::<CheckRow>(directory.path()).unwrap(), rows);
+
+    // Abgeschnitten ist nicht falsch, auch wenn die Lösung schon dasteht.
+    plan.max_tokens = 1;
+    let (_, events) = check(&backend, &plan);
+    let Some(BenchEvent::Checked(row)) = events.last() else {
+        panic!("Gesamtergebnis fehlt");
+    };
+    assert_eq!((row.tally.cut, row.tally.wrong), (4, 0));
+    assert_eq!(row.cut_tasks, "Eins, Zwei");
+}
+
+#[test]
+fn answer_files_give_custom_prompts_a_solution() {
+    let directory = TempDir::new().unwrap();
+    let folder = directory.path().join(PROMPT_DIR);
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("a.txt"), "Frage").unwrap();
+    fs::write(folder.join("a.antwort.txt"), "zwei\n\n 2 \n").unwrap();
+    fs::write(folder.join("b.txt"), "Frage").unwrap();
+    fs::write(folder.join("c.antwort.txt"), "5").unwrap();
+    let (prompts, problems) = load_custom_prompts(directory.path());
+    let solutions: Vec<_> = prompts.iter().map(|p| p.solution.clone()).collect();
+    let both = Solution::Answers(vec!["zwei".to_owned(), "2".to_owned()]);
+    assert_eq!(solutions, [Some(both), None]);
+    assert_eq!(problems, ["c.antwort.txt: c.txt fehlt"]);
 }

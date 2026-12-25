@@ -1,12 +1,13 @@
 //! Hintergrund-Worker des Benchmarks.
 
 use super::*;
-use crate::bench::{load_custom_prompts, load_results, run_benchmark};
+use crate::bench::{load_custom_prompts, load_results, run_benchmark, run_check};
 
 /// Eigene Prompts und gespeicherte Ergebnisse.
 pub(in crate::tui) struct BenchFiles {
     pub(super) prompts: Vec<BenchPrompt>,
     pub(super) results: Result<Vec<ResultRow>, String>,
+    pub(super) checks: Result<Vec<CheckRow>, String>,
     pub(super) problems: Vec<String>,
 }
 
@@ -21,6 +22,7 @@ pub(in crate::tui) fn spawn_bench_load(
                 BenchFiles {
                     prompts,
                     results: load_results(&dir),
+                    checks: load_results(&dir),
                     problems,
                 }
             }
@@ -29,6 +31,7 @@ pub(in crate::tui) fn spawn_bench_load(
                 results: Err(
                     "Kein Ordner bekannt; benchmark_dir in der config.toml setzen.".into(),
                 ),
+                checks: Ok(Vec::new()),
                 problems: Vec::new(),
             },
         };
@@ -61,9 +64,13 @@ where
 {
     spawn_worker("bench", "Benchmark", move || {
         let mut vram = || SystemHostProbe.sample().gpu?.memory_used_bytes;
-        let result = run_benchmark(&*backend, &plan, &mut vram, &cancel, &mut |event| {
+        let mut progress = |event| {
             let _ = sender.send(WorkerEvent::BenchProgress(event));
-        });
+        };
+        let result = match plan.kind {
+            BenchKind::Speed => run_benchmark(&*backend, &plan, &mut vram, &cancel, &mut progress),
+            BenchKind::Check => run_check(&*backend, &plan, &cancel, &mut progress),
+        };
         // Vor dem Ergebnis freigeben, sonst scheitert ein Folgevorgang.
         drop(lock);
         let _ = sender.send(WorkerEvent::BenchFinished(result));

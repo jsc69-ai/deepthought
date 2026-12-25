@@ -1,19 +1,24 @@
 //! Benchmark des geladenen Modells: Prompts, Ablauf und gespeicherte Ergebnisse.
 //!
-//! Gemessen wird die Geschwindigkeit, nicht die Qualität der Antworten. Die
+//! Geschwindigkeit (`run`) und Richtigkeit (`check`) werden getrennt geprüft. Die
 //! Antworttexte werden weder gespeichert noch angezeigt.
 
+mod check;
+mod judge;
 mod model;
 mod prompts;
 mod run;
 mod store;
 mod stream;
+mod tasks;
 
 #[cfg(test)]
 mod tests;
 
+pub use self::check::*;
 pub use self::model::*;
 pub use self::prompts::*;
 pub use self::run::*;
 pub use self::store::*;
 pub(crate) use self::stream::read_stream;
+pub use self::tasks::*;

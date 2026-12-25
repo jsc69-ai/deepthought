@@ -11,6 +11,18 @@ use crate::edit::{read_text, write_text_preserving_format};
 pub const RESULT_FILE: &str = "benchmarks.csv";
 const BOM: &str = "\u{feff}";
 
+/// Zeile einer Ergebnisdatei.
+pub trait StoredRow: Clone {
+    const FILE: &'static str;
+    const HEADER: &'static [&'static str];
+
+    /// Ob diese Zeile beim Speichern an die Stelle von `old` tritt.
+    fn replaces(&self, old: &Self) -> bool;
+    fn fields(&self) -> Vec<String>;
+    /// `fields` hat so viele Einträge wie `HEADER`.
+    fn from_fields(fields: &[String]) -> Option<Self>;
+}
+
 const HEADER: [&str; 19] = [
     "Modell",
     "Einstellungen",
@@ -81,14 +93,23 @@ impl ResultRow {
     pub fn has_key(&self, model: &str, settings: &str, comment: &str) -> bool {
         self.model == model && self.settings == settings && self.comment == comment
     }
+}
 
-    fn fields(&self) -> [String; HEADER.len()] {
+impl StoredRow for ResultRow {
+    const FILE: &'static str = RESULT_FILE;
+    const HEADER: &'static [&'static str] = &HEADER;
+
+    fn replaces(&self, old: &Self) -> bool {
+        old.test == self.test && old.has_key(&self.model, &self.settings, &self.comment)
+    }
+
+    fn fields(&self) -> Vec<String> {
         let number = |value: Option<f64>| {
             value.map_or_else(String::new, |value| format!("{value:.3}").replace('.', ","))
         };
         let mean = |stat: Option<Stat>| number(stat.map(|stat| stat.mean));
         let deviation = |stat: Option<Stat>| number(stat.map(|stat| stat.deviation));
-        [
+        vec![
             self.model.clone(),
             self.settings.clone(),
             self.comment.clone(),
@@ -117,9 +138,6 @@ impl ResultRow {
     }
 
     fn from_fields(fields: &[String]) -> Option<Self> {
-        if fields.len() != HEADER.len() {
-            return None;
-        }
         let number = |index: usize| -> Option<Option<f64>> {
             let text = fields[index].trim();
             if text.is_empty() {
@@ -161,31 +179,27 @@ impl ResultRow {
 }
 
 /// Alle gespeicherten Ergebnisse in Dateireihenfolge; ohne Datei keine.
-pub fn load_results(dir: &Path) -> Result<Vec<ResultRow>, String> {
-    let path = dir.join(RESULT_FILE);
+pub fn load_results<T: StoredRow>(dir: &Path) -> Result<Vec<T>, String> {
+    let path = dir.join(T::FILE);
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         _ => {}
     }
-    let content = read_text(&path, RESULT_FILE).map_err(|error| error.to_string())?;
+    let content = read_text(&path, T::FILE).map_err(|error| error.to_string())?;
     parse(&content)
 }
 
-/// Speichert `rows` und ersetzt dabei Zeilen mit gleichem Key und Test.
+/// Speichert `rows` und ersetzt dabei Zeilen mit gleichem Key.
 /// Lässt sich die vorhandene Datei nicht ganz lesen, bleibt sie unverändert.
-pub fn save_results(dir: &Path, rows: &[ResultRow]) -> Result<Vec<ResultRow>, String> {
-    let path = dir.join(RESULT_FILE);
+pub fn save_results<T: StoredRow>(dir: &Path, rows: &[T]) -> Result<Vec<T>, String> {
+    let path = dir.join(T::FILE);
     let text = |error: crate::edit::FileEditError| error.to_string();
-    let mut all = load_results(dir)?;
-    all.retain(|old| {
-        !rows
-            .iter()
-            .any(|new| old.test == new.test && old.has_key(&new.model, &new.settings, &new.comment))
-    });
+    let mut all = load_results::<T>(dir)?;
+    all.retain(|old| !rows.iter().any(|new| new.replaces(old)));
     all.extend(rows.iter().cloned());
 
     let mut content = String::from(BOM);
-    push_line(&mut content, &HEADER.map(str::to_owned));
+    push_line(&mut content, T::HEADER);
     for row in &all {
         push_line(&mut content, &row.fields());
     }
@@ -195,16 +209,16 @@ pub fn save_results(dir: &Path, rows: &[ResultRow]) -> Result<Vec<ResultRow>, St
             .write_all(content.as_bytes())
             .map_err(|error| format!("{}: {error}", path.display()))?,
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            let stored = read_text(&path, RESULT_FILE).map_err(text)?;
-            write_text_preserving_format(&path, RESULT_FILE, &stored, &content).map_err(text)?;
+            let stored = read_text(&path, T::FILE).map_err(text)?;
+            write_text_preserving_format(&path, T::FILE, &stored, &content).map_err(text)?;
         }
         Err(error) => return Err(format!("{}: {error}", path.display())),
     }
     Ok(all)
 }
 
-fn push_line(content: &mut String, fields: &[String]) {
-    for (index, field) in fields.iter().enumerate() {
+fn push_line<S: AsRef<str>>(content: &mut String, fields: &[S]) {
+    for (index, field) in fields.iter().map(AsRef::as_ref).enumerate() {
         if index > 0 {
             content.push(';');
         }
@@ -219,23 +233,25 @@ fn push_line(content: &mut String, fields: &[String]) {
     content.push_str("\r\n");
 }
 
-fn parse(content: &str) -> Result<Vec<ResultRow>, String> {
+fn parse<T: StoredRow>(content: &str) -> Result<Vec<T>, String> {
+    let file = T::FILE;
     let mut lines = split_fields(content.strip_prefix(BOM).unwrap_or(content)).into_iter();
     match lines.next() {
         None => return Ok(Vec::new()),
-        Some(header) if header == HEADER => {}
+        Some(header) if header == T::HEADER => {}
         Some(_) => {
             return Err(format!(
-                "{RESULT_FILE} hat andere Spalten als erwartet; bitte umbenennen, es wird nichts überschrieben."
+                "{file} hat andere Spalten als erwartet; bitte umbenennen, es wird nichts überschrieben."
             ));
         }
     }
     lines
         .enumerate()
         .map(|(index, fields)| {
-            ResultRow::from_fields(&fields).ok_or_else(|| {
+            let row = (fields.len() == T::HEADER.len()).then(|| T::from_fields(&fields));
+            row.flatten().ok_or_else(|| {
                 format!(
-                    "{RESULT_FILE}: Eintrag {} ist nicht lesbar; es wird nichts überschrieben.",
+                    "{file}: Eintrag {} ist nicht lesbar; es wird nichts überschrieben.",
                     index + 1
                 )
             })

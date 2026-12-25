@@ -200,7 +200,7 @@ api_key = "..."                     # niemals in Git einchecken
 models_dir = "/pfad/zu/modellen"    # enthält models.ini; Zielort für TUI-Downloads
 opencode_jsonc = "/pfad/zu/opencode.jsonc"
 llama_server = "/pfad/zu/llama-server"  # optional; Programm für die Parameterliste der TUI
-benchmark_dir = "/pfad/zum/ordner"  # optional; für testprompts/ und benchmarks.csv (Standard: neben dem Programm)
+benchmark_dir = "/pfad/zum/ordner"  # optional; für testprompts/ und die Ergebnisse (Standard: neben dem Programm)
 opencode_provider = "DeepThought"  # optional; Provider-Schlüssel in opencode.jsonc (Standard: DeepThought)
 hf_token = "..."                    # optional, nur für HuggingFace (gated/privat)
 ```
@@ -552,8 +552,8 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   Bestätigung mit `y` oder Klick (nicht mit Enter). In `opencode.jsonc` bleibt
   ein dadurch leeres Objekt stehen.
 
-- **Benchmark (`b`):** Misst die Geschwindigkeit des geladenen Modells, nicht die
-  Güte der Antworten. Oben links stehen die Tests, rechts der Prompt, unten
+- **Benchmark (`b`):** Misst die Geschwindigkeit des geladenen Modells; `m`
+  wechselt zur Richtigkeitsprüfung (siehe unten). Oben links stehen die Tests, rechts der Prompt, unten
   dauerhaft die letzten Ergebnisse als Tabelle mit den Einzelheiten der
   gewählten Zeile.
   - Tests: sieben Fragen aus MT-Bench (englisches Original) und eine lange
@@ -579,7 +579,27 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
     Lauf die Zeilen der erneut gelaufenen Tests. Die Einstellungen meldet der
     Router für das laufende Modell; Adresse, Port und Schlüssel fehlen darin.
     Eine Datei mit fremden oder unlesbaren Zeilen wird nie überschrieben.
-  - Beides liegt neben dem Programm, bei `cargo run` also in `target/debug` (von
+  - **Richtigkeitsprüfung (`m` oder `[ Modus ]`):** 15 Aufgaben mit eindeutiger
+    Lösung (drei aus MT-Bench, zwölf eigene, auf Englisch). Das Modell soll mit
+    der Zeile `ANSWER: <Lösung>` enden; DeepThought vergleicht sie mit der
+    Lösung, Formatierung und Einheiten hinter Zahlen stören nicht. Fehlt die
+    Zeile, zählt die Antwort als falsch. „Daten auslesen“ wird stattdessen als
+    JSON geprüft. Die Zeit wird dabei nicht gemessen.
+    - Standard ist ein Lauf mit höchstens 2048 Token je Antwort. Jeder weitere
+      Lauf hat einen anderen Startwert. Wer die Höchstlänge erreicht, zählt als
+      abgeschnitten („gekürzt“), nicht als falsch; bei Modellen mit langen
+      Überlegungen die Länge mit `→` erhöhen.
+    - Eigene Aufgaben: zu `testprompts/aufgabe.txt` die Lösung in
+      `testprompts/aufgabe.antwort.txt` legen, je Zeile eine erlaubte Antwort.
+      Die Bitte um die Schlusszeile ergänzt DeepThought selbst.
+    - `richtigkeit.csv` hat eine Zeile je Prüfung mit den Namen der falschen und
+      der abgeschnittenen Aufgaben. Gleiches Modell, gleiche Einstellungen und
+      gleicher Kommentar ersetzen die alte Zeile, auch wenn andere Aufgaben
+      gewählt waren. Eine abgebrochene Prüfung wird nicht gespeichert.
+    - Antworttexte werden weder angezeigt noch gespeichert. Das Ergebnis zeigt,
+      ob eine Quantisierung oder Einstellung ein Modell merklich verschlechtert;
+      eine Rangliste von Modellen ergeben 15 Aufgaben nicht.
+  - Alles liegt neben dem Programm, bei `cargo run` also in `target/debug` (von
     `cargo clean` gelöscht), oder im Ordner aus `benchmark_dir`.
 
 - **HuggingFace-Download (`d`/`D`):** Öffnet eine eigene Ansicht nur in der
@@ -710,7 +730,7 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | `src/params/` | Mögliche Parameter mit Erklärung: `llama` (liest `llama-server --help`), `opencode` (Felder nach dem Schema von OpenCode) |
 | `src/opencode.rs` | JSONC-Lesen/-Bearbeiten über den CST (`jsonc-parser`), JSON-Pointer, Typinterpretation und Maskierung sensibler Felder |
 | `src/cli/` | `args` (clap-Argumente), `runner` (Einstieg, Befehlsverteilung), `commands` (Router-Befehle und TUI-Start), `simulation` (Einstieg für `--simulation`), `files` (`models`/`opencode`), `report` (Ausgaben, Statusformatierung), `apikey` (API-Key-Quellen) und Exitcodes |
-| `src/bench/` | Benchmark: `prompts` (Standardtests, `testprompts/`), `stream` (Antwortstrom), `run` (Ablauf, Mittelwerte), `store` (`benchmarks.csv`), `model` (Typen, `BenchBackend`); `mt_bench/` enthält Fragen aus MT-Bench unter Apache-2.0 |
+| `src/bench/` | Benchmark: `prompts` (Standardtests, `testprompts/`), `stream` (Antwortstrom), `run` (Zeitmessung, Mittelwerte), `check` (Richtigkeitsprüfung), `tasks` (Aufgaben mit Lösung), `judge` (Vergleich der Antworten), `store` (CSV-Dateien), `model` (Typen, `BenchBackend`); `mt_bench/` enthält Fragen aus MT-Bench unter Apache-2.0 |
 | `src/simulation/` | Simulationsmodus: `mode` (`RunMode`), `router` (simulierter Router), `sandbox` (Beispieldateien), `models` (gemeinsame Modelldaten) |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
 | `src/tui/` | `ratatui`-Oberfläche, nach Funktionen gegliedert: `main_view/` (Modellliste, Aktionen, Modellwechsel, Maus und Scrollbalken), `config/` (Parameter anzeigen, hinzufügen, bearbeiten und entfernen), `delete/`, `download/`, `bench/`, `telemetry/`, `simulation/` (alle Abweichungen mit `--simulation`); gemeinsam `screen` (Trait `Screen`, Verteilung von Tasten, Maus und Zeichnen), `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |

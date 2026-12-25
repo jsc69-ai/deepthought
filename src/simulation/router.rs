@@ -160,6 +160,15 @@ impl BenchBackend for SimulatedRouter {
         let rate = PREDICTED_TOKENS_PER_SECOND + jitter;
         let prompt_tokens = request.prompt.len() as u64 / 4 + 1;
         let first_token = prompt_tokens as f64 / PROMPT_TOKENS_PER_SECOND;
+        // Bei der Richtigkeitsprüfung meist die Lösung, damit alles vorkommt.
+        let variant = (request.prompt.len() as u32 + request.seed) % 9;
+        let task = check_prompts()
+            .into_iter()
+            .find(|task| request.prompt.starts_with(&task.text));
+        let answer = match task.and_then(|task| task.solution) {
+            Some(solution) if variant != 0 => solution.example(),
+            _ => "Simulierte Antwort".to_owned(),
+        };
         Ok(Some(Sample {
             prompt_tokens,
             prompt_per_second: Some(PROMPT_TOKENS_PER_SECOND + jitter * 10.0),
@@ -169,6 +178,8 @@ impl BenchBackend for SimulatedRouter {
             total_seconds: first_token + f64::from(request.max_tokens) / rate,
             drafted: None,
             build: "Simulation".to_owned(),
+            answer,
+            cut: variant == 1,
         }))
     }
 }

@@ -279,8 +279,8 @@ impl BenchBackend for HttpRouter {
             "model": request.model,
             "messages": [{ "role": "user", "content": request.prompt }],
             "max_tokens": request.max_tokens,
-            // Gleicher Startwert für alle Läufe; Temperatur usw. bleiben die des Modells.
-            "seed": 42,
+            // Temperatur usw. bleiben die des Modells.
+            "seed": request.seed,
             // Sonst entfiele das Einlesen ab dem zweiten Lauf.
             "cache_prompt": false,
             "stream": true,

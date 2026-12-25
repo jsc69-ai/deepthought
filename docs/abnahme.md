@@ -580,6 +580,20 @@ Der Nutzer hat den Stand am 24.12.2026 getestet und freigegeben.
 
 Die Freigabe durch den Nutzer steht aus.
 
+### Richtigkeitsprüfung (25.12.2026)
+
+- `m` in der Benchmark-Ansicht: 15 Aufgaben mit Lösung, eigene über
+  `<Name>.antwort.txt`, Ergebnisse in `richtigkeit.csv`.
+- Automatisiert geprüft (`src/bench/tests.rs`, `src/tui/bench/tests.rs`,
+  `tests/router_tests.rs`), auch mit dem simulierten Router.
+- Kurze Läufe über die Bibliothek (nicht über die TUI) mit einem eigenen
+  lokalen Server, llama.cpp Build 13171, Qwen3-1.7B auf der CPU: sechs der
+  15 Aufgaben, dazu eine absichtlich abgeschnittene Antwort. Auf DeepThought
+  (Build 12977), mit allen 15 Aufgaben und mit Modellen, die Überlegungen
+  ausgeben, noch nicht geprüft.
+
+Die Freigabe durch den Nutzer steht aus.
+
 ### Simulationsmodus (`--simulation`, ohne Router und Konfiguration)
 
 Automatisiert geprüft (`src/simulation/tests.rs`, `src/tui/simulation/tests.rs`,
