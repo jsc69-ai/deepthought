@@ -10,7 +10,7 @@ mod view;
 mod workers;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use self::panel::*;
 pub(in crate::tui) use self::state::*;

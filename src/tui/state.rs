@@ -8,6 +8,11 @@ pub(in crate::tui) struct TuiState {
     pub(in crate::tui) colors: theme::ColorDepth,
     pub(in crate::tui) opencode_provider: String,
     pub(in crate::tui) view: ActiveView,
+    /// Rückfrage vor dem Beenden, solange im Hintergrund etwas läuft.
+    pub(in crate::tui) quit_confirm: bool,
+    /// Ende eines Downloads oder Benchmarks (`true`: gelungen), bis der Tab geöffnet wird.
+    pub(in crate::tui) download_finished: Option<bool>,
+    pub(in crate::tui) bench_finished: Option<bool>,
     pub(in crate::tui) download: DownloadState,
     pub(in crate::tui) bench: BenchState,
     pub(in crate::tui) snapshot: Option<Snapshot>,
@@ -58,6 +63,9 @@ impl TuiState {
             colors: theme::ColorDepth::Basic,
             opencode_provider: hf::DEFAULT_OPENCODE_PROVIDER.to_owned(),
             view: ActiveView::Main,
+            quit_confirm: false,
+            download_finished: None,
+            bench_finished: None,
             download: DownloadState::new(),
             bench: BenchState::new(),
             snapshot: None,
@@ -150,9 +158,9 @@ impl TuiState {
         !self.refreshing
             && !self.telemetry_open()
             && !self.download_open()
-            && !self.bench.busy()
+            && !self.bench.measuring()
             && !self.input_blocked()
-            && !self.dialog_open()
+            && !self.modal_open()
     }
 
     /// Wechsel, Entladen, Neueinlesen oder Löschen läuft: keine Eingaben, kein Beenden.

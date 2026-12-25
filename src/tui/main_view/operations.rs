@@ -167,9 +167,6 @@ impl TuiState {
         self.scrollbar_drag = None;
         self.refresh_seq = self.refresh_seq.wrapping_add(1);
         self.refreshing = false;
-        if self.view == ActiveView::Telemetry {
-            self.view = ActiveView::Main;
-        }
         self.telemetry_refreshing = false;
         self.telemetry_seq = self.telemetry_seq.wrapping_add(1);
         self.confirm = None;
@@ -185,7 +182,21 @@ impl TuiState {
         });
     }
 
+    /// Der Benchmark hält die Wechselsperre und braucht das geladene Modell.
+    pub(in crate::tui) fn blocked_by_bench(&mut self) -> bool {
+        let busy = self.bench.busy();
+        if busy {
+            self.set_notice_error(
+                "Benchmark läuft: Laden, Entladen und Löschen gehen erst danach wieder.",
+            );
+        }
+        busy
+    }
+
     pub(in crate::tui) fn request_operation(&mut self, action: OperationKind) -> UiAction {
+        if self.blocked_by_bench() {
+            return UiAction::None;
+        }
         if self.refreshing {
             self.notice = Some(Notice::info(
                 "Aktualisierung läuft noch; bitte warten.".to_owned(),

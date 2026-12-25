@@ -11,6 +11,8 @@ pub trait TelemetryBackend {
 /// Ergebnis der Modellauswahl in einer Telemetrie-Momentaufnahme.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelTelemetry {
+    /// Der Router wurde absichtlich nicht gefragt ([`TelemetryCollector::collect_host`]).
+    Paused,
     NoModel,
     MultipleModels(Vec<String>),
     Model {
@@ -61,6 +63,15 @@ where
 
     pub fn collect(&mut self) -> Result<TelemetrySnapshot, BackendError> {
         self.collect_at(current_unix())
+    }
+
+    /// Nur die Werte dieses Rechners, ohne Anfrage an den Router.
+    pub fn collect_host(&mut self) -> TelemetrySnapshot {
+        TelemetrySnapshot {
+            observed_at_unix: current_unix(),
+            model: ModelTelemetry::Paused,
+            host: self.host.sample(),
+        }
     }
 
     pub fn collect_at(&mut self, observed_at_unix: u64) -> Result<TelemetrySnapshot, BackendError> {

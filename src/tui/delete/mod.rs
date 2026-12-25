@@ -31,6 +31,9 @@ where
 impl TuiState {
     /// Baut den Löschplan für das ausgewählte Modell und öffnet den Dialog.
     pub(super) fn request_delete(&mut self) {
+        if self.blocked_by_bench() {
+            return;
+        }
         if self.status_error.is_some() {
             self.set_notice_error("Status ist unbekannt; bitte zuerst aktualisieren (r).");
             return;

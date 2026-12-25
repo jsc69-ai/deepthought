@@ -23,6 +23,8 @@ pub(super) struct DownloadTexts {
     pub(super) running_title: &'static str,
     pub(super) success: &'static str,
     pub(super) registration: &'static str,
+    /// Rückfrage vor dem Beenden.
+    pub(super) quit_warning: &'static str,
 }
 
 const LIVE_TEXTS: DownloadTexts = DownloadTexts {
@@ -31,6 +33,7 @@ const LIVE_TEXTS: DownloadTexts = DownloadTexts {
     running_title: " Download läuft ",
     success: "Download erfolgreich und SHA256-verifiziert.",
     registration: "Registrierung: models.ini und opencode.jsonc wurden formatwahrend aktualisiert.",
+    quit_warning: "Download läuft noch; die .part-Datei bleibt zum Fortsetzen erhalten.",
 };
 
 const SIMULATION_TEXTS: DownloadTexts = DownloadTexts {
@@ -41,6 +44,7 @@ const SIMULATION_TEXTS: DownloadTexts = DownloadTexts {
     running_title: " Simulation läuft ",
     success: "SIMULATION: Download erfolgreich simuliert (keine Datei, keine SHA256-Prüfung).",
     registration: "SIMULATION: Registrierung nur angezeigt; models.ini und opencode.jsonc wurden nicht geändert.",
+    quit_warning: "SIMULATION: Der simulierte Download läuft noch.",
 };
 
 impl RunMode {

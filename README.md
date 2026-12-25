@@ -411,6 +411,20 @@ bestätigten Modellwechsel und dasselbe Entladen wie das CLI. Sie verweigert den
 Start mit Exitcode `2`, wenn `stdin` oder `stdout` kein Terminal ist; diese
 Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
 
+- Die oberste Zeile zeigt vier Tabs: Modelle, Telemetrie, Download und
+  Benchmark. Gewechselt wird per Klick oder mit `1` bis `4` (`t`, `d` und `b`
+  gehen im Hauptfenster weiter; im Suchfeld des Downloads gehören Ziffern zum
+  Text). Jeder Tab behält seinen Stand.
+  - Benchmark und Download laufen beim Wechseln weiter; der Tab zeigt den
+    Fortschritt und danach `✓` oder `✗`, bis er geöffnet wird. Abbrechen lassen
+    sie sich nur im eigenen Tab oder beim Beenden.
+  - Ein offener Dialog sowie Laden, Entladen, Löschen und Neueinlesen sperren
+    die Tabs.
+  - Während einer Geschwindigkeitsmessung fragt die TUI den Router nicht ab,
+    damit die Werte stimmen: Hauptfenster und Telemetrie zeigen dann nur GPU und
+    CPU. Solange ein Benchmark läuft, sind Laden, Entladen und Löschen gesperrt.
+  - Beenden fragt nach, solange ein Benchmark oder Download läuft oder
+    Ergebnisse noch nicht gespeichert sind.
 - Status und Modellbestand werden im Hintergrund geladen und im Leerlauf
   regelmäßig aktualisiert; die Oberfläche bleibt während Netzwerk- und
   Wechselarbeit bedienbar.
@@ -500,8 +514,8 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   Countdown-Anzeige. `r`/`F5` löst eine sofortige Aktualisierung aus,
   `t`/`Esc` schließt die Ansicht wieder, `q` beendet die TUI. Schlägt eine
   Aktualisierung fehl, bleibt der letzte Stand sichtbar und der Fehler wird
-  ausgewiesen. Während eines Modellwechsels oder Entladens ist die Ansicht
-  geschlossen und startet keine Abfragen.
+  ausgewiesen. Während eines Modellwechsels oder Entladens gibt es keine
+  Abfragen.
 - Jede Aktion öffnet zuerst einen Bestätigungsdialog mit Ziel, Zustand und
   geplanter Aktion. `y`/`Enter` startet den Wechsel beziehungsweise das
   Entladen, `n`/`Esc` bricht ohne Änderung ab. Erst diese ausdrückliche
@@ -576,7 +590,7 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   - Gemessen werden Erzeugen und Einlesen in Token/s (Mittelwert und
     Standardabweichung), Wartezeit bis zum ersten Token, Gesamtdauer,
     MTP-Trefferquote, belegter VRAM der Grafikkarte und Tokenzahlen.
-  - `Esc` bricht ab; fertige Tests lassen sich trotzdem speichern. Währenddessen
+  - `Esc` bricht ab; fertige Tests lassen sich trotzdem speichern. Beim Lauf
     gilt die Wechselsperre. Andere Anfragen, etwa aus Open WebUI, verfälschen
     die Werte; bemerkt DeepThought welche (über `/metrics`), steht `!` am
     Ergebnis. Kurze Anfragen können unbemerkt bleiben.
@@ -616,8 +630,8 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
     `cargo clean` gelöscht), oder im Ordner aus `benchmark_dir`.
 
 - **HuggingFace-Download (`d`/`D`):** Öffnet eine eigene Ansicht nur in der
-  TUI; es gibt bewusst keinen CLI-Downloadbefehl. `Esc`/`Strg+C` schließt die
-  Sucheingabe, während eines laufenden Downloads fordert `Esc`/`q`/`Strg+C`
+  TUI; es gibt bewusst keinen CLI-Downloadbefehl. `Esc` führt aus der
+  Sucheingabe zurück ins Hauptfenster, `Strg+C` verwirft die Suche; während eines laufenden Downloads fordert `Esc`/`q`/`Strg+C`
   einen Abbruch an (bereits geladene `.part`-Dateien bleiben für Range-Resume
   erhalten). Ablauf:
   1. Suchbegriff eingeben und `Enter` drücken; die Suche fragt die
@@ -829,6 +843,9 @@ und benötigen keine Zugangsdaten:
   Telemetrie-Ansicht 60×34, 1-s-Aktualisierung ohne Countdown sowie
   Hintergrund-Worker für Status, Telemetrie, Wechsel und Entladen mit
   Fake-Backend.
+- Tests der Tab-Leiste: Wechsel per Maus und Taste, Sperren, Fortschritt im
+  Hintergrund, Rückfrage beim Beenden und Pause der Router-Abfragen während
+  einer Messung.
 - Unit-Tests in `src/lock.rs`: gegenseitiger Ausschluss, Freigabe und private
   Dateirechte.
 - Unit-Tests in `src/config.rs` und CLI-Tests: Konfigurationsdatei, Vorlage

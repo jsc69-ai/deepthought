@@ -121,7 +121,7 @@ impl TuiState {
         self.discard_running_telemetry();
     }
 
-    pub(in crate::tui) fn close_telemetry(&mut self) {
+    pub(in crate::tui) fn show_main(&mut self) {
         self.view = ActiveView::Main;
         self.discard_running_telemetry();
     }
@@ -130,6 +130,16 @@ impl TuiState {
     fn discard_running_telemetry(&mut self) {
         self.telemetry_refreshing = false;
         self.telemetry_seq = self.telemetry_seq.wrapping_add(1);
+    }
+
+    pub(in crate::tui) fn telemetry_scope(&self) -> TelemetryScope {
+        if self.bench.measuring() {
+            TelemetryScope::HostOnly
+        } else if self.telemetry_open() {
+            TelemetryScope::Full
+        } else {
+            TelemetryScope::SlotsWhileBusy
+        }
     }
 
     /// Hauptfenster und Telemetrie-Ansicht zeigen laufend Messwerte.

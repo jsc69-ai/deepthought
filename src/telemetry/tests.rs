@@ -527,3 +527,33 @@ fn collector_reads_slots_only_while_requests_are_running() {
         assert_eq!(asked, expected, "{state:?} {processing:?}");
     }
 }
+
+#[test]
+fn host_only_snapshot_never_asks_the_router() {
+    struct Untouchable;
+    impl RouterBackend for Untouchable {
+        fn fetch_snapshot(&self) -> Result<Snapshot, BackendError> {
+            panic!("Router gefragt")
+        }
+        fn reload_models(&self) -> Result<Snapshot, BackendError> {
+            panic!("Router gefragt")
+        }
+        fn load_model(&self, _: &str) -> Result<(), BackendError> {
+            panic!("Router gefragt")
+        }
+        fn unload_model(&self, _: &str) -> Result<(), BackendError> {
+            panic!("Router gefragt")
+        }
+    }
+    impl TelemetryBackend for Untouchable {
+        fn fetch_router_metrics(&self, _: &str) -> Result<RouterMetrics, BackendError> {
+            panic!("Router gefragt")
+        }
+        fn fetch_slots(&self, _: &str) -> Result<Vec<SlotTelemetry>, BackendError> {
+            panic!("Router gefragt")
+        }
+    }
+    let mut host = FakeHost::default();
+    let snapshot = TelemetryCollector::new(&Untouchable, &mut host).collect_host();
+    assert_eq!(snapshot.model, ModelTelemetry::Paused);
+}

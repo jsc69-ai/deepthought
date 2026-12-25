@@ -2,44 +2,18 @@
 
 use super::*;
 
-pub(in crate::tui) fn draw_download_view(
-    frame: &mut Frame,
-    area: Rect,
-    state: &TuiState,
-    router_url: &str,
-) {
+pub(in crate::tui) fn draw_download_view(frame: &mut Frame, area: Rect, state: &TuiState) {
     let download = &state.download;
-    let [header_area, body_area, footer_area] = Layout::vertical([
+    let [_tab_bar, body_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(1),
     ])
     .areas(area);
-    let (status_text, status_color) = match download.phase {
-        DownloadUiPhase::SearchInput
-        | DownloadUiPhase::RepoResults
-        | DownloadUiPhase::SelectQuant => ("● BEREIT", Color::Green),
-        DownloadUiPhase::Searching | DownloadUiPhase::LoadingRepo | DownloadUiPhase::Preparing => {
-            ("… LÄDT", Color::Yellow)
-        }
-        DownloadUiPhase::Confirming => ("● BESTÄTIGUNG", Color::Yellow),
-        DownloadUiPhase::Downloading => (state.mode.download_texts().running_status, Color::Cyan),
-        DownloadUiPhase::Finished => match &download.outcome {
-            Some(Ok(_)) => ("● FERTIG", Color::Green),
-            _ => ("● FEHLER", Color::Red),
-        },
-    };
-    draw_view_header(
-        frame,
-        header_area,
-        " Download ",
-        router_url,
-        status_text,
-        status_color,
-    );
-
     let footer_text = match download.phase {
-        DownloadUiPhase::SearchInput => "Text eingeben  ·  Enter: Suchen  ·  Esc: schließen",
+        DownloadUiPhase::SearchInput => {
+            "Text eingeben  ·  Enter: Suchen  ·  Esc: zurück  ·  Ctrl+C: Suche verwerfen"
+        }
         DownloadUiPhase::Searching => {
             "Suche läuft ...  ·  Esc: Suche abbrechen  ·  Ctrl+C: schließen"
         }
@@ -59,7 +33,7 @@ pub(in crate::tui) fn draw_download_view(
             "↑/↓/Tab: Feld  ·  tippen/Backspace  ·  Ctrl+U: leeren  ·  Enter: Start  ·  Esc: zurück"
         }
         DownloadUiPhase::Downloading => {
-            "Esc/q/Ctrl+C: Download abbrechen (.part bleibt für Resume)  ·  Terminal nicht schließen"
+            "Esc/q/Ctrl+C: Download abbrechen (.part bleibt)  ·  1-4: Ansicht, Download läuft weiter"
         }
         DownloadUiPhase::Finished => "Esc/Enter: Download-Ansicht schließen",
     };

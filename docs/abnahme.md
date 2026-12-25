@@ -596,6 +596,19 @@ Vom Nutzer am 25.12.2026 freigegeben.
 
 Vom Nutzer am 25.12.2026 freigegeben.
 
+### Tabs (25.12.2026)
+
+Automatisiert und in der Simulation geprüft (60×22, 80×36, 120×36). Noch zu
+prüfen, am besten auf DeepThought:
+
+- Tabs per Klick und mit `1` bis `4` wechseln, auch über SSH.
+- Benchmark starten und wechseln: Der Lauf geht weiter, Laden, Entladen und
+  Löschen sind gesperrt, der Router pausiert nur bei der Geschwindigkeit.
+- Download starten und wechseln: Er läuft weiter und trägt das Modell ein.
+- `q` während eines Laufs fragt nach.
+
+Vom Nutzer am 25.12.2026 freigegeben; auf DeepThought noch nicht geprüft.
+
 ### Simulationsmodus (`--simulation`, ohne Router und Konfiguration)
 
 Automatisiert geprüft (`src/simulation/tests.rs`, `src/tui/simulation/tests.rs`,

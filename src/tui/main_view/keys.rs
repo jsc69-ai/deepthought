@@ -30,10 +30,7 @@ impl TuiState {
         match key.code {
             KeyCode::Char('q' | 'Q') | KeyCode::Esc => UiAction::Quit,
             KeyCode::Char('r' | 'R') | KeyCode::F(5) => UiAction::Refresh,
-            KeyCode::Char('t' | 'T') => {
-                self.open_telemetry();
-                UiAction::TelemetryRefresh
-            }
+            KeyCode::Char('t' | 'T') => self.switch_view(ActiveView::Telemetry),
             // In den Parameterlisten entfernt Entf den Parameter, nicht das Modell.
             KeyCode::Delete if matches!(self.focus, Focus::LlamaParams | Focus::OpencodeParams) => {
                 self.handle_focus_key(key)
@@ -42,11 +39,8 @@ impl TuiState {
                 self.request_delete();
                 UiAction::None
             }
-            KeyCode::Char('b' | 'B') => self.open_bench(),
-            KeyCode::Char('d' | 'D') => {
-                self.open_download();
-                UiAction::None
-            }
+            KeyCode::Char('b' | 'B') => self.switch_view(ActiveView::Bench),
+            KeyCode::Char('d' | 'D') => self.switch_view(ActiveView::Download),
             KeyCode::Tab => {
                 self.focus = self.focus.next();
                 UiAction::None

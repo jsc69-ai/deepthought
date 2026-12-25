@@ -206,7 +206,7 @@ Laden oder Entladen wird nicht wiederholt.
 <h2 id="tui">4. TUI-Hauptfenster</h2>
 <figure class="figure">
 <pre>
-DeepThought  Simulationsmodus                                                                     Status · Stand vor 0 s
+ DeepThought   1 Modelle   2 Telemetrie   3 Download   4 Benchmark             Simulationsmodus · Status · Stand vor 0 s
 ● Geladen: sim-qwen3-8b
 ╭ Durchsatz ───────────────────────────╮╭ GPU ─────────────────────────────────╮╭ CPU ─────────────────────────────────╮
 │ 28 tok/s            Prompt 406 tok/s ││ 0 %                        42 °C · – ││ 51 %             RAM 11.2 / 11.6 GiB │
@@ -240,10 +240,27 @@ DeepThought  Simulationsmodus                                                   
 ╰───────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────╯
  [ Laden/Wechseln ]  [ Entladen ]  [ Löschen (x) ]
 ✓ Modellwechsel bestätigt: sim-qwen3-8b ist geladen (vorher: kein Modell geladen).
-↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren
-t: Telemetrie   d: Download   b: Benchmark   q: Beenden</pre>
+↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   1-4: Ansicht
+q: Beenden</pre>
   <figcaption>Hauptfenster, aufgenommen im Simulationsmodus. Die Modelle sind erfunden; VRAM und CPU gehören zum Rechner der Aufnahme mit 2 GiB Grafikspeicher, daher die hohen Prozentwerte.</figcaption>
 </figure>
+
+<h3 id="tabs">Tabs</h3>
+<p>
+Die oberste Zeile zeigt die vier Ansichten als Tabs. Du wechselst per Klick oder mit <kbd>1</kbd> bis <kbd>4</kbd>; jeder Tab
+behält seinen Stand. Im Suchfeld des Downloads gehören Ziffern zum Text, dort hilft die Maus oder vorher <kbd>Esc</kbd>.
+</p>
+<table>
+  <tr><th>Es läuft</th><th>Tabs</th><th>Verhalten</th></tr>
+  <tr><td>Benchmark</td><td>frei</td><td>Läuft weiter, der Tab zeigt etwa <code>Benchmark 3/15</code>. Laden, Entladen und Löschen sind so lange gesperrt.</td></tr>
+  <tr><td>Download</td><td>frei</td><td>Läuft weiter, der Tab zeigt etwa <code>Download 43 %</code>.</td></tr>
+  <tr><td>Laden, Entladen, Löschen, Neueinlesen</td><td>gesperrt</td><td>Das Fenster zum Vorgang bleibt offen, bis er fertig ist.</td></tr>
+  <tr><td>Offener Dialog</td><td>gesperrt</td><td>Erst bestätigen oder mit <kbd>Esc</kbd> schließen.</td></tr>
+</table>
+<p>
+Endet ein Vorgang, während ein anderer Tab offen ist, steht <code>✓</code> oder <code>✗</code> am Tab, bis du ihn öffnest.
+Beenden fragt nach, solange ein Benchmark oder Download läuft oder Ergebnisse noch nicht gespeichert sind.
+</p>
 
 <h3>Bereiche</h3>
 <table>
@@ -308,12 +325,13 @@ t: Telemetrie   d: Download   b: Benchmark   q: Beenden</pre>
   <tr><td><kbd>x</kbd> / <kbd>Entf</kbd></td><td>Ausgewähltes Modell löschen; in einer Parameterliste entfernt <kbd>Entf</kbd> den Parameter</td></tr>
   <tr><td><kbd>n</kbd></td><td>In einer Parameterliste: neuen Parameter hinzufügen</td></tr>
   <tr><td><kbd>v</kbd></td><td>In der llama-Liste: Parameter zwischen <code>[*]</code> und dem Modell verschieben</td></tr>
+  <tr><td><kbd>1</kbd> bis <kbd>4</kbd></td><td>Tab wechseln: Modelle, Telemetrie, Download, Benchmark; geht in jeder Ansicht</td></tr>
   <tr><td><kbd>b</kbd></td><td>Benchmark öffnen (<a href="#benchmark">Kapitel 10</a>)</td></tr>
   <tr><td><kbd>d</kbd></td><td>Download-Ansicht öffnen</td></tr>
   <tr><td><kbd>y</kbd> / <kbd>n</kbd></td><td>Dialog bestätigen bzw. abbrechen. <kbd>Enter</kbd> bestätigt ebenfalls, außer beim Löschen, Entfernen und Verschieben; <kbd>Esc</kbd> bricht ab.</td></tr>
   <tr><td><kbd>r</kbd> / <kbd>F5</kbd></td><td>Status und Konfigurationsdateien neu laden; holt ein gescheitertes Neueinlesen nach (<a href="#einlesen">Kapitel 7</a>)</td></tr>
   <tr><td><kbd>t</kbd> / <kbd>T</kbd></td><td>Telemetrie-Ansicht öffnen</td></tr>
-  <tr><td><kbd>q</kbd> / <kbd>Esc</kbd></td><td>Beenden (gesperrt, solange ein Wechsel, Löschen oder Neueinlesen läuft)</td></tr>
+  <tr><td><kbd>q</kbd> / <kbd>Esc</kbd></td><td>Beenden; mit Rückfrage, solange ein Benchmark oder Download läuft (gesperrt, solange ein Wechsel, Löschen oder Neueinlesen läuft)</td></tr>
   <tr><td>Maus</td><td>Klick auf Modell-/Parameterzeilen, Schaltflächen und Dialoge; Mausrad zum Scrollen</td></tr>
 </table>
 
@@ -521,7 +539,7 @@ Löschen eines Modells. Das Ergebnis steht in der Meldungszeile unter den Schalt
 <h2 id="telemetrie">8. Telemetrie-Ansicht</h2>
 <figure class="figure">
 <pre>
- DeepThought  Telemetrie · Simulationsmodus ● LIVE
+ DeepThought   1 Modelle   2 Telemetrie   3 Download   4 Benchmark                             Simulationsmodus · ● LIVE
 ╭ Modell / Router ─────────────────────────────────────────╮╭ CPU ─────────────────────────────────────────────────────╮
 │sim-qwen3-8b [loaded]  ·  Laufzeit: unbekannt             ││Intel(R) Core(TM) i7-7500U CPU @ 2.70GHz                  │
 │Anfragen  0 aktiv · 0 wartend · Busy/Decode 0.00          ││CPU  55.1 % █████████████████████████░░░░░░░░░░░░░░░░░░░░░│
@@ -556,11 +574,12 @@ Löschen eines Modells. Das Ergebnis steht in der Meldungszeile unter den Schalt
 ╭ Slots · 0/1 aktiv ───────────────────────────────────────╮│T00 ██████████░░░░░░░░░  50%  T01 ██████████░░░░░░░░░  52%│
 │○ Slot 0 frei  Kontext [░░░░░░░░░░░░░░░░░░] 0/16384 Gen. 0││T02 ███████████░░░░░░░░  57%  T03 ██████████░░░░░░░░░  53%│
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
- 1-s-Aktualisierung   r/F5: aktualisieren  ·  Esc/t: zurück  ·  q: beenden</pre>
+ 1-s-Aktualisierung   r/F5: aktualisieren  ·  1-4: Ansicht  ·  Esc: zurück  ·  q: beenden</pre>
   <figcaption>Telemetrie-Ansicht, aufgenommen im Simulationsmodus: Modell und Slots sind simuliert, GPU und CPU gehören zum Rechner der Aufnahme. Links Modell/Router über GPU und Slots, rechts CPU über CPU-Threads.</figcaption>
 </figure>
 <p>
-Die Telemetrie-Ansicht öffnet mit <kbd>t</kbd>/<kbd>T</kbd> und schließt mit <kbd>Esc</kbd>/<kbd>t</kbd>.
+Die Telemetrie-Ansicht öffnet per Tab, mit <kbd>2</kbd> oder <kbd>t</kbd> und schließt mit <kbd>Esc</kbd>/<kbd>t</kbd>.
+Während einer Geschwindigkeitsmessung pausieren die Werte des Routers, damit die Abfragen die Messung nicht verfälschen; GPU und CPU laufen weiter.
 Sie zeigt sofort eine erste Probe und aktualisiert sekündlich, ohne überlappende Abfragen und ohne Countdown.
 Die Verläufe haben eine Spalte je Sekunde über die ganze Breite, neuester Wert rechts, und werden nur im Speicher gehalten. Verlaufsdiagramme gibt es für CPU, GPU und den Durchsatz; RAM und VRAM erscheinen nur als Balken. Das Layout ist responsiv:
 bei schmalem Terminal werden die Panels gestapelt (Slots dort in voller Breite), bei knapper Höhe ohne Sparklines gezeichnet.
@@ -651,8 +670,8 @@ ist nur in der TUI verfügbar.
 </p>
 <figure class="figure">
 <pre>
- DeepThought  Benchmark · Richtigkeit · Simulationsmodus ○ BEREIT
- Modell: sim-qwen3-8b
+ DeepThought   1 Modelle   2 Telemetrie   3 Download   4 Benchmark                           Simulationsmodus · ○ BEREIT
+ Richtigkeit · Modell: sim-qwen3-8b
  Läufe [-]  1 [+]   Länge [-] 2048 [+]  [ Start ] [ Modus ]
 ╭ Aufgaben (15 von 15) ────────────────────╮╭ Ausgabe · Logik · Lauf 1 von 1 ──────────────────────────────────────────╮
 │     Test                       Ergebnis  ││✗ falsch                                                                  │

@@ -310,26 +310,6 @@ pub(in crate::tui) fn push_error(lines: &mut Vec<Line<'_>>, error: &Option<Strin
     }
 }
 
-/// Kopfzeile der Vollbild-Ansichten: Programm, Ansicht, Router (nur breit), Status.
-pub(in crate::tui) fn draw_view_header(
-    frame: &mut Frame,
-    area: Rect,
-    view: &'static str,
-    router_url: &str,
-    status: &'static str,
-    status_color: Color,
-) {
-    let mut spans = vec![
-        Span::styled(" DeepThought ", theme::highlight()),
-        Span::styled(view, theme::accent_bold()),
-    ];
-    if !router_url.is_empty() && area.width >= 80 {
-        spans.push(Span::styled(format!("· {router_url} "), theme::muted()));
-    }
-    spans.push(Span::styled(status, theme::bold().fg(status_color)));
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
-}
-
 /// Fußzeile mit Tastenhinweisen.
 pub(in crate::tui) fn draw_footer<'a>(frame: &mut Frame, area: Rect, content: impl Into<Text<'a>>) {
     frame.render_widget(Paragraph::new(content).style(theme::text()), area);

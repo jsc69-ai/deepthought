@@ -26,7 +26,7 @@ Ergänzt AGENTS.md; dortige Regeln gelten weiter.
 | `bench/` | Benchmark: Testauswahl, Lauf, Ergebnistabelle; `BenchKind` trennt Geschwindigkeit und Richtigkeit |
 | `telemetry/` | Telemetrie-Ansicht |
 | `simulation/` | alle Abweichungen mit `--simulation` |
-| Wurzel | `screen`, `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
+| Wurzel | `screen`, `state`, `types`, `events`, `event_loop`, `tabs`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
 
 Neuen Code in den Ordner der Funktion legen. Aufgeteilt wird nach Aufgaben, nie wegen der Länge. `pub(super)` gilt im Ordner, `pub(in crate::tui)` für die übrige TUI. Ein neues Untermodul in dessen `mod.rs` eintragen.
 
@@ -39,7 +39,7 @@ Neuen Code in den Ordner der Funktion legen. Aufgeteilt wird nach Aufgaben, nie 
 | Balken, Verlaufsdiagramm | `draw_meter`, `draw_area_chart` |
 | Zeile, „Beschriftung: Wert“, Fehlerzeile | `styled_line`, `labeled_line`, `push_error` |
 | Tastenhinweise umbrechen und betonen, Zeilenbedarf eines Texts | `hint_lines`, `wrap_hints`, `estimate_wrapped_lines` |
-| Kopf- und Fußzeile, Terminal zu klein | `draw_view_header`, `draw_footer`, `draw_too_small` |
+| Fußzeile, Terminal zu klein | `draw_footer`, `draw_too_small` |
 | Dialog mit zwei Schaltflächen | `draw_dialog_popup`, `popup_area`, `popup_button_rects` |
 | Zeilen untereinander in einer Fläche | `RowStack` |
 | Liste mit Pfeilen, `j`/`k`, `Pos1`, `Ende` | `moved_selection` |
@@ -64,17 +64,23 @@ Neuen Code in den Ordner der Funktion legen. Aufgeteilt wird nach Aufgaben, nie 
 Taste/Maus → `TuiState` ändert Zustand und liefert `UiAction` → `event_loop.rs` führt die Aktion aus und startet ggf. einen Worker → Worker sendet `WorkerEvent` → `handle_worker_event` (`events.rs`) übernimmt das Ergebnis.
 
 - Handler in `TuiState` starten selbst keine Threads. So bleiben sie ohne Terminal testbar.
-- Abfragen tragen eine Sequenznummer (`seq`). Ergebnisse mit veralteter Nummer oder zu einer geschlossenen Ansicht werden verworfen.
+- Abfragen tragen eine Sequenznummer (`seq`). Ergebnisse mit veralteter Nummer oder zu einer überholten Phase werden verworfen. Download und Benchmark laufen bei geschlossenem Tab weiter; ihre Ergebnisse nie von `view` abhängig machen.
 - Scheitert der Thread-Start, muss der Zustand aus „läuft“ zurück (Fehlermeldung anzeigen).
 - Modellwechsel und Entladen laufen nur über `Manager` mit `SwitchLock`, nach Bestätigungsdialog. Löschen hält dieselbe Sperre (`spawn_delete`). Solange `input_blocked` gilt (`active_operation` oder `deleting`), werden Eingaben ignoriert.
 
 - Messwerte laufen in Hauptfenster und Telemetrie-Ansicht (`telemetry_visible`); `/slots` im Hauptfenster nur während laufender Anfragen, weil es schlafende Modelle weckt. `/metrics` zählt erzeugte Token erst am Ende einer Antwort; laufender Durchsatz kommt aus den Slots.
-- Ein laufender Benchmark (`bench.busy()`) sperrt Beenden, Statusabfragen und Neueinlesen; er hält die Wechselsperre.
+- Ein laufender Benchmark (`bench.busy()`) sperrt Modellwechsel, Löschen und Neueinlesen (`blocked_by_bench`); er hält die Wechselsperre. Während einer Zeitmessung (`bench.measuring()`) keine Anfrage an den Router senden (`TelemetryScope::HostOnly`).
 - Nach jeder Änderung an `models.ini` `request_reload` aufrufen; den Rest erledigen Ereignisschleife und `apply_reload_result`. Worker geben die Sperre frei, bevor sie ihr Ergebnis senden, sonst scheitert der Folgevorgang.
+
+## Tabs (`tabs.rs`)
+
+- Zeile 0 gehört der Tab-Leiste; Ansichten lassen sie frei und liefern nur `Screen::status`.
+- Ansicht nur über `switch_view` wechseln. `modal_open` nennt die Dialoge der sichtbaren Ansicht, `tabs_locked` zusätzlich laufende Vorgänge.
+- Ansichten liefern `UiAction::Quit`; `request_quit` fragt nach, solange `unfinished_work` etwas meldet. Neue Hintergrundarbeit dort, in `tab_badge` und mit `mark_finished` eintragen.
 
 ## Neue Vollbild-Ansicht
 
-1. Variante in `ActiveView` (`types.rs`).
+1. Variante in `ActiveView` (`types.rs`), Eintrag in `TABS` (`tabs.rs`).
 2. Typ mit `impl Screen` und Auswahl in `active_screen` (`screen.rs`).
 3. `*_open()`-Abfrage ergänzen und prüfen, ob `auto_refresh_allowed` (`state.rs`) die Ansicht ausschließen muss.
 4. Wartezeit (`timeout`) in `event_loop.rs` prüfen.
@@ -87,7 +93,7 @@ Ein Dialog muss an allen Stellen berücksichtigt werden, sonst reagiert dahinter
 
 - Tasten: eigener Zweig oben in `handle_main_key`, vor den globalen Tasten.
 - Klick: eigener Zweig oben in `handle_mouse_click`.
-- `dialog_open` (`state.rs`): steuert Aktualisierung, Wartezeit, Mausrad und Ziehen. Fehlt ein Dialog dort, dreht die Schleife ohne Pause.
+- `dialog_open` (`state.rs`) im Hauptfenster, sonst `modal_open` (`tabs.rs`): steuert Aktualisierung, Wartezeit, Mausrad und Ziehen. Fehlt ein Dialog dort, dreht die Schleife ohne Pause.
 - Tasten und Klicks des Dialogs gehören in sein eigenes Modul.
 
 Mausrad: Hat der Dialog eine Liste, braucht er einen Zweig in `handle_mouse_scroll` vor der `dialog_open`-Abfrage. Liegt ein zweiter Dialog darüber (Werteingabe über der Parameterauswahl), kommt der obere in Tasten, Klicks und Zeichnen zuerst; `Esc` führt zum unteren zurück.

@@ -25,7 +25,7 @@ impl TuiState {
             if self.bench.busy() {
                 self.cancel_bench();
             } else {
-                self.view = ActiveView::Main;
+                return self.switch_view(ActiveView::Main);
             }
             return UiAction::None;
         }
@@ -54,12 +54,12 @@ impl TuiState {
                 let next = key.code == KeyCode::Right;
                 self.bench.change_reply(if next { 1 } else { -1 });
             }
+            KeyCode::Char('q' | 'Q') => return UiAction::Quit,
+            KeyCode::Char('b' | 'B') => return self.switch_view(ActiveView::Main),
             // Ab hier nur ohne laufenden Benchmark.
             _ if self.bench.busy() => {}
-            KeyCode::Char('q' | 'Q') => return UiAction::Quit,
-            KeyCode::Char('b' | 'B') => self.view = ActiveView::Main,
             KeyCode::Enter => return self.request_bench(),
-            KeyCode::Char('r' | 'R') | KeyCode::F(5) => return self.open_bench(),
+            KeyCode::Char('r' | 'R') | KeyCode::F(5) => return self.reload_bench(),
             KeyCode::Char(' ') => {
                 if let Some(index) = self.bench.list().table.selected() {
                     self.bench.focus = BenchFocus::Tests;

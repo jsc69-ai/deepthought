@@ -38,7 +38,7 @@ fn finish_unload(state: &mut TuiState, target: &str, result: Result<UnloadOutcom
 fn initial_status_is_loaded_and_rendered() {
     let mut state = TuiState::new();
     let seq = state.begin_refresh().expect("Refresh sollte startbar sein");
-    let text = render(&mut state, 100, 24);
+    let text = render(&mut state, 104, 24);
     assert!(text.contains("DeepThought"));
     assert!(text.contains("Status wird geladen"));
     assert!(text.contains("Bestand wird geladen"));
@@ -587,7 +587,7 @@ fn auto_refresh_allowed_only_when_idle_without_dialog_or_switch() {
     state.active_operation = None;
     state.open_telemetry();
     assert!(!state.auto_refresh_allowed());
-    state.close_telemetry();
+    state.show_main();
     let seq = state.begin_refresh().expect("Refresh sollte startbar sein");
     assert!(!state.auto_refresh_allowed());
     state.handle_worker_event(WorkerEvent::Refresh {

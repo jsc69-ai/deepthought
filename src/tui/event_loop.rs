@@ -131,6 +131,7 @@ where
     fn run_due_tasks(&mut self, state: &mut TuiState) {
         if state.reload.as_ref().is_some_and(|request| request.due)
             && !state.input_blocked()
+            && !state.modal_open()
             && !state.bench.busy()
         {
             self.start_reload(state);
@@ -168,7 +169,7 @@ where
             || state.bench.busy()
         {
             WORKER_POLL_INTERVAL
-        } else if state.dialog_open() || !state.telemetry_visible() {
+        } else if state.modal_open() || !state.telemetry_visible() {
             IDLE_POLL_INTERVAL
         } else {
             let next = if state.telemetry_open() {
@@ -201,8 +202,8 @@ where
             return;
         };
         self.next_telemetry_refresh = Instant::now() + self.telemetry_interval;
-        let slots = state.telemetry_open();
-        let spawned = spawn_telemetry(Arc::clone(&self.backend), self.sender.clone(), seq, slots);
+        let scope = state.telemetry_scope();
+        let spawned = spawn_telemetry(Arc::clone(&self.backend), self.sender.clone(), seq, scope);
         if let Err(message) = spawned {
             state.fail_telemetry_start(message);
         }
@@ -214,6 +215,12 @@ where
             UiAction::None | UiAction::Quit => {}
             UiAction::Refresh => {
                 state.reload_config();
+                if state.bench.measuring() {
+                    state.notice = Some(Notice::info(
+                        "Der Modellstatus ist während der Geschwindigkeitsmessung pausiert.",
+                    ));
+                    return;
+                }
                 // Ein offenes Neueinlesen liefert den Bestand gleich mit.
                 if state.retry_reload() {
                     return;

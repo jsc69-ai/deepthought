@@ -3,31 +3,13 @@
 use super::*;
 
 /// Hinweise zur Modellliste; der längste Text der Fußzeile bestimmt deren Höhe.
-pub(in crate::tui) const MODELS_HINTS: &str = "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   b: Benchmark   q: Beenden";
+pub(in crate::tui) const MODELS_HINTS: &str = "↑/↓/Maus: Modell   Enter/Klick: Laden/Wechseln   u: Entladen   x: Löschen   Tab: Fokus   r: Aktualisieren   1-4: Ansicht   q: Beenden";
 
 /// Darf nicht mehr Zeilen brauchen als [`MODELS_HINTS`].
-pub(in crate::tui) const LLAMA_HINTS: &str = "↑/↓: Wahl   Enter: Ändern   n: Neu   v: [*]/Modell   Entf: Entfernen   Tab: Fokus   r: Neu laden   t: Telemetrie   d: Download   b: Benchmark   q: Beenden";
+pub(in crate::tui) const LLAMA_HINTS: &str = "↑/↓: Wahl   Enter: Ändern   n: Neu   v: [*]/Modell   Entf: Entfernen   Tab: Fokus   r: Neu laden   1-4: Ansicht   q: Beenden";
 
-pub(in crate::tui) fn draw_main_view(
-    frame: &mut Frame,
-    area: Rect,
-    state: &mut TuiState,
-    router_url: &str,
-) {
+pub(in crate::tui) fn draw_main_view(frame: &mut Frame, area: Rect, state: &mut TuiState) {
     let layout = UiLayout::compute(area, state);
-
-    let title = Line::from(vec![
-        Span::styled("DeepThought", theme::accent_bold()),
-        Span::styled(format!("  {router_url}"), theme::muted()),
-    ]);
-    let label = state.status_label();
-    if title.width() + label.chars().count() < usize::from(area.width) {
-        frame.render_widget(
-            Paragraph::new(styled_line(label, theme::muted())).alignment(Alignment::Right),
-            layout.header_area,
-        );
-    }
-    frame.render_widget(title, layout.header_area);
 
     let status_line = state.status_line();
     let status_style = if state.status_error.is_some() {
@@ -99,14 +81,14 @@ pub(in crate::tui) fn draw_main_view(
         match state.focus {
             Focus::Models => MODELS_HINTS,
             Focus::LoadButton => {
-                "Enter/Klick: Laden/Wechseln   →: Entladen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   b: Benchmark   q: Beenden"
+                "Enter/Klick: Laden/Wechseln   →: Entladen   Tab: Fokus   r: Aktualisieren   1-4: Ansicht   q: Beenden"
             }
             Focus::UnloadButton => {
-                "Enter/Klick: Entladen   ←: Laden/Wechseln   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   b: Benchmark   q: Beenden"
+                "Enter/Klick: Entladen   ←: Laden/Wechseln   Tab: Fokus   r: Aktualisieren   1-4: Ansicht   q: Beenden"
             }
             Focus::LlamaParams => LLAMA_HINTS,
             Focus::OpencodeParams => {
-                "↑/↓/Maus: Parameter   Enter: Bearbeiten   n: Neu   Entf: Entfernen   Tab: Fokus   r: Aktualisieren   t: Telemetrie   d: Download   b: Benchmark   q: Beenden"
+                "↑/↓/Maus: Parameter   Enter: Bearbeiten   n: Neu   Entf: Entfernen   Tab: Fokus   r: Aktualisieren   1-4: Ansicht   q: Beenden"
             }
         }
     };

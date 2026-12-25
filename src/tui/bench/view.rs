@@ -10,11 +10,11 @@ const TEXT_HINTS: &str =
     "↑/↓: Blättern   Tab: Bereich   Enter: Start   m: Modus   r: neu lesen   Esc: zurück";
 const OUTPUT_HINTS: &str = "↑/↓: Blättern   ←/→: Lauf   p: Prompt/Ausgabe   Tab: Bereich   Enter: Start   m: Modus   Esc: zurück";
 const RESULT_HINTS: &str = "↑/↓: Ergebnis   Tab: Bereich   Enter: Start   m: Modus   r: neu lesen   Esc: zurück   q: Beenden";
-const RUN_HINTS: &str = "Esc: Abbrechen   ↑/↓: Auswahl   Tab: Bereich";
-const RUN_CHECK_HINTS: &str = "Esc: Abbrechen   ↑/↓: Auswahl   p: Prompt/Ausgabe   Tab: Bereich";
+const RUN_HINTS: &str =
+    "Esc: Abbrechen   ↑/↓: Auswahl   Tab: Bereich   1-4: Ansicht, Lauf geht weiter";
+const RUN_CHECK_HINTS: &str = "Esc: Abbrechen   ↑/↓: Auswahl   p: Prompt/Ausgabe   Tab: Bereich   1-4: Ansicht, Lauf geht weiter";
 
 pub(super) struct BenchLayout {
-    header: Rect,
     status: Rect,
     pub(super) options: Rect,
     pub(super) tests: Rect,
@@ -30,7 +30,7 @@ impl BenchLayout {
         // Immer gleich hoch, damit nichts springt.
         let footer_rows = wrap_hints(CHECK_HINTS, usize::from(area.width)).len() as u16;
         let [
-            header,
+            _tab_bar,
             status,
             options,
             top,
@@ -59,7 +59,6 @@ impl BenchLayout {
             (tests, panel)
         };
         Self {
-            header,
             status,
             options,
             tests,
@@ -116,29 +115,8 @@ pub(super) fn bench_popup_area(area: Rect) -> Rect {
     popup_area(area, 13)
 }
 
-pub(in crate::tui) fn draw_bench_view(
-    frame: &mut Frame,
-    area: Rect,
-    state: &mut TuiState,
-    router_url: &str,
-) {
+pub(in crate::tui) fn draw_bench_view(frame: &mut Frame, area: Rect, state: &mut TuiState) {
     let layout = BenchLayout::compute(area);
-    let (status, color) = if state.bench.busy() {
-        ("● LÄUFT", Color::Green)
-    } else {
-        ("○ BEREIT", Color::Gray)
-    };
-    draw_view_header(
-        frame,
-        layout.header,
-        match state.bench.kind {
-            BenchKind::Speed => " Benchmark · Geschwindigkeit ",
-            BenchKind::Check => " Benchmark · Richtigkeit ",
-        },
-        router_url,
-        status,
-        color,
-    );
     draw_status(frame, layout.status, state);
     draw_options(frame, layout.options, state);
     draw_tests(frame, layout.tests, &mut state.bench);
@@ -184,11 +162,15 @@ fn draw_status(frame: &mut Frame, area: Rect, state: &TuiState) {
         });
         let line = match loaded {
             Some(model) => labeled_line(" Modell: ", sanitize_cell(&model.id), theme::bold()),
-            None => styled_line(
-                " Kein Modell geladen. Zuerst im Hauptfenster eines laden.",
-                theme::warning(),
-            ),
+            None => styled_line(" Kein Modell geladen", theme::warning()),
         };
+        let kind = match state.bench.kind {
+            BenchKind::Speed => "Geschwindigkeit",
+            BenchKind::Check => "Richtigkeit",
+        };
+        let mut spans = vec![Span::styled(format!(" {kind} ·"), theme::accent_bold())];
+        spans.extend(line.spans);
+        let line = Line::from(spans);
         frame.render_widget(line, area);
         return;
     };

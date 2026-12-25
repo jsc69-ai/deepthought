@@ -3,9 +3,11 @@
 use super::*;
 use crate::telemetry::SlotTelemetry;
 
+const PAUSED_TEXT: &str = "Pausiert während der Messung.";
+
 pub(in crate::tui) fn router_text_lines(snapshot: &TelemetrySnapshot) -> usize {
     match &snapshot.model {
-        ModelTelemetry::NoModel => 1,
+        ModelTelemetry::Paused | ModelTelemetry::NoModel => 1,
         ModelTelemetry::MultipleModels(_) => 2,
         ModelTelemetry::Model { metrics, .. } => match metrics {
             Ok(_) => 5,
@@ -46,6 +48,9 @@ pub(in crate::tui) fn draw_router_panel(
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     match &snapshot.model {
+        ModelTelemetry::Paused => {
+            lines.push(styled_line(PAUSED_TEXT, theme::warning()));
+        }
         ModelTelemetry::NoModel => {
             lines.push(styled_line("Kein Modell geladen.", theme::warning_bold()));
         }
@@ -209,6 +214,9 @@ pub(in crate::tui) fn draw_slots_panel(
 
     let mut lines: Vec<Line<'static>> = Vec::new();
     match &snapshot.model {
+        ModelTelemetry::Paused => {
+            lines.push(styled_line(PAUSED_TEXT, theme::muted()));
+        }
         ModelTelemetry::NoModel => {
             lines.push(styled_line("Kein Modell geladen.", theme::muted()));
         }

@@ -19,7 +19,7 @@ fn press(state: &mut TuiState, code: KeyCode) -> UiAction {
 }
 
 /// Geöffnete Ansicht mit eingelesenen Dateien aus `directory`.
-fn open(directory: &TempDir) -> TuiState {
+pub(in crate::tui) fn open(directory: &TempDir) -> TuiState {
     let mut state = state_with(snapshot_ab());
     state.bench.dir = Some(directory.path().to_owned());
     assert_eq!(press(&mut state, KeyCode::Char('b')), UiAction::BenchLoad);
@@ -59,7 +59,7 @@ fn row(test: &str, comment: &str) -> ResultRow {
 }
 
 /// Öffnet den Startdialog und bestätigt ihn.
-fn start(state: &mut TuiState) -> BenchPlan {
+pub(in crate::tui) fn start(state: &mut TuiState) -> BenchPlan {
     assert_eq!(press(state, KeyCode::Enter), UiAction::BenchPrepare);
     state.handle_worker_event(WorkerEvent::BenchPrepared(Ok(Some(model()))));
     let UiAction::StartBench(plan) = press(state, KeyCode::Enter) else {
@@ -228,6 +228,8 @@ fn running_benchmark_blocks_quitting_and_offers_finished_tests_after_abort() {
     assert!(text.contains("Test 1 von 8 · Lauf 2 von 3"), "{text}");
     assert!(text.contains("▸ Lauf 2"), "{text}");
     assert_eq!(press(&mut state, KeyCode::Char('q')), UiAction::None);
+    assert!(state.quit_confirm);
+    press(&mut state, KeyCode::Char('n'));
     assert_eq!(state.view, ActiveView::Bench);
 
     state.handle_worker_event(WorkerEvent::BenchProgress(BenchEvent::TestDone {
@@ -240,7 +242,10 @@ fn running_benchmark_blocks_quitting_and_offers_finished_tests_after_abort() {
     assert!(run.cancel.load(Ordering::Relaxed));
     state.handle_worker_event(WorkerEvent::BenchFinished(Ok(false)));
     assert!(render(&mut state, 80, 24).contains("Speichern?"));
-    assert_eq!(state.handle_key(ctrl_c), UiAction::Quit);
+    // Ungespeichertes geht nicht ohne Rückfrage verloren.
+    assert_eq!(state.handle_key(ctrl_c), UiAction::None);
+    assert!(render(&mut state, 80, 24).contains("noch nicht gespeichert"));
+    press(&mut state, KeyCode::Esc);
     let UiAction::SaveBench(rows) = press(&mut state, KeyCode::Char('y')) else {
         panic!("fertige Tests sollten gespeichert werden");
     };

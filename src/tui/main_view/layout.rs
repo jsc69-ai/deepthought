@@ -8,7 +8,6 @@ const LIVE_MAX_HEIGHT: u16 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tui) struct UiLayout {
-    pub(in crate::tui) header_area: Rect,
     pub(in crate::tui) status_area: Rect,
     /// Messwerte; Höhe 0, wenn der Platz fehlt.
     pub(in crate::tui) live_area: Rect,
@@ -44,7 +43,7 @@ impl UiLayout {
         };
 
         let [
-            header_area,
+            _tab_bar,
             status_area,
             live_area,
             main_area,
@@ -75,7 +74,6 @@ impl UiLayout {
         ])
         .areas(right_area);
         Self {
-            header_area,
             status_area,
             live_area,
             models_area,

@@ -44,11 +44,12 @@ impl TuiState {
     fn key_search_input(&mut self, key: &KeyEvent, ctrl_c: bool) -> UiAction {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
-        if ctrl_c || matches!(key.code, KeyCode::Esc) {
+        if ctrl_c {
             self.close_download_view();
             return UiAction::None;
         }
         match key.code {
+            KeyCode::Esc => return self.switch_view(ActiveView::Main),
             KeyCode::Enter => return self.start_download_search(),
             KeyCode::Backspace => {
                 self.download.search_input.pop();

@@ -129,6 +129,7 @@ fn throughput_text(state: &TuiState) -> (String, String) {
         return (missing_text(state), String::new());
     };
     let (metrics, slots) = match &telemetry.model {
+        ModelTelemetry::Paused => return ("pausiert".to_owned(), "Messung läuft".to_owned()),
         ModelTelemetry::NoModel => return ("kein Modell".to_owned(), String::new()),
         ModelTelemetry::MultipleModels(_) => return ("mehrere Modelle".to_owned(), String::new()),
         ModelTelemetry::Model { metrics, slots, .. } => (metrics, slots),

@@ -114,6 +114,22 @@ impl DownloadState {
         }
     }
 
+    pub(in crate::tui) fn running(&self) -> bool {
+        self.phase == DownloadUiPhase::Downloading
+    }
+
+    /// Fortschritt für die Tab-Leiste.
+    pub(in crate::tui) fn badge(&self) -> Option<String> {
+        if !self.running() {
+            return None;
+        }
+        let progress = self.progress.as_ref();
+        let percent = progress.map_or(0, |progress| {
+            100 * progress.overall_done.min(progress.overall_total) / progress.overall_total.max(1)
+        });
+        Some(format!("{percent} %"))
+    }
+
     pub(in crate::tui) fn bump_seq(&mut self) -> u64 {
         self.seq = self.seq.wrapping_add(1);
         self.seq
@@ -257,14 +273,7 @@ impl TuiState {
         self.download.form_error = None;
     }
 
-    pub(in crate::tui) fn open_download(&mut self) {
-        self.scrollbar_drag = None;
-        let seq = self.download.seq;
-        self.view = ActiveView::Download;
-        self.download = DownloadState::new();
-        self.download.seq = seq;
-    }
-
+    /// Verwirft Suche und Ergebnis und kehrt ins Hauptfenster zurück.
     pub(in crate::tui) fn close_download_view(&mut self) {
         let seq = self.download.seq.wrapping_add(1);
         self.view = ActiveView::Main;
@@ -273,14 +282,13 @@ impl TuiState {
     }
 
     pub(in crate::tui) fn download_worker_active(&self) -> bool {
-        self.download_open()
-            && matches!(
-                self.download.phase,
-                DownloadUiPhase::Searching
-                    | DownloadUiPhase::LoadingRepo
-                    | DownloadUiPhase::Preparing
-                    | DownloadUiPhase::Downloading
-            )
+        matches!(
+            self.download.phase,
+            DownloadUiPhase::Searching
+                | DownloadUiPhase::LoadingRepo
+                | DownloadUiPhase::Preparing
+                | DownloadUiPhase::Downloading
+        )
     }
 
     pub(in crate::tui) fn request_download_cancel(&mut self) {

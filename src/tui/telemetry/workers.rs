@@ -2,23 +2,33 @@
 
 use super::*;
 
+/// Was eine Abfrage den Router fragen darf.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::tui) enum TelemetryScope {
+    Full,
+    /// `/slots` nur während laufender Anfragen, sonst weckt es schlafende Modelle.
+    SlotsWhileBusy,
+    /// Nichts: Jede Anfrage könnte eine Geschwindigkeitsmessung verfälschen.
+    HostOnly,
+}
+
 pub(in crate::tui) fn spawn_telemetry<B>(
     backend: Arc<B>,
     sender: Sender<WorkerEvent>,
     seq: u64,
-    idle_slots: bool,
+    scope: TelemetryScope,
 ) -> Result<(), String>
 where
     B: RouterBackend + TelemetryBackend + Send + Sync + 'static,
 {
-    spawn_telemetry_with_probe(backend, sender, seq, idle_slots, SystemHostProbe)
+    spawn_telemetry_with_probe(backend, sender, seq, scope, SystemHostProbe)
 }
 
 pub(in crate::tui) fn spawn_telemetry_with_probe<B, H>(
     backend: Arc<B>,
     sender: Sender<WorkerEvent>,
     seq: u64,
-    idle_slots: bool,
+    scope: TelemetryScope,
     mut host: H,
 ) -> Result<(), String>
 where
@@ -27,10 +37,12 @@ where
 {
     spawn_worker("telemetry", "Telemetrie", move || {
         let mut collector = TelemetryCollector::new(&*backend, &mut host);
-        if !idle_slots {
-            collector = collector.slots_only_while_busy();
+        let result = match scope {
+            TelemetryScope::Full => collector.collect(),
+            TelemetryScope::SlotsWhileBusy => collector.slots_only_while_busy().collect(),
+            TelemetryScope::HostOnly => Ok(collector.collect_host()),
         }
-        let result = collector.collect().map(Box::new);
+        .map(Box::new);
         let _ = sender.send(WorkerEvent::Telemetry { seq, result });
     })
 }

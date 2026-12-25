@@ -2,48 +2,30 @@
 
 use super::*;
 
-pub(in crate::tui) fn draw_telemetry_view(
-    frame: &mut Frame,
-    area: Rect,
-    state: &TuiState,
-    router_url: &str,
-) {
+pub(in crate::tui) fn draw_telemetry_view(frame: &mut Frame, area: Rect, state: &TuiState) {
     if area.width < MIN_WIDTH || area.height < TELEMETRY_MIN_HEIGHT {
         let text = format!(
             "Terminal zu klein für Telemetrie (benötigt mindestens {MIN_WIDTH}x{TELEMETRY_MIN_HEIGHT}, aktuell {}x{}). Bitte Fenster vergrößern; Esc/t zurück, q beendet.",
             area.width, area.height
         );
-        draw_too_small(frame, area, text);
+        // Die Tab-Leiste bleibt frei, damit die Maus weiter wechseln kann.
+        let [_tab_bar, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+        draw_too_small(frame, body, text);
         return;
     }
 
-    let [header_area, body_area, footer_area] = Layout::vertical([
+    let [_tab_bar, body_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(1),
     ])
     .areas(area);
 
-    let (status_text, status_color) = if state.telemetry_error.is_some() {
-        ("● FEHLER", Color::Red)
-    } else if state.telemetry.is_some() {
-        ("● LIVE", Color::Green)
-    } else {
-        ("… LÄDT", Color::Yellow)
-    };
-    draw_view_header(
-        frame,
-        header_area,
-        " Telemetrie ",
-        router_url,
-        status_text,
-        status_color,
-    );
-
     let footer_text = if area.width >= 72 {
-        "  r/F5: aktualisieren  ·  Esc/t: zurück  ·  q: beenden"
+        "  r/F5: aktualisieren  ·  1-4: Ansicht  ·  Esc: zurück  ·  q: beenden"
     } else {
-        "  r/F5  ·  Esc/t  ·  q"
+        "  r/F5  ·  1-4  ·  Esc  ·  q"
     };
     let footer = Line::from(vec![
         Span::styled(

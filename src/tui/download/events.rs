@@ -1,5 +1,6 @@
 //! Ergebnisse der HuggingFace-Worker übernehmen. Veraltete Antworten
-//! (andere Sequenznummer, Phase oder geschlossene Ansicht) werden verworfen.
+//! (andere Sequenznummer oder Phase) werden verworfen; welcher Tab offen ist,
+//! spielt keine Rolle.
 
 use super::*;
 
@@ -9,10 +10,7 @@ impl TuiState {
         seq: u64,
         result: Result<Vec<RepoSummary>, String>,
     ) {
-        if !self.download_open()
-            || self.download.seq != seq
-            || self.download.phase != DownloadUiPhase::Searching
-        {
+        if self.download.seq != seq || self.download.phase != DownloadUiPhase::Searching {
             return;
         }
         match result {
@@ -35,10 +33,7 @@ impl TuiState {
     }
 
     pub(in crate::tui) fn apply_hf_repo(&mut self, seq: u64, result: Result<RepoFiles, String>) {
-        if !self.download_open()
-            || self.download.seq != seq
-            || self.download.phase != DownloadUiPhase::LoadingRepo
-        {
+        if self.download.seq != seq || self.download.phase != DownloadUiPhase::LoadingRepo {
             return;
         }
         match result {
@@ -60,10 +55,7 @@ impl TuiState {
     }
 
     pub(in crate::tui) fn apply_hf_prepared(&mut self, seq: u64, result: Result<u64, String>) {
-        if !self.download_open()
-            || self.download.seq != seq
-            || self.download.phase != DownloadUiPhase::Preparing
-        {
+        if self.download.seq != seq || self.download.phase != DownloadUiPhase::Preparing {
             return;
         }
         match result {
@@ -76,10 +68,7 @@ impl TuiState {
     }
 
     pub(in crate::tui) fn apply_hf_progress(&mut self, seq: u64, progress: DownloadProgress) {
-        if self.download_open()
-            && self.download.seq == seq
-            && self.download.phase == DownloadUiPhase::Downloading
-        {
+        if self.download.seq == seq && self.download.phase == DownloadUiPhase::Downloading {
             self.download.progress = Some(progress);
         }
     }
@@ -89,15 +78,13 @@ impl TuiState {
         seq: u64,
         result: Result<DownloadOutcome, DownloadError>,
     ) {
-        if !self.download_open()
-            || self.download.seq != seq
-            || self.download.phase != DownloadUiPhase::Downloading
-        {
+        if self.download.seq != seq || self.download.phase != DownloadUiPhase::Downloading {
             return;
         }
         self.download.cancel = None;
         self.download.cancel_requested = false;
         self.download.phase = DownloadUiPhase::Finished;
+        self.mark_finished(ActiveView::Download, result.is_ok());
         match result {
             Ok(outcome) => {
                 let model_id = outcome.model_id.clone();

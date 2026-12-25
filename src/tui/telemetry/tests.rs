@@ -97,7 +97,7 @@ fn telemetry_dashboard_renders_at_minimum_size() {
     assert!(text.contains("GPU"));
     assert!(text.contains("Slots"));
     assert!(text.contains("1-s-Aktualisierung"));
-    assert!(text.contains("Esc/t"));
+    assert!(text.contains("1-4"));
     assert!(text.contains("q"));
 }
 
@@ -408,7 +408,7 @@ fn telemetry_history_tracks_rounded_values_and_survives_view_changes() {
     assert_eq!(state.telemetry_cpu_history.len(), TELEMETRY_HISTORY_LEN);
     assert_eq!(state.telemetry_gen_history.len(), TELEMETRY_HISTORY_LEN);
 
-    state.close_telemetry();
+    state.show_main();
     state.open_telemetry();
     assert_eq!(state.telemetry_cpu_history.len(), TELEMETRY_HISTORY_LEN);
     assert!(state.telemetry.is_none(), "ohne Slots nicht anzeigen");
@@ -494,7 +494,7 @@ fn telemetry_ignores_closed_and_stale_results_and_keeps_last_on_error() {
     let stale = state
         .begin_telemetry_refresh()
         .expect("Telemetrie startbar");
-    state.close_telemetry();
+    state.show_main();
     state.handle_worker_event(WorkerEvent::Telemetry {
         seq: stale,
         result: Ok(Box::new(telemetry_sample())),
@@ -546,7 +546,8 @@ fn telemetry_worker_uses_fake_host_and_backend() {
             ..HostTelemetry::default()
         },
     };
-    spawn_telemetry_with_probe(backend, sender, 9, false, host).expect("Telemetrie-Worker");
+    spawn_telemetry_with_probe(backend, sender, 9, TelemetryScope::SlotsWhileBusy, host)
+        .expect("Telemetrie-Worker");
 
     let event = receiver
         .recv_timeout(Duration::from_secs(5))

@@ -152,6 +152,8 @@ pub(in crate::tui) struct BenchState {
     pub(super) run: Option<BenchRun>,
     pub(super) unsaved: Option<UnsavedResults>,
     pub(super) notice: Option<Notice>,
+    /// Dateien wurden schon gelesen; danach nur noch mit `r`.
+    loaded: bool,
 }
 
 impl BenchState {
@@ -175,12 +177,44 @@ impl BenchState {
             run: None,
             unsaved: None,
             notice: None,
+            loaded: false,
         }
     }
 
-    /// Ein Benchmark läuft: kein Beenden, kein Neueinlesen, keine Abfragen.
+    /// Ein Benchmark läuft: kein Modellwechsel, kein Neueinlesen, Beenden nur mit Rückfrage.
     pub(in crate::tui) fn busy(&self) -> bool {
         self.run.is_some()
+    }
+
+    /// Eine Zeitmessung läuft; Anfragen an den Router könnten sie verfälschen.
+    pub(in crate::tui) fn measuring(&self) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|run| run.plan.kind == BenchKind::Speed)
+    }
+
+    pub(in crate::tui) fn dialog_open(&self) -> bool {
+        self.start.is_some() || self.has_unsaved()
+    }
+
+    pub(in crate::tui) fn has_unsaved(&self) -> bool {
+        self.unsaved.is_some()
+    }
+
+    #[cfg(test)]
+    pub(in crate::tui) fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.run.as_ref().expect("laufender Benchmark").cancel)
+    }
+
+    pub(in crate::tui) fn stop_dragging(&mut self) {
+        self.dragging = None;
+    }
+
+    /// Fortschritt für die Tab-Leiste.
+    pub(in crate::tui) fn badge(&self) -> Option<String> {
+        let run = self.run.as_ref()?;
+        let current = run.current.map_or(0, |(test, _)| test + 1);
+        Some(format!("{current}/{}", run.plan.prompts.len()))
     }
 
     pub(in crate::tui) fn fail(&mut self, message: String) {
@@ -319,6 +353,14 @@ impl BenchState {
 impl TuiState {
     pub(in crate::tui) fn open_bench(&mut self) -> UiAction {
         self.view = ActiveView::Bench;
+        if self.bench.loaded {
+            return UiAction::None;
+        }
+        self.reload_bench()
+    }
+
+    pub(super) fn reload_bench(&mut self) -> UiAction {
+        self.bench.loaded = true;
         self.bench.notice = None;
         self.bench.waiting = true;
         UiAction::BenchLoad
@@ -436,7 +478,7 @@ impl TuiState {
         });
     }
 
-    pub(super) fn cancel_bench(&mut self) {
+    pub(in crate::tui) fn cancel_bench(&mut self) {
         if let Some(run) = &self.bench.run {
             run.cancel.store(true, Ordering::Relaxed);
         }
@@ -472,6 +514,17 @@ impl TuiState {
     }
 
     pub(in crate::tui) fn finish_bench(&mut self, result: Result<bool, String>) {
+        self.store_bench_results(result);
+        let bench = &self.bench;
+        let failed = bench
+            .notice
+            .as_ref()
+            .is_some_and(|notice| notice.kind == NoticeKind::Error);
+        let ok = !failed && !bench.has_unsaved();
+        self.mark_finished(ActiveView::Bench, ok);
+    }
+
+    fn store_bench_results(&mut self, result: Result<bool, String>) {
         let Some(run) = self.bench.run.take() else {
             return;
         };

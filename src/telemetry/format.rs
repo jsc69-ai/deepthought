@@ -17,6 +17,7 @@ pub(super) fn format_telemetry_impl(snapshot: &TelemetrySnapshot, color: bool) -
     push_heading(&mut out, "Modell", color);
 
     match &snapshot.model {
+        ModelTelemetry::Paused => out.push_str("  Router nicht abgefragt.\n"),
         ModelTelemetry::NoModel => {
             out.push_str("  Kein Modell geladen.\n");
         }
