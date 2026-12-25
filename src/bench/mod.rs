@@ -1,7 +1,7 @@
 //! Benchmark des geladenen Modells: Prompts, Ablauf und gespeicherte Ergebnisse.
 //!
 //! Geschwindigkeit (`run`) und Richtigkeit (`check`) werden getrennt geprüft. Die
-//! Antworttexte werden weder gespeichert noch angezeigt.
+//! Antworttexte bleiben im Speicher; gespeichert werden sie nie.
 
 mod check;
 mod judge;
@@ -16,6 +16,7 @@ mod tasks;
 mod tests;
 
 pub use self::check::*;
+pub use self::judge::*;
 pub use self::model::*;
 pub use self::prompts::*;
 pub use self::run::*;

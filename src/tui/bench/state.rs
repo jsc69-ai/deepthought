@@ -1,7 +1,9 @@
 //! Zustand der Benchmark-Ansicht und Verarbeitung der Worker-Ergebnisse.
 
 use super::*;
-use crate::bench::{CHECK_FILE, RESULT_FILE, Tally, check_prompts, save_results, standard_prompts};
+use crate::bench::{
+    CHECK_FILE, RESULT_FILE, Reply, Tally, check_prompts, save_results, standard_prompts,
+};
 
 const SPEED_TOKENS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
 /// Modelle mit Überlegungen brauchen Platz bis zur Lösung.
@@ -59,6 +61,8 @@ impl TestList {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BenchFocus {
     Tests,
+    /// Prompt oder Ausgabe.
+    Text,
     Results,
 }
 
@@ -135,7 +139,11 @@ pub(in crate::tui) struct BenchState {
     /// Ergebnisse der Richtigkeitsprüfung, neueste zuerst.
     pub(super) checks: Vec<CheckRow>,
     pub(super) checks_table: TableState,
-    pub(super) dragging: bool,
+    /// Ausgaben der letzten Prüfung je Aufgabe, nur im Speicher.
+    pub(super) replies: Vec<(String, Vec<Reply>)>,
+    pub(super) panel: TextPanel,
+    /// Bereich, dessen Scrollbalken gezogen wird.
+    pub(super) dragging: Option<BenchFocus>,
     /// Ein kurzer Worker läuft, dessen Ergebnis gleich da ist.
     pub(in crate::tui) waiting: bool,
     /// Bleibt für den nächsten Lauf stehen.
@@ -158,7 +166,9 @@ impl BenchState {
             results_table: TableState::new(),
             checks: Vec::new(),
             checks_table: TableState::new(),
-            dragging: false,
+            replies: Vec::new(),
+            panel: TextPanel::default(),
+            dragging: None,
             waiting: false,
             comment: String::new(),
             start: None,
@@ -206,8 +216,12 @@ impl BenchState {
                 let list = self.list_mut();
                 (&mut list.table, list.tests.len())
             }
-            (_, BenchKind::Speed) => (&mut self.results_table, self.results.len()),
-            (_, BenchKind::Check) => (&mut self.checks_table, self.checks.len()),
+            (BenchFocus::Results | BenchFocus::Text, BenchKind::Speed) => {
+                (&mut self.results_table, self.results.len())
+            }
+            (BenchFocus::Results | BenchFocus::Text, BenchKind::Check) => {
+                (&mut self.checks_table, self.checks.len())
+            }
         }
     }
 
@@ -316,6 +330,7 @@ impl TuiState {
         let solvable = files.prompts.iter().filter(|p| p.solution.is_some());
         bench.check.set_custom(solvable.cloned());
         bench.speed.set_custom(files.prompts.into_iter());
+        bench.panel.stale = true;
         let mut problems = files.problems;
         match files.results {
             Ok(results) => bench.set_results(results),
@@ -405,6 +420,11 @@ impl TuiState {
 
     pub(in crate::tui) fn begin_bench(&mut self, plan: BenchPlan, cancel: Arc<AtomicBool>) {
         self.bench.notice = None;
+        self.bench.panel.stale = true;
+        if plan.kind == BenchKind::Check {
+            self.bench.replies.clear();
+            self.bench.panel.show_output = true;
+        }
         self.bench.run = Some(BenchRun {
             results: vec![None; plan.prompts.len()],
             plan,
@@ -434,12 +454,19 @@ impl TuiState {
                 run.measuring_since.get_or_insert_with(Instant::now);
             }
             BenchEvent::Tokens(tokens) => run.tokens = tokens,
+            BenchEvent::Replied { test, reply } => {
+                if let Some(prompt) = run.plan.prompts.get(test) {
+                    let name = prompt.name.clone();
+                    self.bench.add_reply(name, reply);
+                }
+            }
             BenchEvent::Checked(row) => run.checked = Some(*row),
             BenchEvent::TestDone { test, result } => {
                 run.current = Some((test, run.plan.runs - 1));
                 if let Some(slot) = run.results.get_mut(test) {
                     *slot = Some(result);
                 }
+                self.bench.panel.stale = true;
             }
         }
     }
@@ -448,6 +475,7 @@ impl TuiState {
         let Some(run) = self.bench.run.take() else {
             return;
         };
+        self.bench.panel.stale = true;
         let mut rows = Vec::new();
         let mut failed = Vec::new();
         let mut tally = Tally::default();

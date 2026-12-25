@@ -179,6 +179,7 @@ impl BenchBackend for SimulatedRouter {
             drafted: None,
             build: "Simulation".to_owned(),
             answer,
+            thinking: "Simulierte Überlegungen".to_owned(),
             cut: variant == 1,
         }))
     }

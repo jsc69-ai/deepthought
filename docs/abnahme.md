@@ -578,12 +578,14 @@ Der Nutzer hat den Stand am 24.12.2026 getestet und freigegeben.
   Speichern und Abbrechen. Überschreiben bei gleichem Key ist nur automatisiert
   geprüft. Auf DeepThought (Build 12977) und mit MTP noch nicht geprüft.
 
-Die Freigabe durch den Nutzer steht aus.
+Vom Nutzer am 25.12.2026 freigegeben.
 
 ### Richtigkeitsprüfung (25.12.2026)
 
 - `m` in der Benchmark-Ansicht: 15 Aufgaben mit Lösung, eigene über
   `<Name>.antwort.txt`, Ergebnisse in `richtigkeit.csv`.
+- Rechtes Feld: Ausgabe des Modells je Aufgabe und Lauf (`p`), Prompt und
+  Ausgabe blätterbar.
 - Automatisiert geprüft (`src/bench/tests.rs`, `src/tui/bench/tests.rs`,
   `tests/router_tests.rs`), auch mit dem simulierten Router.
 - Kurze Läufe über die Bibliothek (nicht über die TUI) mit einem eigenen
@@ -592,7 +594,7 @@ Die Freigabe durch den Nutzer steht aus.
   (Build 12977), mit allen 15 Aufgaben und mit Modellen, die Überlegungen
   ausgeben, noch nicht geprüft.
 
-Die Freigabe durch den Nutzer steht aus.
+Vom Nutzer am 25.12.2026 freigegeben.
 
 ### Simulationsmodus (`--simulation`, ohne Router und Konfiguration)
 

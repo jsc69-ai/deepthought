@@ -1,5 +1,5 @@
 use super::*;
-use crate::bench::{PROMPT_DIR, Stat, load_results};
+use crate::bench::{PROMPT_DIR, Reply, Stat, Verdict, load_results};
 use crate::simulation::SimulatedRouter;
 use crate::tui::tests::{click_in, key, mouse, render, snapshot_ab, state_with};
 use std::fs;
@@ -395,4 +395,111 @@ fn aborted_check_reports_the_count_and_saves_nothing() {
         "{text}"
     );
     assert!(!directory.path().join(crate::bench::CHECK_FILE).exists());
+}
+
+fn reply(verdict: Verdict, given: &str, text: &str) -> Reply {
+    Reply {
+        verdict,
+        given: Some(given.to_owned()),
+        thinking: "Erst rechnen".to_owned(),
+        text: text.to_owned(),
+    }
+}
+
+#[test]
+fn outputs_can_be_read_during_and_after_a_check() {
+    let directory = TempDir::new().unwrap();
+    let mut state = open(&directory);
+    press(&mut state, KeyCode::Char('p'));
+    assert!(render(&mut state, 130, 34).contains("nur bei der Richtigkeitsprüfung"));
+    press(&mut state, KeyCode::Char('m'));
+    press(&mut state, KeyCode::Char('p'));
+    assert!(render(&mut state, 130, 34).contains("noch keine Ausgabe"));
+    press(&mut state, KeyCode::Char('+'));
+    start(&mut state);
+    let send = |state: &mut TuiState, reply| {
+        let event = BenchEvent::Replied { test: 0, reply };
+        state.handle_worker_event(WorkerEvent::BenchProgress(event));
+    };
+    assert!(render(&mut state, 130, 34).contains("Prompt · MT-Bench"));
+    let long = (1..=80)
+        .map(|n| format!("Schritt {n}.\n"))
+        .collect::<String>();
+    send(&mut state, reply(Verdict::Wrong, "270", &long));
+    let text = render(&mut state, 130, 34);
+    for part in [
+        "Ausgabe · Mathe · Lauf 1 von 1",
+        "✗ falsch",
+        "Lösung:  280",
+        "Antwort: 270",
+        "Erst rechnen",
+        "Schritt 1.",
+    ] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+
+    // Blättern und Läufe wechseln, während der Rest noch läuft.
+    send(&mut state, reply(Verdict::Correct, "280", "Kurz"));
+    press(&mut state, KeyCode::Tab);
+    press(&mut state, KeyCode::End);
+    let text = render(&mut state, 130, 34);
+    assert!(
+        text.contains("Schritt 80.") && !text.contains("✗ falsch"),
+        "{text}"
+    );
+    press(&mut state, KeyCode::Right);
+    let text = render(&mut state, 130, 34);
+    assert!(
+        text.contains("Lauf 2 von 2") && text.contains("✓ richtig"),
+        "{text}"
+    );
+    press(&mut state, KeyCode::Char('p'));
+    assert!(render(&mut state, 130, 34).contains("Prompt · MT-Bench"));
+    press(&mut state, KeyCode::Char('p'));
+
+    // Bleibt nach dem Abbruch, die nächste Prüfung beginnt leer.
+    state.handle_worker_event(WorkerEvent::BenchFinished(Ok(false)));
+    for (width, height) in [(60, 22), (80, 24)] {
+        let text = render(&mut state, width, height);
+        assert!(text.contains("Antwort: 280"), "{text}");
+        assert!(text.contains("✗ 1/2"), "{text}");
+        assert!(text.contains("Esc: zurück"), "{text}");
+    }
+    start(&mut state);
+    assert!(state.bench.replies.is_empty());
+}
+
+#[test]
+fn long_prompts_scroll_by_key_wheel_and_scrollbar() {
+    let directory = TempDir::new().unwrap();
+    let mut state = open(&directory);
+    // „Lange Eingabe“ ist der letzte Standardtest.
+    press(&mut state, KeyCode::End);
+    let text = render(&mut state, 100, 30);
+    assert!(text.contains("Read the following log"), "{text}");
+    let panel = BenchLayout::compute(state.last_area).panel;
+    let down = MouseEventKind::ScrollDown;
+    state.handle_mouse(mouse(down, panel.x + 3, panel.y + 3));
+    assert_eq!(state.bench.panel.offset, 3);
+    assert_eq!(state.bench.focus, BenchFocus::Tests);
+
+    let track =
+        scrollbar_area_for_list(panel_scroll_area(panel), state.bench.panel.total()).unwrap();
+    assert!(track.y > panel.y && track.bottom() < panel.bottom());
+    click_in(&mut state, Rect::new(track.x, track.bottom() - 1, 1, 1));
+    assert_eq!(state.bench.focus, BenchFocus::Text);
+    assert_eq!(state.bench.panel.offset, state.bench.panel.max_offset());
+    assert!(render(&mut state, 100, 30).contains("Entry 105"));
+    let drag = MouseEventKind::Drag(MouseButton::Left);
+    state.handle_mouse(mouse(drag, track.x, track.y));
+    assert_eq!(state.bench.panel.offset, 0);
+
+    // Beim Vergrößern bleibt der Text gefüllt, ein anderer Test beginnt oben.
+    press(&mut state, KeyCode::End);
+    render(&mut state, 200, 60);
+    assert_eq!(state.bench.panel.offset, state.bench.panel.max_offset());
+    press(&mut state, KeyCode::BackTab);
+    press(&mut state, KeyCode::Home);
+    render(&mut state, 100, 30);
+    assert_eq!(state.bench.panel.offset, 0);
 }

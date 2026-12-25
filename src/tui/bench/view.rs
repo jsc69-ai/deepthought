@@ -1,17 +1,24 @@
 //! Benchmark-Ansicht zeichnen.
 
 use super::*;
+use crate::bench::Tally;
 
-const HINTS: &str = "Leertaste: an/aus   a: alle   +/-: Durchläufe   ←/→: Länge   Enter: Start   m: Modus   Tab: Ergebnisse   r: neu lesen   Esc: zurück";
-const RESULT_HINTS: &str = "↑/↓: Ergebnis   Tab: Tests   Enter: Start   m: Modus   r: neu lesen   Esc: zurück   q: Beenden";
-const RUN_HINTS: &str = "Esc: Abbrechen   ↑/↓: Auswahl   Tab: Fokus";
+const HINTS: &str = "Leertaste: an/aus   a: alle   +/-: Durchläufe   ←/→: Länge   Enter: Start   m: Modus   Tab: Bereich   r: neu lesen   Esc: zurück";
+/// Der längste Hinweis; er bestimmt die Höhe der Fußzeile.
+const CHECK_HINTS: &str = "Leertaste: an/aus   a: alle   +/-: Durchläufe   ←/→: Länge   Enter: Start   m: Modus   p: Prompt/Ausgabe   Tab: Bereich   r: neu lesen   Esc: zurück";
+const TEXT_HINTS: &str =
+    "↑/↓: Blättern   Tab: Bereich   Enter: Start   m: Modus   r: neu lesen   Esc: zurück";
+const OUTPUT_HINTS: &str = "↑/↓: Blättern   ←/→: Lauf   p: Prompt/Ausgabe   Tab: Bereich   Enter: Start   m: Modus   Esc: zurück";
+const RESULT_HINTS: &str = "↑/↓: Ergebnis   Tab: Bereich   Enter: Start   m: Modus   r: neu lesen   Esc: zurück   q: Beenden";
+const RUN_HINTS: &str = "Esc: Abbrechen   ↑/↓: Auswahl   Tab: Bereich";
+const RUN_CHECK_HINTS: &str = "Esc: Abbrechen   ↑/↓: Auswahl   p: Prompt/Ausgabe   Tab: Bereich";
 
 pub(super) struct BenchLayout {
     header: Rect,
     status: Rect,
     pub(super) options: Rect,
     pub(super) tests: Rect,
-    prompt: Rect,
+    pub(super) panel: Rect,
     pub(super) results: Rect,
     detail: Rect,
     notice: Rect,
@@ -20,8 +27,8 @@ pub(super) struct BenchLayout {
 
 impl BenchLayout {
     pub(super) fn compute(area: Rect) -> Self {
-        // Der längste Hinweis bestimmt die Höhe, damit nichts springt.
-        let footer_rows = wrap_hints(HINTS, usize::from(area.width)).len() as u16;
+        // Immer gleich hoch, damit nichts springt.
+        let footer_rows = wrap_hints(CHECK_HINTS, usize::from(area.width)).len() as u16;
         let [
             header,
             status,
@@ -42,21 +49,21 @@ impl BenchLayout {
             Constraint::Length(footer_rows),
         ])
         .areas(area);
-        let [tests, prompt] =
+        let [tests, panel] =
             Layout::horizontal([Constraint::Max(44), Constraint::Fill(1)]).areas(top);
         // Schmal: die Liste braucht mindestens die Hälfte.
-        let (tests, prompt) = if prompt.width < 24 {
-            let [tests, prompt] = Layout::horizontal([Constraint::Fill(1); 2]).areas(top);
-            (tests, prompt)
+        let (tests, panel) = if panel.width < 24 {
+            let [tests, panel] = Layout::horizontal([Constraint::Fill(1); 2]).areas(top);
+            (tests, panel)
         } else {
-            (tests, prompt)
+            (tests, panel)
         };
         Self {
             header,
             status,
             options,
             tests,
-            prompt,
+            panel,
             results,
             detail,
             notice,
@@ -135,7 +142,7 @@ pub(in crate::tui) fn draw_bench_view(
     draw_status(frame, layout.status, state);
     draw_options(frame, layout.options, state);
     draw_tests(frame, layout.tests, &mut state.bench);
-    draw_prompt(frame, layout.prompt, &state.bench);
+    draw_panel(frame, layout.panel, &mut state.bench);
     draw_results(frame, layout.results, state);
     draw_detail(frame, layout.detail, &state.bench);
     if let Some(notice) = &state.bench.notice {
@@ -147,12 +154,15 @@ pub(in crate::tui) fn draw_bench_view(
         let text = format!("{sign} {}", sanitize_cell(&notice.text));
         frame.render_widget(styled_line(text, style), layout.notice);
     }
-    let hints = if state.bench.busy() {
-        RUN_HINTS
-    } else if state.bench.focus == BenchFocus::Results {
-        RESULT_HINTS
-    } else {
-        HINTS
+    let bench = &state.bench;
+    let hints = match (bench.focus, bench.kind) {
+        (_, BenchKind::Speed) if bench.busy() => RUN_HINTS,
+        (_, BenchKind::Check) if bench.busy() => RUN_CHECK_HINTS,
+        (BenchFocus::Results, _) => RESULT_HINTS,
+        (BenchFocus::Text, _) if bench.output_shown() => OUTPUT_HINTS,
+        (BenchFocus::Text, _) => TEXT_HINTS,
+        (BenchFocus::Tests, BenchKind::Speed) => HINTS,
+        (BenchFocus::Tests, BenchKind::Check) => CHECK_HINTS,
     };
     let footer = hint_lines(hints, usize::from(layout.footer.width));
     draw_footer(frame, layout.footer, footer);
@@ -251,7 +261,7 @@ fn draw_tests(frame: &mut Frame, area: Rect, bench: &mut BenchState) {
             };
             Row::new([
                 Cell::from(format!("{mark} {}", sanitize_cell(&test.prompt.name))),
-                test_status(bench.run.as_ref(), &test.prompt.name),
+                test_status(bench, &test.prompt.name),
             ])
             .style(style)
         })
@@ -268,29 +278,37 @@ fn draw_tests(frame: &mut Frame, area: Rect, bench: &mut BenchState) {
     draw_table_scrollbar(frame, area, total, state.offset());
 }
 
-fn test_status(run: Option<&BenchRun>, name: &str) -> Cell<'static> {
-    let Some(run) = run else {
-        return Cell::default();
+fn tally_cell(tally: Tally) -> Cell<'static> {
+    let (sign, word, style) = if tally.wrong > 0 {
+        ("✗", "falsch", theme::error())
+    } else if tally.cut > 0 {
+        ("~", "gekürzt", theme::warning())
+    } else {
+        ("✓", "richtig", theme::success())
+    };
+    Cell::from(if tally.total() == 1 {
+        format!("{sign} {word}")
+    } else {
+        format!("{sign} {}/{}", tally.correct, tally.total())
+    })
+    .style(style)
+}
+
+fn test_status(bench: &BenchState, name: &str) -> Cell<'static> {
+    let Some(run) = &bench.run else {
+        // Zum Nachlesen der Ausgaben bleiben die Bewertungen stehen.
+        return match bench.kind {
+            BenchKind::Speed => Cell::default(),
+            BenchKind::Check => bench
+                .reply_tally(name)
+                .map_or_else(Cell::default, tally_cell),
+        };
     };
     let Some(index) = run.plan.prompts.iter().position(|test| test.name == name) else {
         return Cell::default();
     };
     match (&run.results[index], run.current) {
-        (Some(Ok(TestResult::Check(tally))), _) => {
-            let (sign, word, style) = if tally.wrong > 0 {
-                ("✗", "falsch", theme::error())
-            } else if tally.cut > 0 {
-                ("~", "gekürzt", theme::warning())
-            } else {
-                ("✓", "richtig", theme::success())
-            };
-            Cell::from(if tally.total() == 1 {
-                format!("{sign} {word}")
-            } else {
-                format!("{sign} {}/{}", tally.correct, tally.total())
-            })
-            .style(style)
-        }
+        (Some(Ok(TestResult::Check(tally))), _) => tally_cell(*tally),
         (Some(Ok(TestResult::Speed(row))), _) => {
             let rate = row.generation.map(|stat| stat.mean);
             Cell::from(format!("✓ {}", decimal(rate, 1))).style(theme::success())
@@ -325,39 +343,6 @@ fn result_table<'a>(
         } else {
             Style::new()
         })
-}
-
-fn draw_prompt(frame: &mut Frame, area: Rect, bench: &BenchState) {
-    let Some(test) = bench.selected_test() else {
-        return;
-    };
-    let title = format!(" Prompt · {} ", sanitize_cell(&test.prompt.source));
-    let mut lines = Vec::new();
-    let failure = bench.run.as_ref().and_then(|run| {
-        let prompts = &run.plan.prompts;
-        let index = prompts.iter().position(|p| p.name == test.prompt.name)?;
-        run.results[index].as_ref()?.as_ref().err()
-    });
-    if let Some(message) = failure {
-        lines.push(styled_line(sanitize_cell(message), theme::error_bold()));
-        lines.push(Line::default());
-    }
-    if let (BenchKind::Check, Some(solution)) = (bench.kind, &test.prompt.solution) {
-        let text = sanitize_cell(&solution.describe());
-        lines.push(labeled_line("Lösung: ", text, theme::success()));
-        lines.push(Line::default());
-    }
-    // Mehr Zeilen als die Fläche hoch ist, sind nie zu sehen.
-    let visible = test.prompt.text.lines().take(usize::from(area.height));
-    lines.extend(visible.map(|line| Line::from(sanitize_cell(line))));
-    frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }).block(
-            panel_block()
-                .title(styled_line(title, theme::bold().fg(Color::Magenta)))
-                .border_style(theme::border(false)),
-        ),
-        area,
-    );
 }
 
 /// Spalte mit der Fensterbreite, ab der sie Platz hat.

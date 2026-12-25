@@ -33,11 +33,26 @@ impl TuiState {
             return UiAction::None;
         }
         match key.code {
-            KeyCode::Tab | KeyCode::BackTab => {
+            KeyCode::Tab => {
                 self.bench.focus = match self.bench.focus {
-                    BenchFocus::Tests => BenchFocus::Results,
+                    BenchFocus::Tests => BenchFocus::Text,
+                    BenchFocus::Text => BenchFocus::Results,
                     BenchFocus::Results => BenchFocus::Tests,
                 };
+            }
+            KeyCode::BackTab => {
+                self.bench.focus = match self.bench.focus {
+                    BenchFocus::Tests => BenchFocus::Results,
+                    BenchFocus::Text => BenchFocus::Tests,
+                    BenchFocus::Results => BenchFocus::Text,
+                };
+            }
+            KeyCode::Char('p' | 'P') => self.bench.toggle_output(),
+            KeyCode::Left | KeyCode::Right
+                if self.bench.focus == BenchFocus::Text && self.bench.output_shown() =>
+            {
+                let next = key.code == KeyCode::Right;
+                self.bench.change_reply(if next { 1 } else { -1 });
             }
             // Ab hier nur ohne laufenden Benchmark.
             _ if self.bench.busy() => {}
@@ -65,6 +80,18 @@ impl TuiState {
     fn move_bench_selection(&mut self, code: KeyCode) -> bool {
         const PAGE: usize = 10;
         let bench = &mut self.bench;
+        if bench.focus == BenchFocus::Text {
+            let panel = &mut bench.panel;
+            let target = match code {
+                KeyCode::PageUp => Some(panel.offset.saturating_sub(panel.page())),
+                KeyCode::PageDown => Some(panel.offset + panel.page()),
+                code => moved_selection(code, panel.offset, panel.max_offset() + 1),
+            };
+            if let Some(target) = target {
+                panel.scroll_to(target);
+            }
+            return target.is_some();
+        }
         let (table, len) = bench.focused_table();
         let index = table.selected().unwrap_or(0);
         let target = match code {

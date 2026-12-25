@@ -45,6 +45,7 @@ data: [DONE]
     assert_eq!(sample.drafted, Some((20, 15)));
     assert_eq!(sample.build, "b1-x");
     assert_eq!((sample.answer.as_str(), sample.cut), ("y", false));
+    assert_eq!(sample.thinking, "x");
     let cut: &'static str = done.replace("\"stop\"", "\"length\"").leak();
     assert!(read(cut, true).unwrap().unwrap().cut);
     assert!(sample.first_token_seconds.is_some());
@@ -127,6 +128,7 @@ impl BenchBackend for FakeBench {
             drafted: Some((10, 8)),
             build: "b1".to_owned(),
             answer: self.answers.borrow_mut().pop_front().unwrap_or_default(),
+            thinking: String::new(),
             cut: request.max_tokens == 1,
         }))
     }
@@ -330,7 +332,6 @@ fn final_answers_are_compared_without_formatting() {
         "ANSWER: 5*20 + 3*30 + 2*45 = 100 + 180 = 280",
         "**Answer: 280 dollars.**",
         "ANSWER:\n\\boxed{280}\n",
-        "<think>ANSWER: 5</think>\nANSWER: <280>",
         "ANSWER: 1\nNein.\nANSWER: 280",
     ] {
         assert!(accepts("280", reply), "{reply}");
@@ -457,4 +458,29 @@ fn answer_files_give_custom_prompts_a_solution() {
     let both = Solution::Answers(vec!["zwei".to_owned(), "2".to_owned()]);
     assert_eq!(solutions, [Some(both), None]);
     assert_eq!(problems, ["c.antwort.txt: c.txt fehlt"]);
+}
+
+#[test]
+fn thinking_is_kept_apart_and_never_judged() {
+    let solution = Solution::Answers(vec!["280".to_owned()]);
+    let judge = |thinking: &str, answer: &str| {
+        let sample = Sample {
+            thinking: thinking.to_owned(),
+            answer: answer.to_owned(),
+            ..Sample::default()
+        };
+        Reply::judge(&solution, &sample)
+    };
+    let inline = judge("", "<think>ANSWER: 5</think>\nANSWER: <280>");
+    assert_eq!(inline.verdict, Verdict::Correct);
+    assert_eq!(inline.given.as_deref(), Some("280"));
+    assert_eq!(
+        (&*inline.thinking, &*inline.text),
+        ("ANSWER: 5", "ANSWER: <280>")
+    );
+    let only_thought = judge("ANSWER: 280", "keine Ahnung");
+    assert_eq!(
+        (only_thought.verdict, only_thought.given),
+        (Verdict::Wrong, None)
+    );
 }

@@ -414,3 +414,13 @@ fn mouse_capture_is_released_even_when_unwinding() {
     ratatui::crossterm::execute!(expected, EnableMouse, DisableMouseCapture).unwrap();
     assert_eq!(*output.0.lock().unwrap(), *expected.0.lock().unwrap());
 }
+
+#[test]
+fn wrapped_text_keeps_every_word_and_fits_the_width() {
+    assert_eq!(wrap_text("eins zwei drei", 9), ["eins zwei", "drei"]);
+    assert_eq!(wrap_text("ab Donaudampfer", 6), ["ab ", "Donaud", "ampfer"]);
+    assert_eq!(wrap_text("\tx = 1\n\nEnde", 20), ["    x = 1", "", "Ende"]);
+    assert_eq!(wrap_text("", 5), [""]);
+    assert_eq!(wrap_text("日本語", 4), ["日本", "語"]);
+    assert_eq!(wrap_text("a\u{1b}[31m", 20), ["a?[31m"]);
+}

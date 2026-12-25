@@ -48,6 +48,7 @@ pub(crate) fn read_stream<R: Read>(
 
     let mut chunks = 0;
     let mut answer = String::new();
+    let mut thinking = String::new();
     let mut first_token = None;
     let mut last_data = Instant::now();
     loop {
@@ -84,6 +85,7 @@ pub(crate) fn read_stream<R: Read>(
             .iter()
             .any(|field| delta[field].as_str().is_some_and(|text| !text.is_empty()));
         answer.push_str(delta["content"].as_str().unwrap_or(""));
+        thinking.push_str(delta["reasoning_content"].as_str().unwrap_or(""));
         if has_text {
             chunks += 1;
             first_token.get_or_insert_with(|| started.elapsed().as_secs_f64());
@@ -91,6 +93,7 @@ pub(crate) fn read_stream<R: Read>(
         if event["choices"][0]["finish_reason"].is_string() && event["timings"].is_object() {
             return Ok(Some(Sample {
                 answer,
+                thinking,
                 cut: event["choices"][0]["finish_reason"] == "length",
                 ..sample(&event, first_token, started)
             }));

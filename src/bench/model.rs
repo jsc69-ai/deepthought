@@ -38,8 +38,9 @@ pub struct Sample {
     /// Von MTP oder einem Entwurfsmodell vorgeschlagene und übernommene Token.
     pub drafted: Option<(u64, u64)>,
     pub build: String,
-    /// Antwort ohne Überlegungen; nur zum Vergleichen, nie anzeigen oder speichern.
+    /// Texte der Antwort: nur für Vergleich und Anzeige, nie speichern.
     pub answer: String,
+    pub thinking: String,
     /// Die Höchstlänge war erreicht, bevor das Modell fertig war.
     pub cut: bool,
 }

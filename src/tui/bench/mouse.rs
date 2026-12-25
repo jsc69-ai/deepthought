@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Mausrad in der Ergebnistabelle.
+/// Mausrad in Ergebnistabelle und Text.
 const WHEEL_ROWS: isize = 3;
 
 impl TuiState {
@@ -14,8 +14,10 @@ impl TuiState {
         let (column, row) = (mouse.column, mouse.row);
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => self.handle_bench_click(column, row, area),
-            MouseEventKind::Drag(MouseButton::Left) if self.bench.dragging => {
-                self.scroll_results_to(BenchLayout::compute(area).results, row);
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(focus) = self.bench.dragging {
+                    self.drag_scrollbar(focus, &BenchLayout::compute(area), row);
+                }
                 UiAction::None
             }
             MouseEventKind::ScrollUp => self.scroll_bench(column, row, area, -1),
@@ -26,7 +28,7 @@ impl TuiState {
 
     fn handle_bench_click(&mut self, column: u16, row: u16, area: Rect) -> UiAction {
         let hit = |rect: Rect| rect_contains(rect, column, row);
-        self.bench.dragging = false;
+        self.bench.dragging = None;
         if self.bench.unsaved.is_some() {
             let (save, discard) =
                 popup_button_rects(bench_popup_area(area), SAVE_LABEL, DISCARD_LABEL);
@@ -56,11 +58,24 @@ impl TuiState {
                 return self.press_bench_button(button.kind);
             }
         }
-        let track = scrollbar_area_for_list(layout.results, self.bench.results_len());
-        if track.is_some_and(hit) {
-            self.bench.focus = BenchFocus::Results;
-            self.bench.dragging = true;
-            self.scroll_results_to(layout.results, row);
+        let text = panel_scroll_area(layout.panel);
+        let bars = [
+            (
+                BenchFocus::Results,
+                layout.results,
+                self.bench.results_len(),
+            ),
+            (BenchFocus::Text, text, self.bench.panel.total()),
+        ];
+        let bar = bars
+            .into_iter()
+            .find(|(_, list, total)| scrollbar_area_for_list(*list, *total).is_some_and(hit));
+        if let Some((focus, ..)) = bar {
+            self.bench.focus = focus;
+            self.bench.dragging = Some(focus);
+            self.drag_scrollbar(focus, &layout, row);
+        } else if hit(layout.panel) {
+            self.bench.focus = BenchFocus::Text;
         } else if hit(layout.tests) {
             self.bench.focus = BenchFocus::Tests;
             let (table, len) = self.bench.focused_table();
@@ -100,7 +115,15 @@ impl TuiState {
         UiAction::None
     }
 
-    fn scroll_results_to(&mut self, list: Rect, row: u16) {
+    fn drag_scrollbar(&mut self, focus: BenchFocus, layout: &BenchLayout, row: u16) {
+        if focus == BenchFocus::Text {
+            let list = panel_scroll_area(layout.panel);
+            if let Some(offset) = scrollbar_jump(list, self.bench.panel.total(), row) {
+                self.bench.panel.scroll_to(offset);
+            }
+            return;
+        }
+        let list = layout.results;
         if let Some(offset) = scrollbar_jump(list, self.bench.results_len(), row) {
             *self.bench.table_of(BenchFocus::Results).0 =
                 TableState::new().with_offset(offset).with_selected(offset);
@@ -113,6 +136,11 @@ impl TuiState {
         }
         let layout = BenchLayout::compute(area);
         let bench = &mut self.bench;
+        if rect_contains(layout.panel, column, row) {
+            let offset = bench.panel.offset.saturating_add_signed(delta * WHEEL_ROWS);
+            bench.panel.scroll_to(offset);
+            return UiAction::None;
+        }
         let (focus, step) = if rect_contains(layout.results, column, row) {
             (BenchFocus::Results, WHEEL_ROWS)
         } else if rect_contains(layout.tests, column, row) {

@@ -2,14 +2,57 @@
 
 use serde_json::Value;
 
-use super::Solution;
+use super::{Sample, Solution};
 
 const MARKER: &str = "ANSWER:";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Correct,
+    Wrong,
+    /// Vor dem Ende abgeschnitten; sagt nichts über die Richtigkeit.
+    Cut,
+}
+
+/// Eine bewertete Antwort. Nur für die Anzeige im Speicher, nie speichern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub verdict: Verdict,
+    /// Was aus der Schlusszeile gelesen wurde.
+    pub given: Option<String>,
+    pub thinking: String,
+    pub text: String,
+}
+
+impl Reply {
+    pub(super) fn judge(solution: &Solution, sample: &Sample) -> Self {
+        // Manche Vorlagen lassen die Überlegungen im Antworttext stehen.
+        let (inner, text) = match sample.answer.rsplit_once("</think>") {
+            Some((inner, text)) => (inner.trim_start().trim_start_matches("<think>"), text),
+            None => ("", sample.answer.as_str()),
+        };
+        let verdict = if sample.cut {
+            Verdict::Cut
+        } else if solution.accepts(text) {
+            Verdict::Correct
+        } else {
+            Verdict::Wrong
+        };
+        let given = match solution {
+            Solution::Answers(_) => final_answer(text).map(|given| bare(given).to_owned()),
+            Solution::Entities => None,
+        };
+        Self {
+            verdict,
+            given,
+            thinking: format!("{}{inner}", sample.thinking).trim().to_owned(),
+            text: text.trim().to_owned(),
+        }
+    }
+}
+
 impl Solution {
     pub(super) fn accepts(&self, reply: &str) -> bool {
-        // Manche Vorlagen lassen die Überlegungen im Antworttext stehen.
-        let reply = reply.rsplit("</think>").next().unwrap_or(reply);
         match self {
             Self::Answers(answers) => final_answer(reply)
                 .is_some_and(|given| answers.iter().any(|answer| same_answer(answer, given))),

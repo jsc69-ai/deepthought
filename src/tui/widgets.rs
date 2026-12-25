@@ -165,6 +165,42 @@ pub(in crate::tui) fn draw_table_scrollbar(
     frame.render_stateful_widget(scrollbar, scrollbar_area, &mut scrollbar_state);
 }
 
+/// Bricht `text` an Wortgrenzen um, Einrückungen bleiben. Zum Blättern: Anders
+/// als bei `Wrap` steht danach fest, wie viele Zeilen es sind.
+pub(in crate::tui) fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    let cells = |character: char| Span::raw(&*character.encode_utf8(&mut [0; 4])).width();
+    let mut lines = Vec::new();
+    // `lines` liefert für einen leeren Text nichts, hier ist es eine Leerzeile.
+    for line in text.lines().chain(text.is_empty().then_some("")) {
+        let line = sanitize_cell(&line.replace('\t', "    "));
+        let mut current = String::new();
+        let mut used = 0;
+        let mut word_start = None;
+        for character in line.chars() {
+            let size = cells(character);
+            if used + size > width && !current.is_empty() {
+                if character == ' ' {
+                    lines.push(std::mem::take(&mut current));
+                    used = 0;
+                    word_start = None;
+                    continue;
+                }
+                let rest = word_start.map_or_else(String::new, |start| current.split_off(start));
+                lines.push(std::mem::replace(&mut current, rest));
+                used = current.chars().map(cells).sum();
+                word_start = None;
+            }
+            current.push(character);
+            used += size;
+            if character == ' ' && !current.trim_start().is_empty() {
+                word_start = Some(current.len());
+            }
+        }
+        lines.push(current);
+    }
+    lines
+}
+
 /// Zeilen, die `text` mit Umbruch an Wortgrenzen braucht. Wörter, die länger als
 /// eine Zeile sind (etwa Pfade), beginnen neu und werden hart getrennt.
 pub(in crate::tui) fn estimate_wrapped_lines(text: &str, width: usize) -> usize {

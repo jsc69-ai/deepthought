@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::{
-    BASE_SEED, BenchBackend, BenchPrompt, CheckRow, GenerateRequest, ResultRow, RunningModel,
-    Sample, Stat, Tally,
+    BASE_SEED, BenchBackend, BenchPrompt, CheckRow, GenerateRequest, Reply, ResultRow,
+    RunningModel, Sample, Stat, Tally,
 };
 use crate::app::BackendError;
 use crate::telemetry::TelemetryBackend;
@@ -50,6 +50,11 @@ pub enum BenchEvent {
     TestDone {
         test: usize,
         result: Result<TestResult, String>,
+    },
+    /// Eine bewertete Antwort der Richtigkeitsprüfung.
+    Replied {
+        test: usize,
+        reply: Reply,
     },
     /// Gesamtergebnis einer Richtigkeitsprüfung.
     Checked(Box<CheckRow>),

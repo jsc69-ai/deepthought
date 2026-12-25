@@ -44,6 +44,7 @@ Neuen Code in den Ordner der Funktion legen. Aufgeteilt wird nach Aufgaben, nie 
 | Zeilen untereinander in einer Fläche | `RowStack` |
 | Liste mit Pfeilen, `j`/`k`, `Pos1`, `Ende` | `moved_selection` |
 | Scrollbalken, Klick darauf | `draw_table_scrollbar`, `scrollbar_jump` |
+| Langer Text zum Blättern: umbrechen, Feld mit Scrollbalken | `wrap_text`, Muster in `bench/panel.rs` |
 | Hintergrundthread | `spawn_worker` |
 | Externe Zeichenketten | `sanitize_cell` |
 

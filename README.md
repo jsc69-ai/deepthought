@@ -561,8 +561,9 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
     Unterordner `testprompts`; `r` liest sie neu ein.
   - `Leertaste` oder ein Klick auf das Kästchen schaltet einen Test an oder
     aus, `a` alle. `+`/`-` ändert die Zahl der Läufe je Test (Standard 3),
-    `←`/`→` die größte Antwortlänge (Standard 256 Token). `Tab` wechselt zu den
-    Ergebnissen.
+    `←`/`→` die größte Antwortlänge (Standard 256 Token). `Tab` wechselt
+    zwischen Tests, rechtem Feld und Ergebnissen; lange Prompts lassen sich dort
+    mit `↑`/`↓`, `Bild↑`/`Bild↓`, Mausrad oder Scrollbalken blättern.
   - `Enter` fragt nach einem Kommentar und warnt, wenn dabei Ergebnisse
     überschrieben werden. Danach folgen ein Warmlauf, der nicht zählt, und die
     Tests. Der Startwert ist fest, der Prompt-Cache aus; Temperatur und andere
@@ -596,7 +597,13 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
       der abgeschnittenen Aufgaben. Gleiches Modell, gleiche Einstellungen und
       gleicher Kommentar ersetzen die alte Zeile, auch wenn andere Aufgaben
       gewählt waren. Eine abgebrochene Prüfung wird nicht gespeichert.
-    - Antworttexte werden weder angezeigt noch gespeichert. Das Ergebnis zeigt,
+    - Rechts steht nach jeder fertigen Antwort die Ausgabe des Modells, auch
+      schon während der Prüfung: Bewertung, `Lösung` (das richtige Ergebnis), `Antwort`
+      (was das Modell in der Schlusszeile meldet), gedämpft die
+      Überlegungen und der Text. `p` wechselt zwischen Prompt und Ausgabe,
+      `←`/`→` im rechten Feld zwischen den Läufen. Die Ausgaben bleiben nur im
+      Speicher, bis eine neue Prüfung beginnt oder das Programm endet.
+    - Das Ergebnis zeigt,
       ob eine Quantisierung oder Einstellung ein Modell merklich verschlechtert;
       eine Rangliste von Modellen ergeben 15 Aufgaben nicht.
   - Alles liegt neben dem Programm, bei `cargo run` also in `target/debug` (von

@@ -1,13 +1,12 @@
 //! Ablauf und Ergebnis der Richtigkeitsprüfung.
 //!
-//! Die Antworttexte werden nur im Speicher verglichen, nie gespeichert oder
-//! angezeigt.
+//! Die Antworttexte bleiben im Speicher und stehen nicht in der Ergebnisdatei.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::run::{ensure_unchanged, is_prompt_error, local_time};
-use super::{BASE_SEED, BenchBackend, BenchEvent, BenchPlan, GenerateRequest, Sample, Solution};
-use super::{StoredRow, TestResult};
+use super::{BASE_SEED, BenchBackend, BenchEvent, BenchPlan, GenerateRequest, Reply};
+use super::{StoredRow, TestResult, Verdict};
 
 pub const CHECK_FILE: &str = "richtigkeit.csv";
 
@@ -16,7 +15,6 @@ pub const CHECK_FILE: &str = "richtigkeit.csv";
 pub struct Tally {
     pub correct: u64,
     pub wrong: u64,
-    /// Vor dem Ende abgeschnitten; sagt nichts über die Richtigkeit.
     pub cut: u64,
 }
 
@@ -41,13 +39,11 @@ impl Tally {
         )
     }
 
-    fn count(&mut self, solution: &Solution, sample: &Sample) {
-        if sample.cut {
-            self.cut += 1;
-        } else if solution.accepts(&sample.answer) {
-            self.correct += 1;
-        } else {
-            self.wrong += 1;
+    pub fn count(&mut self, verdict: Verdict) {
+        match verdict {
+            Verdict::Correct => self.correct += 1,
+            Verdict::Wrong => self.wrong += 1,
+            Verdict::Cut => self.cut += 1,
         }
     }
 }
@@ -192,7 +188,9 @@ pub fn run_check<B: BenchBackend + ?Sized>(
             match sample {
                 Ok(None) => return Ok(false),
                 Ok(Some(sample)) => {
-                    tally.count(solution, &sample);
+                    let reply = Reply::judge(solution, &sample);
+                    tally.count(reply.verdict);
+                    progress(BenchEvent::Replied { test, reply });
                     row.build = sample.build;
                 }
                 Err(error) if is_prompt_error(&error) => {
