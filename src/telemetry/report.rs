@@ -38,8 +38,10 @@ where
         report.push(("active", active_json(&snapshot.model)));
     }
     report.push(("host", host_json(&snapshot.host)));
+    // Ohne Antwort des Routers ist der Bestand unbekannt; dann alle Starts zeigen.
+    let known = |id: &str| error.is_some() || models.iter().any(|model| model.entry.id == id);
     match log {
-        Ok(log) => report.push(("last_starts", starts_json(&log))),
+        Ok(log) => report.push(("last_starts", starts_json(&log, known))),
         Err(message) => report.push(("log_error", json!(message))),
     }
     (report, error)
@@ -191,10 +193,12 @@ fn host_json(host: &HostTelemetry) -> Value {
     }))
 }
 
-/// Unauffällige Starts entfallen.
-fn starts_json(log: &str) -> Value {
+/// Unauffällige Starts entfallen, ebenso Modelle, die es nicht mehr gibt: Eine
+/// Protokolldatei reicht oft Wochen zurück.
+pub(super) fn starts_json(log: &str, known: impl Fn(&str) -> bool) -> Value {
     start_attempts(log)
         .into_iter()
+        .filter(|start| known(&start.model))
         .filter(|start| !start.lines.is_empty() || start.exit_status.is_some_and(|code| code != 0))
         .map(|start| {
             compact(json!({

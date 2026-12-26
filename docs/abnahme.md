@@ -601,12 +601,15 @@ Vom Nutzer am 25.12.2026 freigegeben.
 
 `deepthought telemetry` gibt statt Text mit Balken einen kurzen JSON-Bericht aus,
 mit Einstellungen und VRAM-Bedarf je Modell und den letzten Startfehlern aus dem
-Journal des Routers. Automatisiert und in der Simulation geprüft. Auf DeepThought
-noch zu prüfen:
+Protokoll des Routers. Automatisiert, in der Simulation und auf DeepThought
+geprüft:
 
-- Der Dienst wird gefunden und sein Journal ist lesbar (kein `log_error`).
-- Nach einem absichtlich gescheiterten Start (etwa Testmodell mit falschem Pfad)
-  steht der Grund in `last_starts`.
+- Der Dienst schreibt dort nicht ins Journal, sondern nach
+  `/opt/llm/logs/server.log`; deshalb blieb `last_starts` zuerst leer. Die Datei
+  wird jetzt aus der Dienstdefinition ermittelt und gelesen (kein `log_error`).
+- Nach dem gescheiterten Start von NemoChonk mit Build 12977 steht der Grund in
+  `last_starts`: `unknown model architecture: 'nemochonk'`.
+- Modelle, die der Router nicht mehr kennt, erscheinen nicht in `last_starts`.
 
 Vom Nutzer am 26.12.2026 freigegeben.
 

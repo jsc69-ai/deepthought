@@ -242,6 +242,44 @@ fn unit_is_read_from_the_cgroup_of_the_process() {
 }
 
 #[test]
+fn log_file_is_read_from_the_unit_definition() {
+    let unit = "# /etc/systemd/system/l.service\n[Service]\nType=simple\n";
+    let file = |lines: &str| log_file(&format!("{unit}{lines}"));
+    let path = |name: &str| Ok(Some(name.to_owned()));
+
+    assert_eq!(file(""), Ok(None));
+    assert_eq!(file("StandardOutput=journal\n"), Ok(None));
+    assert_eq!(
+        file("StandardOutput=append:/l/a.log\nStandardError=append:/l/a.log\n"),
+        path("/l/a.log")
+    );
+    assert_eq!(
+        file("StandardOutput = file:/l/a.log\nStandardError=inherit\n"),
+        path("/l/a.log")
+    );
+    // Drop-in ersetzt die Angabe der Dienstdatei.
+    assert_eq!(
+        file(
+            "StandardOutput=append:/l/a.log\n#StandardOutput=append:/l/x.log\nStandardOutput=truncate:/l/b.log\n"
+        ),
+        path("/l/b.log")
+    );
+    assert!(file("StandardOutput=append:/l/a.log\nStandardError=journal\n").is_err());
+    assert!(file("StandardError=append:/l/a.log\n").is_err());
+}
+
+#[test]
+fn only_the_end_of_a_log_file_is_read() {
+    let directory = tempfile::tempdir().expect("Temporärverzeichnis");
+    let path = directory.path().join("server.log");
+    std::fs::write(&path, "alt\nneu\n").expect("Protokoll");
+    assert_eq!(read_log_end(&path, 4).expect("Ende"), "neu\n");
+    assert_eq!(read_log_end(&path, 100).expect("ganz"), "alt\nneu\n");
+    assert!(read_log_end(directory.path(), 4).is_err());
+    assert!(read_log_end(&directory.path().join("fehlt"), 4).is_err());
+}
+
+#[test]
 fn log_gives_the_reason_of_the_last_start_only() {
     let log = "\
 0.01.000.000 I srv          load: spawning server instance with name=alpha on port 40001
@@ -273,6 +311,22 @@ fn log_gives_the_reason_of_the_last_start_only() {
     assert_eq!(
         attempts[1].lines,
         ["I load_tensors: offloaded 20/33 layers to GPU"]
+    );
+}
+
+#[test]
+fn report_leaves_out_starts_of_removed_models() {
+    let log = "\
+spawning server instance with name=alt on port 40001
+[40001] 0.00.100.000 E Fehler alt
+instance name=alt exited with status 1
+spawning server instance with name=neu on port 40002
+[40002] 0.00.100.000 E Fehler neu
+instance name=neu exited with status 1
+";
+    assert_eq!(
+        starts_json(log, |id| id == "neu"),
+        serde_json::json!([{"id": "neu", "exit_status": 1, "log": ["E Fehler neu"]}])
     );
 }
 

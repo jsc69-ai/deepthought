@@ -1,4 +1,5 @@
-//! Meldungen zu Modellstarts aus dem systemd-Journal des Routers.
+//! Meldungen zu Modellstarts aus dem Protokoll des Routers: aus der Datei, in die
+//! der systemd-Dienst schreibt, sonst aus dem Journal.
 //!
 //! Über HTTP nennt der Router nach einem Fehlschlag nur den Exitcode; der Grund
 //! steht allein in seinem Protokoll. Die Formate stammen aus llama.cpp
@@ -6,11 +7,14 @@
 //! beginnen dort mit `[Port]`, danach folgen Zeitstempel und Stufe.
 
 use super::*;
+use std::io::{Seek as _, SeekFrom};
 use std::path::Path;
 use std::sync::mpsc;
 
 const JOURNAL_LINES: &str = "20000";
-const JOURNAL_TIMEOUT: Duration = Duration::from_secs(5);
+/// So viel vom Ende einer Protokolldatei wird gelesen.
+const LOG_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_LINES: usize = 15;
 /// So viele der ersten Meldungen bleiben beim Kürzen stehen; dort steht meist die Ursache.
 const KEPT_FIRST: usize = 7;
@@ -30,16 +34,33 @@ pub struct StartAttempt {
 pub fn read_router_log() -> Result<String, String> {
     let (unit, user) = find_router_unit()
         .ok_or("kein laufender systemd-Dienst mit llama-server auf diesem Rechner gefunden")?;
+    let scope = if user { "--user" } else { "--system" };
+    // Ohne lesbare Dienstdatei bleibt das Journal, der Standard von systemd.
+    let definition = command_output("systemctl", &[scope, "cat", &unit, "--no-pager"]);
+    if let Some(path) = log_file(&definition.unwrap_or_default())? {
+        return read_log_end(Path::new(&path), LOG_FILE_BYTES)
+            .map_err(|_| format!("Protokoll nicht lesbar; als root: tail -n 300 {path}"));
+    }
     let option = if user { "--user-unit" } else { "--unit" };
-    let denied = || format!("Protokoll nicht lesbar; als root: journalctl -u {unit} -n 300");
-    let mut child = Command::new("journalctl")
-        .args([option, &unit, "-n", JOURNAL_LINES])
-        .args(["-o", "cat", "--no-pager", "--quiet"])
+    let journal = [option, &unit, "-n", JOURNAL_LINES];
+    let journal = [&journal[..], &["-o", "cat", "--no-pager", "--quiet"]].concat();
+    match command_output("journalctl", &journal)? {
+        content if content.is_empty() => Err(format!(
+            "Protokoll nicht lesbar; als root: journalctl -u {unit} -n 300"
+        )),
+        content => Ok(content),
+    }
+}
+
+/// Ausgabe eines lesenden Befehls; leer, wenn er nichts ausgeben darf.
+fn command_output(program: &str, args: &[&str]) -> Result<String, String> {
+    let mut child = Command::new(program)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| denied())?;
+        .map_err(|_| format!("{program} lässt sich nicht starten"))?;
     let stdout = child.stdout.take();
     let (sender, receiver) = mpsc::channel();
     // Eigener Thread: Die Ausgabe ist größer als der Puffer der Pipe.
@@ -50,13 +71,57 @@ pub fn read_router_log() -> Result<String, String> {
         }
         let _ = sender.send(content);
     });
-    let content = receiver.recv_timeout(JOURNAL_TIMEOUT);
+    let content = receiver.recv_timeout(COMMAND_TIMEOUT);
     let _ = child.kill();
     let _ = child.wait();
-    let content = content.map_err(|_| "journalctl antwortet nicht".to_owned())?;
-    if content.is_empty() {
-        return Err(denied());
+    let content = content.map_err(|_| format!("{program} antwortet nicht"))?;
+    Ok(String::from_utf8_lossy(&content).into_owned())
+}
+
+/// Datei, in die der Dienst laut `systemctl cat` schreibt; `None` heißt Journal.
+/// `systemctl show` nennt nur die Art (`append`), nicht den Pfad.
+pub(super) fn log_file(definition: &str) -> Result<Option<String>, String> {
+    // Spätere Angaben, etwa aus Drop-ins, gelten vor früheren.
+    let target = |name: &str| {
+        definition
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .filter(|(key, _)| key.trim() == name)
+            .map(|(_, value)| value.trim())
+            .next_back()
+            .filter(|value| !value.is_empty() && *value != "inherit")
+    };
+    let file = |value: &str| {
+        let (kind, path) = value.split_once(':')?;
+        ["append", "file", "truncate"]
+            .contains(&kind)
+            .then(|| path.to_owned())
+    };
+    let stdout = target("StandardOutput");
+    let output = stdout.and_then(file);
+    let errors = target("StandardError").or(stdout).and_then(file);
+    // Meldungen der Modelle gehen nach stdout, die des Routers nach stderr;
+    // zuordnen lassen sie sich nur in gemeinsamer Reihenfolge.
+    if output != errors {
+        return Err(
+            "Der Dienst schreibt StandardOutput und StandardError an verschiedene Orte; \
+             Startmeldungen lassen sich so keinem Modell zuordnen"
+                .to_owned(),
+        );
     }
+    Ok(output)
+}
+
+/// Die letzten `limit` Bytes; Pipes und Geräte könnten das Lesen blockieren.
+pub(super) fn read_log_end(path: &Path, limit: u64) -> std::io::Result<String> {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let mut file = fs::File::open(path)?;
+    file.seek(SeekFrom::Start(metadata.len().saturating_sub(limit)))?;
+    let mut content = Vec::new();
+    file.take(limit).read_to_end(&mut content)?;
     Ok(String::from_utf8_lossy(&content).into_owned())
 }
 

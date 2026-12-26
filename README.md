@@ -370,17 +370,19 @@ Leerlauf sagen die Auslastung von GPU und CPU nichts aus.
 | `models` | Je Modell eine Zeile: Zustand, `failed` und `exit_code` des Routers, Startargumente (`settings`), Dateigröße, geschätzter VRAM-Bedarf (`vram_need_is_minimum`: ohne Kontext gerechnet), nicht lesbare Dateien, Architektur, Schichten, MoE, Kontext laut Modell |
 | `active` | Das aktive Modell: Laufzeit, Token/s über die gesamte Laufzeit, Token- und Anfragezähler, Slots; `null` ohne aktives Modell. Bei mehreren stehen nur die Namen da |
 | `host` | CPU, RAM, Swap und GPU des Rechners, auf dem DeepThought läuft |
-| `last_starts` | Letzter Start je Modell aus dem Protokoll des Routers: Exitcode, Warnungen und Fehler; unauffällige Starts entfallen |
+| `last_starts` | Letzter Start je Modell aus dem Protokoll des Routers: Exitcode, Warnungen und Fehler; unauffällige Starts und nicht mehr vorhandene Modelle entfallen |
 | `*_error` | Was nicht gelesen werden konnte und warum |
 
 Fehlende Angaben entfallen. Einheiten stehen im Feldnamen (`_mib`, `_pct`,
 `_per_s`).
 
 - **Grund eines Fehlschlags:** Über HTTP nennt der Router nur den Exitcode. Den
-  Grund liest DeepThought aus dem systemd-Journal des Dienstes, unter dem
-  `llama-server` läuft. Dafür muss es auf demselben Rechner laufen und der
-  Benutzer das Journal lesen dürfen (Gruppe `systemd-journal` oder `adm`). Sonst
-  nennt `log_error` den Befehl, der als root dasselbe zeigt.
+  Grund liest DeepThought aus dem Protokoll des systemd-Dienstes, unter dem
+  `llama-server` läuft: aus der Datei, die `StandardOutput=append:…` nennt (die
+  letzten 8 MiB), sonst aus dem Journal. Dafür muss es auf demselben Rechner
+  laufen und der Benutzer die Datei beziehungsweise das Journal lesen dürfen
+  (Gruppe `systemd-journal` oder `adm`). Sonst nennt `log_error` den Befehl, der
+  als root dasselbe zeigt.
 - **Verteilung auf GPU und RAM:** Zeilen wie „offloaded 20/33 layers to GPU“
   schreibt llama.cpp nur mit `--verbosity 4` ins Protokoll; dann erscheinen sie
   in `last_starts`.
