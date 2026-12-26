@@ -62,23 +62,8 @@ impl ConfigState {
             if id == "*" || models.iter().any(|(known, _)| known == id) {
                 continue;
             }
-            let Some(model) = value(id, &["model", "m"]) else {
+            let Some(local) = hf::LocalModel::from_options(|names| value(id, names)) else {
                 continue;
-            };
-            let draft = value(id, &["model-draft", "md"]);
-            let extra = [value(id, &["mmproj", "mm"]), draft];
-            let local = hf::LocalModel {
-                model: PathBuf::from(model),
-                extra: extra.into_iter().flatten().map(PathBuf::from).collect(),
-                context: value(id, &["ctx-size", "c"])
-                    .and_then(|size| size.trim().parse().ok())
-                    .filter(|size| *size > 0),
-                cache: hf::CacheTypes::from_names(
-                    value(id, &["cache-type-k", "ctk"]),
-                    value(id, &["cache-type-v", "ctv"]),
-                ),
-                built_in_mtp: draft.is_none()
-                    && value(id, &["spec-type"]).is_some_and(|kind| kind.contains("mtp")),
             };
             models.push((id.clone(), local));
         }

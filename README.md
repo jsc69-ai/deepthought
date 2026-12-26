@@ -353,56 +353,45 @@ Entlade-Schritt von `switch`:
 
 ### `telemetry`
 
-Gibt eine einmalige Momentaufnahme der Router- und Host-Telemetrie als Text
-aus. Das Kommando ist ausschließlich lesend und verändert weder Modelle noch
-Dateien; es speichert keine Verlaufsdaten und besitzt bewusst keine
-Schleifen-, Verlaufs- oder JSON-Ausgabeoption. Es wird nur der laufende
-Moment erfasst.
+Gibt einen kurzen Bericht als JSON aus, gedacht zum Weitergeben an Claude oder
+an Skripte: Warum lädt ein Modell nicht, was macht es langsam? Der Befehl liest
+nur und ändert weder Modelle noch Dateien.
 
-- **Router:** `GET /models` bestimmt den aktiven Bestand. Bei genau einem
-  aktiven Modell werden `GET /metrics?model=<ID>&autoload=false` (Prometheus-Text inklusive
-  `Process-Start-Time-Unix` für die Laufzeit) und `GET /slots?model=<ID>&autoload=false`
-  abgefragt. Der Header heißt „Unix“, enthält in b12977 aber monotone
-  Mikrosekunden (`ggml_time_us()`/`CLOCK_MONOTONIC`); DeepThought rechnet ihn
-  über die Host-Uptime aus `/proc/uptime` in Laufzeit-Sekunden um, sofern der
-  Wert plausibel ist (Router auf demselben Host). Sonst bleibt die Laufzeit
-  `unbekannt`. Bei keinem aktiven Modell erscheint „Kein
-  Modell geladen“; bei mehreren aktiven Modellen wird die Mehrdeutigkeit
-  ausdrücklich genannt und auf eine geratene Abfrage verzichtet. Der
-  angezeigte Durchsatz ist kumuliert und wird aus den Zählern
-  `prompt_tokens_total` / `prompt_seconds_total` beziehungsweise
-  `tokens_predicted_total` / `tokens_predicted_seconds_total` berechnet; damit
-  zählt nur die tatsächliche Verarbeitungszeit und der Wert fällt im Leerlauf
-  nicht auf 0 zurück. Fehlen die Sekunden-Zähler (ältere Router-Builds), wird
-  auf die bisherigen Durchsatz-Gauges zurückgefallen. Die Sparklines der TUI
-  zeigen dagegen den Durchsatz je Messintervall: während einer Antwort aus dem
-  Fortschritt der Slots, sonst aus den Zählerdeltas.
-- **Host:** Die Werte stammen von dem Rechner, auf dem das Werkzeug läuft:
-  CPU-Auslastung gesamt und je logischem Thread (`cpu0` … `cpuN`) sowie Load
-  Average aus `/proc`, RAM und Swap aus
-  `/proc/meminfo` (RAM „gebraucht“ als Gesamt minus freier Speicher, das
-  heißt inklusive Puffer/Cache und gemeinsam genutztem Speicher) sowie
-  GPU-Auslastung, VRAM, Temperatur, Leistung und Takt
-  über `nvidia-smi`. Fehlt `nvidia-smi` oder eine andere Quelle, werden die
-  übrigen Werte weiterhin angezeigt und der Ausfall wird je Bereich
-  ausgewiesen.
-- **Optionale Router-Endpunkte:** Ist `/metrics` oder `/slots` am Router nicht
-  aktiviert oder schlägt die Abfrage fehl, wird nur dieser Bereich als „nicht
-  verfügbar“ gemeldet; die übrige Momentaufnahme bleibt sichtbar. Exitcode
-  `0` gilt, sobald `/models` erfolgreich gelesen wurde. Ist der Router-Status
-  unbekannt, endet das Kommando mit Exitcode `3` und einer Meldung auf
-  `stderr`.
-- **Darstellung:** Die Textausgabe nutzt Unicode-Balkenanzeigen für CPU (gesamt
-  und je logischem Thread im Raster mit Prozentwerten), RAM,
-  Swap, GPU-Auslastung und VRAM. An einem interaktiven Terminal werden die
-  Abschnitte und Balken zusätzlich farbig hervorgehoben (grün/gelb/rot je nach
-  Auslastung); bei umgeleiteter Ausgabe, `NO_COLOR` oder `TERM=dumb` bleibt die
-  Ausgabe ohne ANSI-Steuercodes. Es gibt weiterhin keine Verlaufsdaten, keine
-  Schleife und kein JSON.
-- **Sicherheit:** Der API-Key wird nur im `Authorization`-Header verwendet und
-  erscheint nicht in Ausgaben oder Fehlermeldungen. Prompt- und
-  Generierungstexte aus `/slots` werden nicht ausgewertet oder angezeigt;
-  übernommen werden ausschließlich numerische Metrikfelder.
+```bash
+deepthought telemetry
+deepthought telemetry | claude -p "Warum lädt Modell X nicht?"
+```
+
+Für Fragen zum Tempo am besten aufrufen, während das Modell antwortet; im
+Leerlauf sagen die Auslastung von GPU und CPU nichts aus.
+
+| Feld | Inhalt |
+| --- | --- |
+| `models` | Je Modell eine Zeile: Zustand, `failed` und `exit_code` des Routers, Startargumente (`settings`), Dateigröße, geschätzter VRAM-Bedarf (`vram_need_is_minimum`: ohne Kontext gerechnet), nicht lesbare Dateien, Architektur, Schichten, MoE, Kontext laut Modell |
+| `active` | Das aktive Modell: Laufzeit, Token/s über die gesamte Laufzeit, Token- und Anfragezähler, Slots; `null` ohne aktives Modell. Bei mehreren stehen nur die Namen da |
+| `host` | CPU, RAM, Swap und GPU des Rechners, auf dem DeepThought läuft |
+| `last_starts` | Letzter Start je Modell aus dem Protokoll des Routers: Exitcode, Warnungen und Fehler; unauffällige Starts entfallen |
+| `*_error` | Was nicht gelesen werden konnte und warum |
+
+Fehlende Angaben entfallen. Einheiten stehen im Feldnamen (`_mib`, `_pct`,
+`_per_s`).
+
+- **Grund eines Fehlschlags:** Über HTTP nennt der Router nur den Exitcode. Den
+  Grund liest DeepThought aus dem systemd-Journal des Dienstes, unter dem
+  `llama-server` läuft. Dafür muss es auf demselben Rechner laufen und der
+  Benutzer das Journal lesen dürfen (Gruppe `systemd-journal` oder `adm`). Sonst
+  nennt `log_error` den Befehl, der als root dasselbe zeigt.
+- **Verteilung auf GPU und RAM:** Zeilen wie „offloaded 20/33 layers to GPU“
+  schreibt llama.cpp nur mit `--verbosity 4` ins Protokoll; dann erscheinen sie
+  in `last_starts`.
+- **Datenschutz:** API-Key, sensible Argumente sowie Prompt- und Antworttexte
+  werden nicht ausgegeben; Protokollzeilen zu fehlerhaften Anfragen entfallen,
+  weil sie Eingaben zitieren können. Enthalten sind Modellnamen, Einstellungen,
+  Dateipfade aus Fehlermeldungen und Hardwaredaten. DeepThought selbst sendet
+  nichts; vor dem Weitergeben kurz ansehen.
+- **Exitcodes:** `0`, sobald `/models` gelesen wurde. Antwortet der Router nicht,
+  endet der Befehl mit `3`; der Bericht enthält dann `router_error`, Host-Werte
+  und Protokoll.
 
 ### `tui`
 
@@ -483,7 +472,7 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
   `t` öffnet die Telemetrie-Ansicht, `q`/`Esc` beendet (außer während eines
   laufenden Vorgangs oder Dialogs).
 - Die Telemetrie-Ansicht (`t`) zeigt dieselbe Momentaufnahme aus Router- und
-  Host-Werten wie `deepthought telemetry`, jedoch als grafisches Dashboard im
+  Host-Werten, die auch `deepthought telemetry` nutzt, als grafisches Dashboard im
   Stil von `btop`: zwei gleich breite Spalten; links stehen Modell/Router oben,
   GPU darunter über die restliche Höhe und Slots unten links unter der GPU;
   rechts CPU oben über die verfügbare Höhe und CPU-Threads darunter in
@@ -777,7 +766,7 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
 | `src/tui/` | `ratatui`-Oberfläche, nach Funktionen gegliedert: `main_view/` (Modellliste, Aktionen, Modellwechsel, Maus und Scrollbalken), `config/` (Parameter anzeigen, hinzufügen, bearbeiten und entfernen), `delete/`, `download/`, `bench/`, `telemetry/`, `simulation/` (alle Abweichungen mit `--simulation`); gemeinsam `screen` (Trait `Screen`, Verteilung von Tasten, Maus und Zeichnen), `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |
 | `src/hf/` | `http` (Token-Hostschutz, Redirects), `types`, `client` (Suche, Dateilisten, GGUF-Metadaten), `repo` (Parsing, Shard-Gruppierung), `gguf` (Kopfparser), `fit` (Einschätzung und Ranking für diesen Rechner), `plan` (Validierung), `download` (Range-Resume, SHA256), `register` (formatwahrende Registrierung) |
-| `src/telemetry/` | Lesende Telemetrie: `model` (Datentypen), `collector` (Momentaufnahme), `parse` (Prometheus/Slots), `host` (`/proc`, `nvidia-smi`), `format` (Text mit Balken/ANSI für das CLI); die TUI rendert dieselbe Momentaufnahme als Dashboard |
+| `src/telemetry/` | Lesende Telemetrie: `model` (Datentypen), `collector` (Momentaufnahme), `parse` (Prometheus/Slots), `host` (`/proc`, `nvidia-smi`), `log` (Startfehler aus dem Journal), `report` (JSON-Bericht für das CLI), `format` (Textbausteine der TUI) |
 | `src/main.rs` | Dünner Einstieg |
 | `config.example.toml` | Eingecheckte, schlüsselfreie Vorlage für die lokale Tool-Konfiguration |
 
@@ -841,8 +830,7 @@ und benötigen keine Zugangsdaten:
   Router-Endpunkten, keinem/mehreren aktiven Modellen und Statusfehler.
 - Unit-Tests in `src/telemetry/tests.rs`: Prometheus- und Slot-Parser (ohne
   Prompt-/Generierungstexte), `/proc`-Parser, `nvidia-smi`-Zeilenparser,
-  Collector mit injizierter Host-Probe sowie Formatierung mit Balkenanzeigen,
-  optionaler ANSI-Farbe und für genau ein, kein oder mehrere aktive Modelle.
+  Collector mit injizierter Host-Probe sowie Auswertung des Router-Protokolls.
 - Unit-Tests in `src/models_ini.rs`, `src/opencode.rs` und `src/edit.rs`:
   INI-Grammatik und Sektionen, JSONC-Pointer und CST-Erhalt, Maskierung und
   Erkennung sensibler Schlüssel.

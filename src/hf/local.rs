@@ -15,6 +15,36 @@ pub struct LocalModel {
     pub built_in_mtp: bool,
 }
 
+impl LocalModel {
+    /// `value` liefert zu mehreren Schreibweisen einer Option ihren Wert.
+    pub fn from_options<'a>(value: impl Fn(&[&str]) -> Option<&'a str>) -> Option<Self> {
+        let model = value(&["model", "m"])?;
+        let draft = value(&["model-draft", "md", "spec-draft-model"]);
+        let extra = [value(&["mmproj", "mm"]), draft];
+        Some(Self {
+            model: PathBuf::from(model),
+            extra: extra.into_iter().flatten().map(PathBuf::from).collect(),
+            context: value(&["ctx-size", "c"])
+                .and_then(|size| size.trim().parse().ok())
+                .filter(|size| *size > 0),
+            cache: CacheTypes::from_names(
+                value(&["cache-type-k", "ctk"]),
+                value(&["cache-type-v", "ctv"]),
+            ),
+            built_in_mtp: draft.is_none()
+                && value(&["spec-type"]).is_some_and(|kind| kind.contains("mtp")),
+        })
+    }
+
+    /// Dateien mit absolutem Pfad, die es nicht gibt oder die nicht lesbar sind.
+    pub fn missing_files(&self) -> Vec<PathBuf> {
+        let mut files = shard_paths(&self.model);
+        files.extend(self.extra.iter().cloned());
+        files.retain(|path| path.is_absolute() && File::open(path).is_err());
+        files
+    }
+}
+
 /// Geschätzter Bedarf, wenn das Modell ganz im VRAM liegt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VramNeed {
@@ -61,7 +91,7 @@ fn shard_paths(first: &Path) -> Vec<PathBuf> {
     parts().unwrap_or_else(|| vec![first.to_owned()])
 }
 
-fn read_local_header(path: &Path) -> Option<GgufHeader> {
+pub fn read_local_header(path: &Path) -> Option<GgufHeader> {
     let mut file = File::open(path).ok()?;
     let mut data = Vec::new();
     let mut limit = METADATA_CHUNK;

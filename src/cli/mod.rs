@@ -3,7 +3,6 @@
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -26,8 +25,7 @@ use crate::opencode;
 use crate::router::HttpRouter;
 use crate::simulation::{RunMode, SimulatedRouter, SimulationSandbox};
 use crate::telemetry::{
-    SystemHostProbe, TelemetryBackend, TelemetryCollector, format_telemetry,
-    format_telemetry_colored,
+    SystemHostProbe, TelemetryBackend, diagnose, read_router_log, render_report,
 };
 use crate::tui::{self, TuiOptions};
 

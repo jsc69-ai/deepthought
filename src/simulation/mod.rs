@@ -20,7 +20,7 @@ use crate::bench::{
     BenchBackend, GenerateRequest, OnProgress, RunningModel, Sample, check_prompts,
 };
 use crate::lock::{LockError, SwitchLock};
-use crate::telemetry::{RouterMetrics, SlotTelemetry, TelemetryBackend};
+use crate::telemetry::{InventoryModel, RouterMetrics, SlotTelemetry, TelemetryBackend};
 
 mod mode;
 mod models;

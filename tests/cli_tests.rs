@@ -56,6 +56,10 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+fn json(output: &Output) -> serde_json::Value {
+    serde_json::from_slice(&output.stdout).expect("gültiges JSON")
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
@@ -1293,8 +1297,17 @@ llamacpp:n_tokens_max 4096\n";
     let slots_body = r#"[{"id":0,"n_ctx":32768,"is_processing":true,"n_prompt_tokens":1200,
         "n_prompt_tokens_processed":1000,"n_prompt_tokens_cache":200,
         "next_token":[{"n_decoded":55}],"prompt":"geheimer Prompt","generated":"geheime Antwort"}]"#;
+    let directory = TempDir::new().unwrap();
+    let missing = directory.path().join("fehlt.gguf");
+    let inventory = models(&format!(
+        r#"{},{{"id":"kaputt","aliases":[],"status":{{"value":"unloaded","failed":true,"exit_code":1,
+        "args":["/bin/llama-server","--port","1","--api-key","geheimes-argument","--ctx-size","8192","--model","{}"]}}}}"#,
+        model("qwen-test", "loaded"),
+        missing.display()
+    ));
     let stub = StubServer::start(vec![
-        StubResponse::json(200, models(&model("qwen-test", "loaded"))),
+        StubResponse::json(200, inventory.clone()),
+        StubResponse::json(200, inventory),
         StubResponse::text(200, metrics_body),
         StubResponse::json(200, slots_body),
     ]);
@@ -1306,27 +1319,33 @@ llamacpp:n_tokens_max 4096\n";
     let output = output_of(cmd);
     assert_eq!(output.status.code(), Some(0));
     let out = stdout(&output);
-    assert!(out.contains("qwen-test [loaded]"));
-    assert!(out.contains("Anfragen: 1 aktiv, 2 wartend"));
-    assert!(out.contains("Durchsatz kumuliert: Prompt 125.0 tok/s · Generierung 50.0 tok/s"));
-    assert!(out.contains("Slots: 1/1 aktiv"));
-    assert!(out.contains("Slot 0: aktiv · Kontext 1200/32768 · Generiert 55"));
-    assert!(out.contains("Host"));
-    assert!(out.contains("CPU   ["));
-    assert!(out.contains("RAM   ["));
-    assert!(out.contains("GPU   nicht verfügbar"));
-    assert!(out.contains('█'));
-    assert!(!out.contains('\x1b'), "Pipe-Ausgabe bleibt ohne ANSI");
+    let report = json(&output);
+    let failed = &report["models"][1];
+    assert_eq!(failed["failed"], true);
+    assert_eq!(failed["exit_code"], 1);
+    assert_eq!(failed["settings"], "ctx-size=8192");
+    assert_eq!(failed["unreadable_files"][0], missing.display().to_string());
+    assert!(!out.contains("geheimes-argument"));
+    let active = &report["active"];
+    assert_eq!(active["id"], "qwen-test");
+    assert_eq!(active["prompt_tokens_per_s"], 125.0);
+    assert_eq!(active["generated_tokens_per_s"], 50.0);
+    assert_eq!(active["requests_waiting"], 2);
+    assert_eq!(active["slots"][0]["ctx"], 32768);
+    assert!(report["host"]["ram_available_mib"].is_u64());
+    assert!(report["host"].get("gpu").is_none());
+    assert!(!out.contains('\x1b'));
     assert!(!out.contains(TEST_KEY));
     assert!(!out.contains("geheimer Prompt"));
     assert!(!out.contains("geheime Antwort"));
     assert_eq!(stderr(&output), "");
 
     let requests = stub.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     assert_eq!(requests[0].path, "/models");
-    assert_eq!(requests[1].path, "/metrics?model=qwen-test&autoload=false");
-    assert_eq!(requests[2].path, "/slots?model=qwen-test&autoload=false");
+    assert_eq!(requests[1].path, "/models");
+    assert_eq!(requests[2].path, "/metrics?model=qwen-test&autoload=false");
+    assert_eq!(requests[3].path, "/slots?model=qwen-test&autoload=false");
     for request in requests {
         assert_eq!(request.method, "GET");
         assert_eq!(
@@ -1339,6 +1358,7 @@ llamacpp:n_tokens_max 4096\n";
 #[test]
 fn telemetry_reports_unavailable_router_metrics_but_keeps_host_values() {
     let stub = StubServer::start(vec![
+        StubResponse::json(200, models(&model("qwen-test", "loaded"))),
         StubResponse::json(200, models(&model("qwen-test", "loaded"))),
         StubResponse::json(
             501,
@@ -1357,9 +1377,11 @@ fn telemetry_reports_unavailable_router_metrics_but_keeps_host_values() {
     let output = output_of(cmd);
     assert_eq!(output.status.code(), Some(0));
     let out = stdout(&output);
-    assert!(out.contains("Router-Metriken: nicht verfügbar: HTTP 501"));
-    assert!(out.contains("Slots: nicht verfügbar: HTTP 501"));
-    assert!(out.contains("Host"));
+    let active = &json(&output)["active"];
+    for field in ["metrics_error", "slots_error"] {
+        assert!(active[field].as_str().unwrap().contains("HTTP 501"));
+    }
+    assert!(out.contains("\"host\""));
     assert!(!out.contains(TEST_KEY));
 }
 
@@ -1376,7 +1398,16 @@ fn telemetry_exits_with_status_unknown_when_models_endpoint_fails() {
 
     let output = output_of(cmd);
     assert_eq!(output.status.code(), Some(3));
-    assert_eq!(stdout(&output), "");
+    // Host-Werte helfen auch dann, wenn der Router nicht antwortet.
+    let report = json(&output);
+    assert!(
+        report["router_error"]
+            .as_str()
+            .unwrap()
+            .contains("HTTP 500")
+    );
+    assert!(report["host"].is_object());
+    assert!(report.get("models").is_none());
     let err = stderr(&output);
     assert!(err.contains("Status unbekannt"));
     assert!(err.contains("HTTP 500"));
@@ -1385,10 +1416,11 @@ fn telemetry_exits_with_status_unknown_when_models_endpoint_fails() {
 
 #[test]
 fn telemetry_without_loaded_model_reports_no_model_and_host_values() {
-    let stub = StubServer::start(vec![StubResponse::json(
-        200,
-        models(&model("qwen-test", "unloaded")),
-    )]);
+    let body = models(&model("qwen-test", "unloaded"));
+    let stub = StubServer::start(vec![
+        StubResponse::json(200, body.clone()),
+        StubResponse::json(200, body),
+    ]);
     let mut cmd = command(&stub.base_url());
     cmd.env("LLAMA_API_KEY", TEST_KEY);
     cmd.env("PATH", "/nonexistent");
@@ -1396,26 +1428,25 @@ fn telemetry_without_loaded_model_reports_no_model_and_host_values() {
 
     let output = output_of(cmd);
     assert_eq!(output.status.code(), Some(0));
-    let out = stdout(&output);
-    assert!(out.contains("Kein Modell geladen."));
-    assert!(out.contains("Host"));
-    assert!(out.contains("CPU   ["));
-    assert!(out.contains("RAM   ["));
+    let report = json(&output);
+    assert!(report["active"].is_null());
+    assert_eq!(report["models"][0]["state"], "unloaded");
+    assert!(report["host"].is_object());
     let requests = stub.requests();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].path, "/models");
+    assert!(requests.iter().all(|request| request.path == "/models"));
 }
 
 #[test]
 fn telemetry_with_multiple_active_models_reports_ambiguity_without_guessing() {
-    let stub = StubServer::start(vec![StubResponse::json(
-        200,
-        models(&format!(
-            "{},{}",
-            model("qwen-test", "loaded"),
-            model("llama-test", "sleeping")
-        )),
-    )]);
+    let body = models(&format!(
+        "{},{}",
+        model("qwen-test", "loaded"),
+        model("llama-test", "sleeping")
+    ));
+    let stub = StubServer::start(vec![
+        StubResponse::json(200, body.clone()),
+        StubResponse::json(200, body),
+    ]);
     let mut cmd = command(&stub.base_url());
     cmd.env("LLAMA_API_KEY", TEST_KEY);
     cmd.env("PATH", "/nonexistent");
@@ -1423,13 +1454,14 @@ fn telemetry_with_multiple_active_models_reports_ambiguity_without_guessing() {
 
     let output = output_of(cmd);
     assert_eq!(output.status.code(), Some(0));
-    let out = stdout(&output);
-    assert!(out.contains("Mehrere Modelle aktiv: qwen-test, llama-test"));
-    assert!(out.contains("nicht abgefragt"));
-    assert!(out.contains("Host"));
+    let active = &json(&output)["active"];
+    assert_eq!(
+        active["ids"],
+        serde_json::json!(["qwen-test", "llama-test"])
+    );
+    assert!(active["error"].is_string());
     let requests = stub.requests();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].path, "/models");
+    assert!(requests.iter().all(|request| request.path == "/models"));
 }
 
 // --- Simulationsmodus: kein Router, keine Konfiguration, kein API-Key ----------
@@ -1483,6 +1515,7 @@ fn simulation_telemetry_runs_offline() {
         .output()
         .expect("deepthought starten");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(json(&output)["models"][0]["id"], "sim-qwen3-8b");
 }
 
 #[test]

@@ -23,7 +23,8 @@ use crate::bench::{
     read_stream,
 };
 use crate::telemetry::{
-    RouterMetrics, SlotTelemetry, TelemetryBackend, parse_prometheus_metrics, parse_slots_json,
+    InventoryModel, RouterMetrics, SlotTelemetry, TelemetryBackend, parse_prometheus_metrics,
+    parse_slots_json,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,7 +170,7 @@ impl HttpRouter {
 
     /// Liest den Bestand. Mit `reload` liest der Router vorher seine `models.ini`
     /// neu ein und kann dabei geänderte aktive Modelle entladen.
-    fn get_models(&self, reload: bool) -> Result<Snapshot, BackendError> {
+    fn get_models(&self, reload: bool) -> Result<Vec<InventoryModel>, BackendError> {
         let mut url = self.endpoint("/models")?;
         if reload {
             url.set_query(Some("reload=1"));
@@ -199,15 +200,25 @@ impl HttpRouter {
                     raw.id
                 )));
             }
-            models.push(ModelEntry {
-                id: raw.id,
-                aliases: raw.aliases,
-                state: ModelState::parse(&raw.status.value),
-                failed: raw.status.failed,
-                exit_code: raw.status.exit_code,
+            models.push(InventoryModel {
+                entry: ModelEntry {
+                    id: raw.id,
+                    aliases: raw.aliases,
+                    state: ModelState::parse(&raw.status.value),
+                    failed: raw.status.failed,
+                    exit_code: raw.status.exit_code,
+                },
+                args: raw.status.args,
             });
         }
-        Ok(Snapshot::new(models))
+        Ok(models)
+    }
+
+    fn get_snapshot(&self, reload: bool) -> Result<Snapshot, BackendError> {
+        let models = self.get_models(reload)?;
+        Ok(Snapshot::new(
+            models.into_iter().map(|model| model.entry).collect(),
+        ))
     }
 
     fn read_success_body(&self, response: Response) -> Result<String, BackendError> {
@@ -228,11 +239,11 @@ fn read_redacted_body(response: Response, api_key: &str) -> Result<String, Backe
 
 impl RouterBackend for HttpRouter {
     fn fetch_snapshot(&self) -> Result<Snapshot, BackendError> {
-        self.get_models(false)
+        self.get_snapshot(false)
     }
 
     fn reload_models(&self) -> Result<Snapshot, BackendError> {
-        self.get_models(true)
+        self.get_snapshot(true)
     }
 
     fn load_model(&self, model_id: &str) -> Result<(), BackendError> {
@@ -253,6 +264,10 @@ impl TelemetryBackend for HttpRouter {
     fn fetch_slots(&self, model_id: &str) -> Result<Vec<SlotTelemetry>, BackendError> {
         let (body, _) = self.get_text_for_model("/slots", model_id)?;
         parse_slots_json(&body).map_err(BackendError::Protocol)
+    }
+
+    fn fetch_inventory(&self) -> Result<Vec<InventoryModel>, BackendError> {
+        self.get_models(false)
     }
 }
 
@@ -309,12 +324,12 @@ impl BenchBackend for HttpRouter {
 /// Eine Antwort darf deutlich länger dauern als die übrigen Anfragen.
 const BENCH_REQUEST_TIMEOUT: Duration = Duration::from_secs(3600);
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct ModelsResponse {
     data: Vec<RawModel>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct RawModel {
     id: String,
     #[serde(default)]
@@ -323,9 +338,11 @@ struct RawModel {
 }
 
 /// `failed` und `exit_code` stehen laut `get_router_models` im `status`-Objekt.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct RawStatus {
     value: String,
+    #[serde(default)]
+    args: Vec<String>,
     #[serde(default)]
     failed: bool,
     #[serde(default)]

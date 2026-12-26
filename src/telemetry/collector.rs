@@ -6,6 +6,19 @@ use super::*;
 pub trait TelemetryBackend {
     fn fetch_router_metrics(&self, model_id: &str) -> Result<RouterMetrics, BackendError>;
     fn fetch_slots(&self, model_id: &str) -> Result<Vec<SlotTelemetry>, BackendError>;
+
+    /// Alle Modelle des Routers mit ihren Startargumenten.
+    fn fetch_inventory(&self) -> Result<Vec<InventoryModel>, BackendError> {
+        Ok(Vec::new())
+    }
+}
+
+/// Ein Modell mit den Argumenten, mit denen der Router es startet. Bewusst ohne
+/// `Debug`: Argumente können sensible Werte enthalten.
+#[derive(Clone)]
+pub struct InventoryModel {
+    pub entry: ModelEntry,
+    pub args: Vec<String>,
 }
 
 /// Ergebnis der Modellauswahl in einer Telemetrie-Momentaufnahme.

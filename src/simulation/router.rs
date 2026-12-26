@@ -186,6 +186,18 @@ impl BenchBackend for SimulatedRouter {
 }
 
 impl TelemetryBackend for SimulatedRouter {
+    fn fetch_inventory(&self) -> Result<Vec<InventoryModel>, BackendError> {
+        let args = format!("--ctx-size {SIMULATED_CONTEXT} --flash-attn on --n-gpu-layers 99");
+        let args: Vec<String> = args.split(' ').map(str::to_owned).collect();
+        let models = self.fetch_snapshot()?.models.into_iter();
+        Ok(models
+            .map(|entry| InventoryModel {
+                entry,
+                args: args.clone(),
+            })
+            .collect())
+    }
+
     fn fetch_router_metrics(&self, model_id: &str) -> Result<RouterMetrics, BackendError> {
         let mut state = self.lock();
         state.advance(Instant::now());

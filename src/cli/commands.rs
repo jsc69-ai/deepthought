@@ -82,24 +82,20 @@ pub(super) fn run_unload<B: RouterBackend>(
     }
 }
 
-pub(super) fn run_telemetry<B: RouterBackend + TelemetryBackend>(backend: &B) -> u8 {
-    let mut host = SystemHostProbe;
-    let mut collector = TelemetryCollector::new(backend, &mut host);
-    match collector.collect() {
-        Ok(snapshot) => {
-            let color = std::io::stdout().is_terminal()
-                && std::env::var_os("NO_COLOR").is_none()
-                && std::env::var("TERM")
-                    .map(|term| term != "dumb")
-                    .unwrap_or(true);
-            if color {
-                print!("{}", format_telemetry_colored(&snapshot));
-            } else {
-                print!("{}", format_telemetry(&snapshot));
-            }
-            EXIT_OK
-        }
-        Err(error) => {
+pub(super) fn run_telemetry<B>(backend: &B, mode: RunMode) -> u8
+where
+    B: RouterBackend + TelemetryBackend,
+{
+    let log = match mode {
+        RunMode::Live => read_router_log(),
+        RunMode::Simulation => Err("in der Simulation nicht gelesen".to_owned()),
+    };
+    let (report, error) = diagnose(backend, &mut SystemHostProbe, log);
+    // Auch ohne Router ausgeben: Host-Werte und Protokoll helfen gerade dann.
+    print!("{}", render_report(&report));
+    match error {
+        None => EXIT_OK,
+        Some(error) => {
             eprintln!("Status unbekannt: {error}");
             EXIT_STATUS_UNKNOWN
         }

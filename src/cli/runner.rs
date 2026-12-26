@@ -113,7 +113,7 @@ where
         Command::Status => run_status(&manager),
         Command::Switch { model } => run_switch(&manager, mode, model),
         Command::Unload { model } => run_unload(&manager, mode, model),
-        Command::Telemetry => run_telemetry(&*backend),
+        Command::Telemetry => run_telemetry(&*backend, mode),
         Command::Tui => run_tui(cli, Arc::clone(&backend), config, mode, options),
         Command::Config | Command::Models { .. } | Command::Opencode { .. } => {
             unreachable!("Konfigurationsbefehle werden vor dem Router-Zugriff behandelt")

@@ -94,7 +94,7 @@ pub enum Command {
         #[arg(value_name = "MODELL")]
         model: String,
     },
-    /// Momentaufnahme der Router- und Host-Telemetrie anzeigen
+    /// Kurzer JSON-Bericht zu Modellen, Tempo, Startfehlern und Host, etwa zur Analyse mit Claude
     Telemetry,
     /// Interaktive Terminal-Oberfläche für Status, Modellwechsel und Entladen
     Tui,

@@ -89,7 +89,7 @@ pub(crate) fn parse_running_model(body: &str) -> Result<Option<RunningModel>, Ba
 
 /// Startargumente ohne das, was der Router vorgibt oder das Modell nur benennt.
 /// Sortiert, damit dieselben Einstellungen immer denselben Text ergeben.
-fn settings_text(args: &[&str]) -> String {
+pub(crate) fn settings_text(args: &[&str]) -> String {
     const IGNORED: [&str; 7] = [
         "host",
         "port",
@@ -99,22 +99,8 @@ fn settings_text(args: &[&str]) -> String {
         "metrics",
         "slots",
     ];
-    let is_option = |arg: &str| {
-        arg.strip_prefix('-').is_some_and(|rest| {
-            rest.trim_start_matches('-')
-                .starts_with(|character: char| character.is_ascii_alphabetic())
-        })
-    };
     let mut settings = Vec::new();
-    let mut index = 0;
-    while index < args.len() {
-        if !is_option(args[index]) {
-            index += 1;
-            continue;
-        }
-        let name = args[index].trim_start_matches('-');
-        let value = args.get(index + 1).filter(|value| !is_option(value));
-        index += 1 + usize::from(value.is_some());
+    for (name, value) in start_options(args) {
         if IGNORED.contains(&name) || is_sensitive_key(name) || name.contains("api-key") {
             continue;
         }
@@ -130,4 +116,27 @@ fn settings_text(args: &[&str]) -> String {
     }
     settings.sort();
     settings.join(" ")
+}
+
+/// Zerlegt Startargumente in Namen ohne führende Striche und Werte.
+pub(crate) fn start_options<'a>(args: &[&'a str]) -> Vec<(&'a str, Option<&'a str>)> {
+    let is_option = |arg: &str| {
+        arg.strip_prefix('-').is_some_and(|rest| {
+            rest.trim_start_matches('-')
+                .starts_with(|character: char| character.is_ascii_alphabetic())
+        })
+    };
+    let mut options = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        if !is_option(args[index]) {
+            index += 1;
+            continue;
+        }
+        let name = args[index].trim_start_matches('-');
+        let value = args.get(index + 1).filter(|value| !is_option(value));
+        index += 1 + usize::from(value.is_some());
+        options.push((name, value.copied()));
+    }
+    options
 }

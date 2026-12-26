@@ -326,7 +326,8 @@ deepthought --api-key-file /etc/llm/llama.env tui   # danach t drücken
 
 Erwartung:
 
-- `deepthought telemetry` gibt eine einmalige deutsche Text-Momentaufnahme mit
+- Überholt seit 26.12.2026 (JSON statt Text, siehe „Telemetrie als JSON“):
+  `deepthought telemetry` gibt eine einmalige deutsche Text-Momentaufnahme mit
   Abschnitten `Modell` und `Host` sowie Unicode-Balkenanzeigen für CPU, RAM,
   Swap, GPU und VRAM aus, darunter ein Balkenraster mit der Auslastung jedes
   logischen CPU-Threads (`T00` … `TNN` mit Prozentwert), und beendet mit
@@ -595,6 +596,19 @@ Vom Nutzer am 25.12.2026 freigegeben.
   ausgeben, noch nicht geprüft.
 
 Vom Nutzer am 25.12.2026 freigegeben.
+
+### Telemetrie als JSON (26.12.2026)
+
+`deepthought telemetry` gibt statt Text mit Balken einen kurzen JSON-Bericht aus,
+mit Einstellungen und VRAM-Bedarf je Modell und den letzten Startfehlern aus dem
+Journal des Routers. Automatisiert und in der Simulation geprüft. Auf DeepThought
+noch zu prüfen:
+
+- Der Dienst wird gefunden und sein Journal ist lesbar (kein `log_error`).
+- Nach einem absichtlich gescheiterten Start (etwa Testmodell mit falschem Pfad)
+  steht der Grund in `last_starts`.
+
+Vom Nutzer am 26.12.2026 freigegeben.
 
 ### Token/s bei der Richtigkeitsprüfung (26.12.2026)
 

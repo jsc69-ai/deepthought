@@ -166,10 +166,13 @@ pub(super) fn parse_cpu_line<'a>(parts: impl Iterator<Item = &'a str>) -> Option
 pub fn sample_host_memory() -> HostMemory {
     HostMemory {
         vram_total: sample_gpu().ok().and_then(|gpu| gpu.memory_total_bytes),
-        ram_available: fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|content| parse_available_memory(&content)),
+        ram_available: available_ram(),
     }
+}
+
+/// Ohne Auslagern nutzbarer RAM (`MemAvailable`).
+pub(super) fn available_ram() -> Option<u64> {
+    parse_available_memory(&fs::read_to_string("/proc/meminfo").ok()?)
 }
 
 pub(super) fn parse_available_memory(content: &str) -> Option<u64> {

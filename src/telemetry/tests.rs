@@ -123,19 +123,6 @@ fn slots_parser_keeps_only_numeric_fields_and_ignores_prompt_text() {
     assert_eq!(slots[1].id, 1);
     assert!(!slots[1].is_processing);
     assert_eq!(slots[1].n_decoded, None);
-    let text = format_telemetry(&TelemetrySnapshot {
-        observed_at_unix: 0,
-        model: ModelTelemetry::Model {
-            id: "alpha".to_owned(),
-            state: ModelState::Loaded,
-            runtime_seconds: Some(90),
-            metrics: Ok(Box::new(RouterMetrics::default())),
-            slots: Ok(slots),
-        },
-        host: HostTelemetry::default(),
-    });
-    assert!(!text.contains("geheimer Prompt"));
-    assert!(!text.contains("geheime Antwort"));
 }
 
 #[test]
@@ -238,97 +225,68 @@ fn cpu_name_is_read_from_model_name_or_platform_fallback() {
 }
 
 #[test]
-fn format_includes_router_and_host_values_without_inventing_missing_data() {
-    let snapshot = TelemetrySnapshot {
-        observed_at_unix: 10,
-        model: ModelTelemetry::Model {
-            id: "alpha".to_owned(),
-            state: ModelState::Loaded,
-            runtime_seconds: Some(3_665),
-            metrics: Ok(Box::new(
-                parse_prometheus_metrics(metrics_text(), Some(1)).unwrap(),
-            )),
-            slots: Ok(vec![SlotTelemetry {
-                id: 0,
-                n_ctx: Some(32768),
-                is_processing: true,
-                n_prompt_tokens: Some(1200),
-                n_prompt_tokens_processed: Some(1000),
-                n_prompt_tokens_cache: Some(200),
-                n_decoded: Some(55),
-            }]),
-        },
-        host: HostTelemetry {
-            cpu_name: Some("Test-CPU".to_owned()),
-            cpu_percent: Some(12.5),
-            cpu_threads: (0..44)
-                .map(|index| Some((index as f64 * 7.5) % 100.0))
-                .collect(),
-            memory: Some(MemoryTelemetry {
-                used_bytes: 8 * 1024 * 1024 * 1024,
-                total_bytes: 16 * 1024 * 1024 * 1024,
-            }),
-            swap: None,
-            load: Some(LoadTelemetry {
-                one: 0.1,
-                five: 0.2,
-                fifteen: 0.3,
-            }),
-            gpu: None,
-            uptime_seconds: None,
-            notes: vec!["nvidia-smi nicht verfügbar".to_owned()],
-        },
-    };
-    let text = format_telemetry(&snapshot);
-    assert!(text.contains("alpha [loaded] · Laufzeit: 1h 01m 05s"));
-    assert!(text.contains("Durchsatz kumuliert: Prompt 125.0 tok/s · Generierung 50.0 tok/s"));
-    assert!(text.contains("Slots: 1/1 aktiv"));
-    assert!(text.contains("CPU   ["));
-    assert!(text.contains("12.5 % · Load: 0.10 / 0.20 / 0.30"));
-    assert!(text.contains("T00 ["));
-    assert!(text.contains("T43 ["));
-    assert!(text.contains("8.00 / 16.00 GiB (50.0 %)"));
-    assert!(text.contains("GPU   nicht verfügbar"));
-    assert!(text.contains("Hinweis: nvidia-smi nicht verfügbar"));
-    assert!(text.contains('█'));
-    assert!(text.contains('░'));
-
-    let no_model = format_telemetry(&TelemetrySnapshot {
-        observed_at_unix: 10,
-        model: ModelTelemetry::NoModel,
-        host: HostTelemetry::default(),
-    });
-    assert!(no_model.contains("Kein Modell geladen."));
-
-    let multiple = format_telemetry(&TelemetrySnapshot {
-        observed_at_unix: 10,
-        model: ModelTelemetry::MultipleModels(vec!["alpha".to_owned(), "beta".to_owned()]),
-        host: HostTelemetry::default(),
-    });
-    assert!(multiple.contains("Mehrere Modelle aktiv: alpha, beta"));
-    assert!(multiple.contains("nicht abgefragt"));
+fn unit_is_read_from_the_cgroup_of_the_process() {
+    assert_eq!(
+        unit_from_cgroup("0::/system.slice/llama-router.service\n"),
+        Some(("llama-router.service".to_owned(), false))
+    );
+    assert_eq!(
+        unit_from_cgroup("0::/user.slice/user-1000.slice/user@1000.service/app.slice/l.service\n"),
+        Some(("l.service".to_owned(), true))
+    );
+    // Aus einem Terminal gestartet.
+    assert_eq!(
+        unit_from_cgroup("0::/user.slice/user-1000.slice/session-3.scope\n"),
+        None
+    );
 }
 
 #[test]
-fn colored_format_adds_ansi_and_keeps_plain_clean() {
-    let snapshot = TelemetrySnapshot {
-        observed_at_unix: 10,
-        model: ModelTelemetry::NoModel,
-        host: HostTelemetry {
-            cpu_percent: Some(96.0),
-            memory: Some(MemoryTelemetry {
-                used_bytes: 7 * 1024 * 1024 * 1024,
-                total_bytes: 8 * 1024 * 1024 * 1024,
-            }),
-            ..HostTelemetry::default()
-        },
-    };
-    let plain = format_telemetry(&snapshot);
-    assert!(!plain.contains('\x1b'));
-    let colored = format_telemetry_colored(&snapshot);
-    assert!(colored.contains("\x1b[1;36mModell\x1b[0m"));
-    assert!(colored.contains("\x1b[1;31m["));
-    assert!(colored.contains('█'));
+fn log_gives_the_reason_of_the_last_start_only() {
+    let log = "\
+0.01.000.000 I srv          load: spawning server instance with name=alpha on port 40001
+[40001] 0.00.100.000 E srv    load_model: alter Fehler
+0.02.000.000 I srv           run: instance name=alpha exited with status 1
+0.03.000.000 I srv          load: spawning server instance with name=alpha on port 40002
+0.03.000.001 I srv          load:   --api-key-error geheim
+[40002] 0.00.100.000 I srv    load_model: loading model
+[40002] \x1b[34m0.00.200.000\x1b[0m \x1b[31mE llama_model_load: error loading model: unable to allocate CUDA0 buffer
+[40002] 0.00.200.001 E llama_model_load: error loading model: unable to allocate CUDA0 buffer
+[40002] 0.00.210.000 E srv  operator(): got exception: geheimer Prompt
+[40002] terminate called after throwing an instance of 'std::runtime_error'
+[40002] eine Zeile ohne Belang
+0.04.000.000 I srv           run: instance name=alpha exited with status 134
+0.05.000.000 I srv          load: spawning server instance with name=beta on port  4003
+[ 4003] 0.00.300.000 I load_tensors: offloaded 20/33 layers to GPU
+";
+    let attempts = start_attempts(log);
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0].exit_status, Some(134));
+    assert_eq!(
+        attempts[0].lines,
+        [
+            "E llama_model_load: error loading model: unable to allocate CUDA0 buffer",
+            "terminate called after throwing an instance of 'std::runtime_error'",
+        ]
+    );
+    assert_eq!(attempts[1].exit_status, None);
+    assert_eq!(
+        attempts[1].lines,
+        ["I load_tensors: offloaded 20/33 layers to GPU"]
+    );
+}
+
+#[test]
+fn long_logs_keep_the_first_and_last_messages() {
+    let mut log = "spawning server instance with name=alpha on port 40001\n".to_owned();
+    for index in 0..40 {
+        log.push_str(&format!("[40001] 0.00.100.000 W Warnung {index}\n"));
+    }
+    let lines = &start_attempts(&log)[0].lines;
+    assert_eq!(lines.len(), 16);
+    assert_eq!(lines[0], "W Warnung 0");
+    assert_eq!(lines[7], "… 25 weitere Meldungen");
+    assert_eq!(lines[15], "W Warnung 39");
 }
 
 #[derive(Default)]
