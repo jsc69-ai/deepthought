@@ -17,7 +17,7 @@ const BUSY_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BenchKind {
     Speed,
-    /// Richtigkeit der Antworten, ohne Zeitmessung.
+    /// Richtigkeit der Antworten; Token/s werden nebenbei gemessen.
     Check,
 }
 
@@ -84,7 +84,7 @@ pub fn run_benchmark<B: BenchBackend + TelemetryBackend + ?Sized>(
     ensure_unchanged(backend, plan)?;
     // Eine Zeit für alle Tests, damit sie in der Tabelle zusammenbleiben.
     let date = local_time();
-    let mut runner = Runner {
+    let runner = Runner {
         backend,
         plan,
         cancel,
@@ -92,7 +92,7 @@ pub fn run_benchmark<B: BenchBackend + TelemetryBackend + ?Sized>(
 
     progress(BenchEvent::WarmUp);
     // Ein zu langer erster Prompt soll nicht alle anderen Tests verhindern.
-    let warm_up = runner.measure(first, progress);
+    let warm_up = runner.measure(&first.text, BASE_SEED, progress);
     let mut skip_first = None;
     match warm_up {
         Ok(None) => return Ok(false),
@@ -112,7 +112,7 @@ pub fn run_benchmark<B: BenchBackend + TelemetryBackend + ?Sized>(
                 break;
             }
             progress(BenchEvent::Run { test, run });
-            match runner.measure(prompt, progress) {
+            match runner.measure(&prompt.text, BASE_SEED, progress) {
                 Ok(None) => return Ok(false),
                 Ok(Some((sample, busy))) => {
                     samples.push(sample);
@@ -160,16 +160,18 @@ pub(super) fn ensure_unchanged<B: BenchBackend + ?Sized>(
     }
 }
 
-struct Runner<'a, B: ?Sized> {
-    backend: &'a B,
-    plan: &'a BenchPlan,
-    cancel: &'a AtomicBool,
+pub(super) struct Runner<'a, B: ?Sized> {
+    pub(super) backend: &'a B,
+    pub(super) plan: &'a BenchPlan,
+    pub(super) cancel: &'a AtomicBool,
 }
 
 impl<B: BenchBackend + TelemetryBackend + ?Sized> Runner<'_, B> {
-    fn measure(
-        &mut self,
-        prompt: &BenchPrompt,
+    /// Stellt eine Anfrage und achtet dabei auf fremde; `Ok(None)` nach einem Abbruch.
+    pub(super) fn measure(
+        &self,
+        prompt: &str,
+        seed: u32,
         progress: &mut dyn FnMut(BenchEvent),
     ) -> Result<Option<(Sample, Disturbed)>, BackendError> {
         if self.cancel.load(Ordering::Relaxed) {
@@ -178,9 +180,9 @@ impl<B: BenchBackend + TelemetryBackend + ?Sized> Runner<'_, B> {
         let mut disturbed = self.busier_than(0);
         let request = GenerateRequest {
             model: &self.plan.model.id,
-            prompt: &prompt.text,
+            prompt,
             max_tokens: self.plan.max_tokens,
-            seed: BASE_SEED,
+            seed,
         };
         let mut last_check = Instant::now();
         let mut shown = 0;

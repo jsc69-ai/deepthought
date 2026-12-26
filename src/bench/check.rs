@@ -2,11 +2,13 @@
 //!
 //! Die Antworttexte bleiben im Speicher und stehen nicht in der Ergebnisdatei.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
-use super::run::{ensure_unchanged, is_prompt_error, local_time};
-use super::{BASE_SEED, BenchBackend, BenchEvent, BenchPlan, GenerateRequest, Reply};
-use super::{StoredRow, TestResult, Verdict};
+use super::run::{Runner, ensure_unchanged, is_prompt_error, local_time};
+use super::store::{parse_stat, stat_fields};
+use super::{BASE_SEED, BenchBackend, BenchEvent, BenchPlan, Disturbed, Reply};
+use super::{Stat, StoredRow, TestResult, Verdict};
+use crate::telemetry::TelemetryBackend;
 
 pub const CHECK_FILE: &str = "richtigkeit.csv";
 
@@ -49,7 +51,7 @@ impl Tally {
 }
 
 /// Ergebnis einer ganzen Prüfung.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CheckRow {
     pub model: String,
     pub settings: String,
@@ -63,6 +65,10 @@ pub struct CheckRow {
     /// Namen der Aufgaben mit mindestens einer falschen Antwort.
     pub wrong_tasks: String,
     pub cut_tasks: String,
+    /// Token/s über alle gezählten Antworten; fehlt in älteren Dateien.
+    pub generation: Option<Stat>,
+    pub prompt: Option<Stat>,
+    pub disturbed: Disturbed,
 }
 
 impl CheckRow {
@@ -87,13 +93,21 @@ impl StoredRow for CheckRow {
         "Abgeschnitten",
         "Falsche Aufgaben",
         "Abgeschnittene Aufgaben",
+        "Erzeugen Token/s",
+        "Erzeugen Streuung",
+        "Einlesen Token/s",
+        "Einlesen Streuung",
+        "Gestört",
     ];
+    const ADDED: usize = 5;
 
     fn replaces(&self, old: &Self) -> bool {
         old.has_key(&self.model, &self.settings, &self.comment)
     }
 
     fn fields(&self) -> Vec<String> {
+        let [generation, generation_deviation] = stat_fields(self.generation);
+        let [prompt, prompt_deviation] = stat_fields(self.prompt);
         vec![
             self.model.clone(),
             self.settings.clone(),
@@ -108,6 +122,11 @@ impl StoredRow for CheckRow {
             self.tally.cut.to_string(),
             self.wrong_tasks.clone(),
             self.cut_tasks.clone(),
+            generation,
+            generation_deviation,
+            prompt,
+            prompt_deviation,
+            self.disturbed.field(),
         ]
     }
 
@@ -129,13 +148,16 @@ impl StoredRow for CheckRow {
             },
             wrong_tasks: fields[11].clone(),
             cut_tasks: fields[12].clone(),
+            generation: parse_stat(&fields[13], &fields[14])?,
+            prompt: parse_stat(&fields[15], &fields[16])?,
+            disturbed: Disturbed::parse(&fields[17]),
         })
     }
 }
 
 /// Stellt alle Aufgaben; `Ok(false)` nach einem Abbruch. Das Gesamtergebnis
 /// kommt zum Schluss als [`BenchEvent::Checked`], also nur nach vollem Lauf.
-pub fn run_check<B: BenchBackend + ?Sized>(
+pub fn run_check<B: BenchBackend + TelemetryBackend + ?Sized>(
     backend: &B,
     plan: &BenchPlan,
     cancel: &AtomicBool,
@@ -156,7 +178,16 @@ pub fn run_check<B: BenchBackend + ?Sized>(
         tally: Tally::default(),
         wrong_tasks: String::new(),
         cut_tasks: String::new(),
+        generation: None,
+        prompt: None,
+        disturbed: Disturbed::No,
     };
+    let runner = Runner {
+        backend,
+        plan,
+        cancel,
+    };
+    let (mut generation, mut reading) = (Vec::new(), Vec::new());
     for (test, prompt) in plan.prompts.iter().enumerate() {
         ensure_unchanged(backend, plan)?;
         let Some(solution) = &prompt.solution else {
@@ -164,30 +195,17 @@ pub fn run_check<B: BenchBackend + ?Sized>(
         };
         let text = solution.request(&prompt.text);
         let mut tally = Tally::default();
+        let mut samples = Vec::new();
+        let mut disturbed = Disturbed::No;
         let mut failure = None;
         for run in 0..plan.runs {
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(false);
-            }
             progress(BenchEvent::Run { test, run });
-            let request = GenerateRequest {
-                model: &plan.model.id,
-                prompt: &text,
-                max_tokens: plan.max_tokens,
-                // Sonst wären weitere Läufe nur Wiederholungen.
-                seed: BASE_SEED + run,
-            };
-            let mut shown = 0;
-            let sample = backend.generate(&request, &mut |tokens| {
-                if tokens != shown {
-                    shown = tokens;
-                    progress(BenchEvent::Tokens(tokens));
-                }
-                !cancel.load(Ordering::Relaxed)
-            });
-            match sample {
+            // Mit gleichem Startwert wären weitere Läufe nur Wiederholungen.
+            match runner.measure(&text, BASE_SEED + run, progress) {
                 Ok(None) => return Ok(false),
-                Ok(Some(sample)) => {
+                Ok(Some((sample, busy))) => {
+                    disturbed = disturbed.max(busy);
+                    samples.push((sample.predicted_per_second, sample.prompt_per_second));
                     let reply = Reply::judge(solution, &sample);
                     tally.count(reply.verdict);
                     progress(BenchEvent::Replied { test, reply });
@@ -205,6 +223,9 @@ pub fn run_check<B: BenchBackend + ?Sized>(
             None => {
                 row.tasks += 1;
                 row.tally.add(tally);
+                row.disturbed = row.disturbed.max(disturbed);
+                generation.extend(samples.iter().filter_map(|sample| sample.0));
+                reading.extend(samples.iter().filter_map(|sample| sample.1));
                 for (count, names) in [
                     (tally.wrong, &mut row.wrong_tasks),
                     (tally.cut, &mut row.cut_tasks),
@@ -222,6 +243,8 @@ pub fn run_check<B: BenchBackend + ?Sized>(
         progress(BenchEvent::TestDone { test, result });
     }
     ensure_unchanged(backend, plan)?;
+    row.generation = Stat::of(&generation);
+    row.prompt = Stat::of(&reading);
     if row.tasks > 0 {
         progress(BenchEvent::Checked(Box::new(row)));
     }

@@ -420,7 +420,7 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
     sie sich nur im eigenen Tab oder beim Beenden.
   - Ein offener Dialog sowie Laden, Entladen, Löschen und Neueinlesen sperren
     die Tabs.
-  - Während einer Geschwindigkeitsmessung fragt die TUI den Router nicht ab,
+  - Während Benchmark und Richtigkeitsprüfung fragt die TUI den Router nicht ab,
     damit die Werte stimmen: Hauptfenster und Telemetrie zeigen dann nur GPU und
     CPU. Solange ein Benchmark läuft, sind Laden, Entladen und Löschen gesperrt.
   - Beenden fragt nach, solange ein Benchmark oder Download läuft oder
@@ -613,7 +613,12 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
     der Zeile `ANSWER: <Lösung>` enden; DeepThought vergleicht sie mit der
     Lösung, Formatierung und Einheiten hinter Zahlen stören nicht. Fehlt die
     Zeile, zählt die Antwort als falsch. „Daten auslesen“ wird stattdessen als
-    JSON geprüft. Die Zeit wird dabei nicht gemessen.
+    JSON geprüft.
+    - Nebenbei werden die Token/s gemessen: je Aufgabe in der Liste (ab etwa 80
+      Spalten), je Antwort bei der Ausgabe („Tempo“) und als Mittelwert mit
+      Streuung in der Ergebnistabelle. `!` heißt wie beim Benchmark, dass andere
+      Anfragen mitliefen. Einen Warmlauf gibt es nicht, und die Antworten sind
+      verschieden lang; zum genauen Vergleich dient der Benchmark.
     - Standard ist ein Lauf mit höchstens 2048 Token je Antwort. Jeder weitere
       Lauf hat einen anderen Startwert. Wer die Höchstlänge erreicht, zählt als
       abgeschnitten („gekürzt“), nicht als falsch; bei Modellen mit langen
@@ -622,7 +627,8 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
       `testprompts/aufgabe.antwort.txt` legen, je Zeile eine erlaubte Antwort.
       Die Bitte um die Schlusszeile ergänzt DeepThought selbst.
     - `richtigkeit.csv` hat eine Zeile je Prüfung mit den Namen der falschen und
-      der abgeschnittenen Aufgaben. Gleiches Modell, gleiche Einstellungen und
+      der abgeschnittenen Aufgaben und den Token/s. Ältere Dateien ohne diese
+      Spalten bleiben lesbar und werden beim nächsten Speichern ergänzt. Gleiches Modell, gleiche Einstellungen und
       gleicher Kommentar ersetzen die alte Zeile, auch wenn andere Aufgaben
       gewählt waren. Eine abgebrochene Prüfung wird nicht gespeichert.
     - Die Aufgabenliste zeigt je Aufgabe „richtig“, „falsch“ oder „gekürzt“.

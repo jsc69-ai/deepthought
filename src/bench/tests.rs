@@ -426,13 +426,18 @@ fn check_counts_answers_and_varies_the_seed() {
         "3 von 4 richtig, 1 falsch, 0 abgeschnitten"
     );
     assert_eq!((row.tasks, row.wrong_tasks.as_str()), (2, "Zwei"));
+    // Alle vier Antworten zählen: 1000, 10, 20 und 30.
+    assert_eq!(row.generation.unwrap().mean, 265.0);
+    assert_eq!(row.prompt.unwrap().mean, 100.0);
+    assert_eq!(row.disturbed, Disturbed::No);
 
     // Speichern, lesen, gleichen Key ersetzen.
     let directory = TempDir::new().unwrap();
     let rows = [(**row).clone()];
     save_results(directory.path(), &rows).unwrap();
     assert_eq!(save_results(directory.path(), &rows).unwrap(), rows);
-    assert_eq!(load_results::<CheckRow>(directory.path()).unwrap(), rows);
+    let stored = load_results::<CheckRow>(directory.path()).unwrap();
+    assert_eq!(stored[0].fields(), rows[0].fields());
 
     // Abgeschnitten ist nicht falsch, auch wenn die Lösung schon dasteht.
     plan.max_tokens = 1;
@@ -442,6 +447,51 @@ fn check_counts_answers_and_varies_the_seed() {
     };
     assert_eq!((row.tally.cut, row.tally.wrong), (4, 0));
     assert_eq!(row.cut_tasks, "Eins, Zwei");
+}
+
+#[test]
+fn check_notices_other_requests() {
+    let backend = FakeBench::new();
+    backend.running.set(1);
+    let task = BenchPrompt {
+        solution: Some(Solution::Answers(vec!["5".to_owned()])),
+        ..prompt("Eins", "2+3?")
+    };
+    let (_, events) = check(&backend, &plan(vec![task]));
+    let Some(BenchEvent::Checked(row)) = events.last() else {
+        panic!("Gesamtergebnis fehlt");
+    };
+    assert_eq!(row.disturbed, Disturbed::Yes);
+}
+
+#[test]
+fn check_files_without_token_rates_stay_readable() {
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join(CHECK_FILE);
+    let header = CheckRow::HEADER[..13].join(";");
+    let line = "a;ctx-size=8192;alt;2026-12-25 18:00;b1;2;1;2048;1;1;0;Zwei;";
+    fs::write(&path, format!("\u{feff}{header}\r\n{line}\r\n")).unwrap();
+    let old = load_results::<CheckRow>(directory.path()).unwrap();
+    assert_eq!((old.len(), old[0].tally.correct), (1, 1));
+    assert_eq!((old[0].generation, old[0].prompt), (None, None));
+    assert_eq!(old[0].disturbed, Disturbed::Unknown);
+
+    // Beim Speichern bleiben alte Zeilen erhalten und die Spalten kommen dazu.
+    let new = CheckRow {
+        comment: "neu".to_owned(),
+        generation: Stat::of(&[28.5]),
+        ..old[0].clone()
+    };
+    save_results(directory.path(), std::slice::from_ref(&new)).unwrap();
+    let all = load_results::<CheckRow>(directory.path()).unwrap();
+    assert_eq!(all, [old[0].clone(), new]);
+    let (left, deleted) = delete_results(directory.path(), &old).unwrap();
+    assert_eq!((left.len(), deleted), (1, 1));
+
+    // Eine kurze Zeile unter der neuen Kopfzeile bleibt ein Fehler.
+    let content = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{content}{line}\r\n")).unwrap();
+    assert!(load_results::<CheckRow>(directory.path()).is_err());
 }
 
 #[test]

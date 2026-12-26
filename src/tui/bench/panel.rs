@@ -1,7 +1,7 @@
 //! Rechtes Feld: Prompt oder Ausgabe des Modells, blätterbar.
 
 use super::*;
-use crate::bench::{Reply, Solution, Tally, Verdict};
+use crate::bench::{Reply, Solution, Stat, Tally, Verdict};
 
 /// Wovon der umgebrochene Text stammt.
 #[derive(PartialEq, Eq)]
@@ -78,6 +78,15 @@ impl BenchState {
         Some(tally)
     }
 
+    /// Mittlere Token/s beim Erzeugen in der letzten Prüfung.
+    pub(super) fn reply_rate(&self, test: &str) -> Option<f64> {
+        let (_, replies) = self.replies.iter().find(|(name, _)| name == test)?;
+        let rates = replies
+            .iter()
+            .filter_map(|reply| reply.predicted_per_second);
+        Stat::of(&rates.collect::<Vec<_>>()).map(|stat| stat.mean)
+    }
+
     pub(super) fn output_shown(&self) -> bool {
         self.panel.show_output && !self.selected_replies().is_empty()
     }
@@ -147,6 +156,15 @@ impl BenchState {
                 };
                 add(&format!("Antwort: {given}"), theme::bold());
             }
+            add(
+                &format!(
+                    "Tempo:   {} Token/s · {} Token · Einlesen {} Token/s",
+                    decimal(reply.predicted_per_second, 1),
+                    reply.predicted_tokens,
+                    decimal(reply.prompt_per_second, 0)
+                ),
+                Style::new(),
+            );
             add("", Style::new());
             if !reply.thinking.is_empty() {
                 add("Überlegungen:", theme::muted());

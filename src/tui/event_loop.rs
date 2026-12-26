@@ -215,9 +215,9 @@ where
             UiAction::None | UiAction::Quit => {}
             UiAction::Refresh => {
                 state.reload_config();
-                if state.bench.measuring() {
+                if state.bench.busy() {
                     state.notice = Some(Notice::info(
-                        "Der Modellstatus ist während der Geschwindigkeitsmessung pausiert.",
+                        "Der Modellstatus ist während der Messung pausiert.",
                     ));
                     return;
                 }

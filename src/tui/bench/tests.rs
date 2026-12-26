@@ -410,6 +410,9 @@ fn reply(verdict: Verdict, given: &str, text: &str) -> Reply {
         given: Some(given.to_owned()),
         thinking: "Erst rechnen".to_owned(),
         text: text.to_owned(),
+        predicted_tokens: 312,
+        predicted_per_second: Some(28.5),
+        prompt_per_second: Some(410.0),
     }
 }
 
@@ -535,7 +538,44 @@ fn check_of(model: &str, wrong: &str) -> CheckRow {
         },
         wrong_tasks: wrong.to_owned(),
         cut_tasks: String::new(),
+        generation: Stat::of(&[28.0, 29.0]),
+        prompt: Stat::of(&[410.0]),
+        disturbed: Disturbed::Yes,
     }
+}
+
+#[test]
+fn check_shows_the_token_rate_per_task_and_result() {
+    let directory = TempDir::new().unwrap();
+    save_results(directory.path(), &[check_of("alpha", "Mathe")]).unwrap();
+    let mut state = open(&directory);
+    press(&mut state, KeyCode::Char('m'));
+    for (width, height) in [(60, 22), (80, 24), (130, 34)] {
+        let text = render(&mut state, width, height);
+        assert!(text.contains("28,5 ±0,7 !"), "{text}");
+        assert!(text.contains("andere Anfragen"), "{text}");
+    }
+    start(&mut state);
+    // Schon während des Laufs, nach der ersten Antwort.
+    let name = state.bench.check.tests[0].prompt.name.clone();
+    for rate in [30.0, 40.0] {
+        let reply = Reply {
+            predicted_per_second: Some(rate),
+            ..reply(Verdict::Correct, "5", "ANSWER: 5")
+        };
+        state.handle_worker_event(WorkerEvent::BenchProgress(BenchEvent::Replied {
+            test: 0,
+            reply,
+        }));
+    }
+    assert_eq!(state.bench.reply_rate(&name), Some(35.0));
+    let text = render(&mut state, 130, 34);
+    assert!(text.contains("35,0"), "{text}");
+    assert!(text.contains("Tempo:   30,0 Token/s · 312 Token"), "{text}");
+    // Bei knapper Breite bleibt der Name lesbar.
+    let text = render(&mut state, 60, 22);
+    assert!(!text.contains("35,0"), "{text}");
+    assert!(text.contains(&name), "{text}");
 }
 
 fn shown(state: &BenchState) -> Vec<(String, String)> {

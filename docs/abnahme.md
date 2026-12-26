@@ -596,6 +596,13 @@ Vom Nutzer am 25.12.2026 freigegeben.
 
 Vom Nutzer am 25.12.2026 freigegeben.
 
+### Token/s bei der Richtigkeitsprüfung (26.12.2026)
+
+- Token/s je Aufgabe, je Antwort und im Ergebnis; neue Spalten in
+  `richtigkeit.csv`, ältere Dateien bleiben lesbar.
+- Der Router wird jetzt auch während der Richtigkeitsprüfung nicht abgefragt.
+- Automatisiert geprüft; vom Nutzer und auf DeepThought noch nicht geprüft.
+
 ### Ergebnisse filtern und löschen (25.12.2026)
 
 - In beiden Arten: geladenes Modell als Vorgabe, `f` für andere Modelle, `/` für

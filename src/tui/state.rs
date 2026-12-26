@@ -158,7 +158,7 @@ impl TuiState {
         !self.refreshing
             && !self.telemetry_open()
             && !self.download_open()
-            && !self.bench.measuring()
+            && !self.bench.busy()
             && !self.input_blocked()
             && !self.modal_open()
     }

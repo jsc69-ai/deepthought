@@ -1,7 +1,7 @@
 //! Benchmark-Ansicht zeichnen.
 
 use super::*;
-use crate::bench::Tally;
+use crate::bench::{Stat, Tally};
 
 const HINTS: &str = "Leertaste: an/aus   a: alle   +/-: Durchläufe   ←/→: Länge   Enter: Start   m: Modus   Tab: Bereich   r: neu lesen   Esc: zurück";
 /// Der längste Hinweis; er bestimmt die Höhe der Fußzeile.
@@ -237,6 +237,8 @@ fn draw_tests(frame: &mut Frame, area: Rect, bench: &mut BenchState) {
         BenchKind::Check => ("Aufgaben", "Ergebnis"),
     };
     let title = format!(" {name} ({enabled} von {total}) ");
+    // Auf schmalen Fenstern steht das Tempo nur bei der Ausgabe.
+    let with_rate = bench.kind == BenchKind::Check && area.width >= 40;
     let rows: Vec<Row> = tests
         .iter()
         .map(|test| {
@@ -246,17 +248,28 @@ fn draw_tests(frame: &mut Frame, area: Rect, bench: &mut BenchState) {
             } else {
                 theme::muted()
             };
-            Row::new([
-                Cell::from(format!("{mark} {}", sanitize_cell(&test.prompt.name))),
-                test_status(bench, &test.prompt.name),
-            ])
-            .style(style)
+            let name = &test.prompt.name;
+            let mut cells = vec![Cell::from(format!("{mark} {}", sanitize_cell(name)))];
+            if with_rate {
+                let rate = bench.reply_rate(name);
+                cells.push(Cell::from(
+                    rate.map_or_else(String::new, |rate| decimal(Some(rate), 1)),
+                ));
+            }
+            cells.push(test_status(bench, name));
+            Row::new(cells).style(style)
         })
         .collect();
+    let mut widths = vec![Constraint::Fill(1), Constraint::Length(9)];
+    let mut header = vec!["    Test", value];
+    if with_rate {
+        widths.insert(1, Constraint::Length(7));
+        header.insert(1, "Token/s");
+    }
     let table = result_table(
         rows,
-        vec![Constraint::Fill(1), Constraint::Length(9)],
-        Row::new(["    Test", value]),
+        widths,
+        Row::new(header),
         title,
         bench.focus == BenchFocus::Tests,
     );
@@ -368,7 +381,7 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState) {
         return;
     }
     if bench.kind == BenchKind::Check {
-        let columns: [Column<CheckRow>; 7] = [
+        let columns: [Column<CheckRow>; 9] = [
             (92, "Datum", Constraint::Length(16), |row| row.date.clone()),
             (0, "Modell", Constraint::Fill(2), |row| row.model.clone()),
             (0, "Kommentar", Constraint::Fill(2), |row| {
@@ -380,8 +393,15 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState) {
             (0, "Falsch", Constraint::Length(6), |row| {
                 row.tally.wrong.to_string()
             }),
-            (0, "Gekürzt", Constraint::Length(7), |row| {
+            // Schmal genügt „Richtig x von y“; die Namen stehen darunter.
+            (76, "Gekürzt", Constraint::Length(7), |row| {
                 row.tally.cut.to_string()
+            }),
+            (0, "Token/s", Constraint::Length(12), |row| {
+                rate_text(row.generation, row.disturbed)
+            }),
+            (104, "Einlesen", Constraint::Length(8), |row| {
+                decimal(row.prompt.map(|stat| stat.mean), 0)
             }),
             (118, "Falsche Aufgaben", Constraint::Fill(3), |row| {
                 row.wrong_tasks.clone()
@@ -401,18 +421,7 @@ fn draw_results(frame: &mut Frame, area: Rect, state: &mut TuiState) {
         }),
         (0, "Test", Constraint::Fill(2), |row| row.test.clone()),
         (0, "Token/s", Constraint::Length(12), |row| {
-            let busy = if row.disturbed == Disturbed::Yes {
-                " !"
-            } else {
-                ""
-            };
-            row.generation.map_or_else(
-                || "–".to_owned(),
-                |stat| {
-                    let (mean, deviation) = (Some(stat.mean), Some(stat.deviation));
-                    format!("{} ±{}{busy}", decimal(mean, 1), decimal(deviation, 1))
-                },
-            )
+            rate_text(row.generation, row.disturbed)
         }),
         (76, "Einlesen", Constraint::Length(8), |row| {
             decimal(row.prompt.map(|stat| stat.mean), 0)
@@ -525,14 +534,24 @@ fn draw_detail(frame: &mut Frame, area: Rect, bench: &BenchState) {
         parts.push(format!("VRAM {mib} MiB"));
     }
     parts.push(format!("llama.cpp {}", row.build));
+    draw_detail_lines(frame, area, &parts, &row.settings, row.disturbed);
+}
+
+fn draw_detail_lines(
+    frame: &mut Frame,
+    area: Rect,
+    parts: &[String],
+    settings: &str,
+    disturbed: Disturbed,
+) {
     let mut first = Line::from(format!(" {}", sanitize_cell(&parts.join(" · "))));
-    if row.disturbed == Disturbed::Yes {
+    if disturbed == Disturbed::Yes {
         let warning = " ! andere Anfragen liefen mit ·";
         first
             .spans
             .insert(0, Span::styled(warning, theme::warning_bold()));
     }
-    let settings = format!(" {}", sanitize_cell(&row.settings));
+    let settings = format!(" {}", sanitize_cell(settings));
     let lines = vec![first, styled_line(settings, theme::muted())];
     frame.render_widget(Paragraph::new(lines), area);
 }
@@ -550,16 +569,15 @@ fn draw_check_detail(frame: &mut Frame, area: Rect, bench: &BenchState) {
             parts.push(format!("{label}: {names}"));
         }
     }
+    if let Some(prompt) = row.prompt {
+        parts.push(format!("Einlesen {}", decimal(Some(prompt.mean), 0)));
+    }
     parts.push(format!("{} Aufgaben", row.tasks));
     parts.push(format!("Läufe: {}", row.runs));
     parts.push(format!("bis {} Token", row.max_tokens));
     parts.push(row.date.clone());
     parts.push(format!("llama.cpp {}", row.build));
-    let lines = vec![
-        Line::from(format!(" {}", sanitize_cell(&parts.join(" · ")))),
-        styled_line(format!(" {}", sanitize_cell(&row.settings)), theme::muted()),
-    ];
-    frame.render_widget(Paragraph::new(lines), area);
+    draw_detail_lines(frame, area, &parts, &row.settings, row.disturbed);
 }
 
 fn draw_start(
@@ -657,7 +675,21 @@ fn draw_unsaved(frame: &mut Frame, area: Rect, unsaved: &UnsavedResults, mode: R
     );
 }
 
-fn decimal(value: Option<f64>, places: usize) -> String {
+/// Mittelwert und Streuung; `!` heißt, dass andere Anfragen mitliefen.
+fn rate_text(rate: Option<Stat>, disturbed: Disturbed) -> String {
+    let Some(stat) = rate else {
+        return "–".to_owned();
+    };
+    let busy = if disturbed == Disturbed::Yes {
+        " !"
+    } else {
+        ""
+    };
+    let (mean, deviation) = (Some(stat.mean), Some(stat.deviation));
+    format!("{} ±{}{busy}", decimal(mean, 1), decimal(deviation, 1))
+}
+
+pub(super) fn decimal(value: Option<f64>, places: usize) -> String {
     value.map_or_else(
         || "–".to_owned(),
         |value| format!("{value:.places$}").replace('.', ","),

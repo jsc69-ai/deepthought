@@ -15,13 +15,17 @@ pub enum Verdict {
 }
 
 /// Eine bewertete Antwort. Nur für die Anzeige im Speicher, nie speichern.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Reply {
     pub verdict: Verdict,
     /// Was aus der Schlusszeile gelesen wurde.
     pub given: Option<String>,
     pub thinking: String,
     pub text: String,
+    pub predicted_tokens: u64,
+    /// Token/s beim Erzeugen und beim Einlesen.
+    pub predicted_per_second: Option<f64>,
+    pub prompt_per_second: Option<f64>,
 }
 
 impl Reply {
@@ -47,6 +51,9 @@ impl Reply {
             given,
             thinking: format!("{}{inner}", sample.thinking).trim().to_owned(),
             text: text.trim().to_owned(),
+            predicted_tokens: sample.predicted_tokens,
+            predicted_per_second: sample.predicted_per_second,
+            prompt_per_second: sample.prompt_per_second,
         }
     }
 }

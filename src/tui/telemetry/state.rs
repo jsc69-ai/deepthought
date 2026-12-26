@@ -133,7 +133,7 @@ impl TuiState {
     }
 
     pub(in crate::tui) fn telemetry_scope(&self) -> TelemetryScope {
-        if self.bench.measuring() {
+        if self.bench.busy() {
             TelemetryScope::HostOnly
         } else if self.telemetry_open() {
             TelemetryScope::Full

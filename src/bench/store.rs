@@ -16,6 +16,8 @@ const BOM: &str = "\u{feff}";
 pub trait StoredRow: Clone {
     const FILE: &'static str;
     const HEADER: &'static [&'static str];
+    /// So viele Spalten am Ende fehlen in älteren Dateien; dort gelten sie als leer.
+    const ADDED: usize = 0;
 
     /// Ob diese Zeile beim Speichern an die Stelle von `old` tritt.
     fn replaces(&self, old: &Self) -> bool;
@@ -105,11 +107,8 @@ impl StoredRow for ResultRow {
     }
 
     fn fields(&self) -> Vec<String> {
-        let number = |value: Option<f64>| {
-            value.map_or_else(String::new, |value| format!("{value:.3}").replace('.', ","))
-        };
-        let mean = |stat: Option<Stat>| number(stat.map(|stat| stat.mean));
-        let deviation = |stat: Option<Stat>| number(stat.map(|stat| stat.deviation));
+        let [generation, generation_deviation] = stat_fields(self.generation);
+        let [prompt, prompt_deviation] = stat_fields(self.prompt);
         vec![
             self.model.clone(),
             self.settings.clone(),
@@ -119,40 +118,23 @@ impl StoredRow for ResultRow {
             self.build.clone(),
             self.runs.to_string(),
             self.max_tokens.to_string(),
-            mean(self.generation),
-            deviation(self.generation),
-            mean(self.prompt),
-            deviation(self.prompt),
-            number(self.first_token),
-            number(self.total),
-            number(self.accepted_percent),
+            generation,
+            generation_deviation,
+            prompt,
+            prompt_deviation,
+            number_field(self.first_token),
+            number_field(self.total),
+            number_field(self.accepted_percent),
             self.vram_mib.map(|mib| mib.to_string()).unwrap_or_default(),
             self.prompt_tokens.to_string(),
             self.predicted_tokens.to_string(),
-            match self.disturbed {
-                Disturbed::No => "nein",
-                Disturbed::Unknown => "nicht geprüft",
-                Disturbed::Yes => "ja",
-            }
-            .to_owned(),
+            self.disturbed.field(),
         ]
     }
 
     fn from_fields(fields: &[String]) -> Option<Self> {
-        let number = |index: usize| -> Option<Option<f64>> {
-            let text = fields[index].trim();
-            if text.is_empty() {
-                return Some(None);
-            }
-            text.replace(',', ".").parse().ok().map(Some)
-        };
+        let number = |index: usize| parse_number(&fields[index]);
         let count = |index: usize| fields[index].trim().parse::<u64>().ok();
-        let stat = |index: usize| -> Option<Option<Stat>> {
-            Some(number(index)?.map(|mean| Stat {
-                mean,
-                deviation: number(index + 1).flatten().unwrap_or(0.0),
-            }))
-        };
         Some(Self {
             model: fields[0].clone(),
             settings: fields[1].clone(),
@@ -162,21 +144,64 @@ impl StoredRow for ResultRow {
             build: fields[5].clone(),
             runs: count(6)?,
             max_tokens: count(7)?,
-            generation: stat(8)?,
-            prompt: stat(10)?,
+            generation: parse_stat(&fields[8], &fields[9])?,
+            prompt: parse_stat(&fields[10], &fields[11])?,
             first_token: number(12)?,
             total: number(13)?,
             accepted_percent: number(14)?,
             vram_mib: number(15)?.map(|mib| mib as u64),
             prompt_tokens: count(16)?,
             predicted_tokens: count(17)?,
-            disturbed: match fields[18].trim() {
-                "nein" => Disturbed::No,
-                "ja" => Disturbed::Yes,
-                _ => Disturbed::Unknown,
-            },
+            disturbed: Disturbed::parse(&fields[18]),
         })
     }
+}
+
+impl Disturbed {
+    pub(super) fn field(self) -> String {
+        match self {
+            Self::No => "nein",
+            Self::Unknown => "nicht geprüft",
+            Self::Yes => "ja",
+        }
+        .to_owned()
+    }
+
+    pub(super) fn parse(field: &str) -> Self {
+        match field.trim() {
+            "nein" => Self::No,
+            "ja" => Self::Yes,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+fn number_field(value: Option<f64>) -> String {
+    value.map_or_else(String::new, |value| format!("{value:.3}").replace('.', ","))
+}
+
+/// Mittelwert und Streuung.
+pub(super) fn stat_fields(stat: Option<Stat>) -> [String; 2] {
+    [
+        number_field(stat.map(|stat| stat.mean)),
+        number_field(stat.map(|stat| stat.deviation)),
+    ]
+}
+
+/// `Some(None)` bei einem leeren Feld, `None` bei einem unlesbaren.
+fn parse_number(field: &str) -> Option<Option<f64>> {
+    let text = field.trim();
+    if text.is_empty() {
+        return Some(None);
+    }
+    text.replace(',', ".").parse().ok().map(Some)
+}
+
+pub(super) fn parse_stat(mean: &str, deviation: &str) -> Option<Option<Stat>> {
+    Some(parse_number(mean)?.map(|mean| Stat {
+        mean,
+        deviation: parse_number(deviation).flatten().unwrap_or(0.0),
+    }))
 }
 
 /// Alle gespeicherten Ergebnisse in Dateireihenfolge; ohne Datei keine.
@@ -260,19 +285,26 @@ fn push_line<S: AsRef<str>>(content: &mut String, fields: &[S]) {
 fn parse<T: StoredRow>(content: &str) -> Result<Vec<T>, String> {
     let file = T::FILE;
     let mut lines = split_fields(content.strip_prefix(BOM).unwrap_or(content)).into_iter();
-    match lines.next() {
+    let columns = match lines.next() {
         None => return Ok(Vec::new()),
-        Some(header) if header == T::HEADER => {}
+        Some(header)
+            if header == T::HEADER || header == T::HEADER[..T::HEADER.len() - T::ADDED] =>
+        {
+            header.len()
+        }
         Some(_) => {
             return Err(format!(
                 "{file} hat andere Spalten als erwartet; bitte umbenennen, es wird nichts überschrieben."
             ));
         }
-    }
+    };
     lines
         .enumerate()
-        .map(|(index, fields)| {
-            let row = (fields.len() == T::HEADER.len()).then(|| T::from_fields(&fields));
+        .map(|(index, mut fields)| {
+            let row = (fields.len() == columns).then(|| {
+                fields.resize(T::HEADER.len(), String::new());
+                T::from_fields(&fields)
+            });
             row.flatten().ok_or_else(|| {
                 format!(
                     "{file}: Eintrag {} ist nicht lesbar; es wird nichts überschrieben.",

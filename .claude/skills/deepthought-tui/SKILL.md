@@ -69,7 +69,7 @@ Taste/Maus → `TuiState` ändert Zustand und liefert `UiAction` → `event_loop
 - Modellwechsel und Entladen laufen nur über `Manager` mit `SwitchLock`, nach Bestätigungsdialog. Löschen hält dieselbe Sperre (`spawn_delete`). Solange `input_blocked` gilt (`active_operation` oder `deleting`), werden Eingaben ignoriert.
 
 - Messwerte laufen in Hauptfenster und Telemetrie-Ansicht (`telemetry_visible`); `/slots` im Hauptfenster nur während laufender Anfragen, weil es schlafende Modelle weckt. `/metrics` zählt erzeugte Token erst am Ende einer Antwort; laufender Durchsatz kommt aus den Slots.
-- Ein laufender Benchmark (`bench.busy()`) sperrt Modellwechsel, Löschen und Neueinlesen (`blocked_by_bench`); er hält die Wechselsperre. Während einer Zeitmessung (`bench.measuring()`) keine Anfrage an den Router senden (`TelemetryScope::HostOnly`).
+- Ein laufender Benchmark (`bench.busy()`) sperrt Modellwechsel, Löschen und Neueinlesen (`blocked_by_bench`); er hält die Wechselsperre. Solange er läuft, auch bei der Richtigkeitsprüfung, keine Anfrage an den Router senden (`TelemetryScope::HostOnly`).
 - Nach jeder Änderung an `models.ini` `request_reload` aufrufen; den Rest erledigen Ereignisschleife und `apply_reload_result`. Worker geben die Sperre frei, bevor sie ihr Ergebnis senden, sonst scheitert der Folgevorgang.
 
 ## Tabs (`tabs.rs`)

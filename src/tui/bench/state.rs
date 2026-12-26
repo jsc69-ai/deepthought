@@ -186,15 +186,9 @@ impl BenchState {
     }
 
     /// Ein Benchmark läuft: kein Modellwechsel, kein Neueinlesen, Beenden nur mit Rückfrage.
+    /// Anfragen an den Router unterbleiben, weil sie die Messwerte verfälschen könnten.
     pub(in crate::tui) fn busy(&self) -> bool {
         self.run.is_some()
-    }
-
-    /// Eine Zeitmessung läuft; Anfragen an den Router könnten sie verfälschen.
-    pub(in crate::tui) fn measuring(&self) -> bool {
-        self.run
-            .as_ref()
-            .is_some_and(|run| run.plan.kind == BenchKind::Speed)
     }
 
     pub(in crate::tui) fn dialog_open(&self) -> bool {
