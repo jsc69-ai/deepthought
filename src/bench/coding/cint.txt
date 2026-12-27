@@ -1,0 +1,23 @@
+What does this C program print? Assume a 32-bit int, two's complement, and arithmetic right shift of negative signed values (as with GCC on x86-64).
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+
+int main(void) {
+    uint8_t a = 200;
+    int8_t b = -77;
+    uint16_t c = 0xBEEF;
+    for (int i = 0; i < 4; i++) {
+        a = a * 3 + (b >> 1);
+        b = (int8_t)(b ^ a) - i;
+        c = (uint16_t)(c << 3 | c >> 13) + a;
+        if (b < 0)
+            c ^= (uint8_t)b;
+        else
+            a = ~a >> 2;
+    }
+    printf("%d, %d, %d\n", a, b, c);
+    return 0;
+}
+```

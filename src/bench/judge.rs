@@ -2,7 +2,8 @@
 
 use serde_json::Value;
 
-use super::{Sample, Solution};
+use super::cut::mentions_solution;
+use super::{CutCause, Sample, Solution};
 
 const MARKER: &str = "ANSWER:";
 
@@ -18,6 +19,10 @@ pub enum Verdict {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reply {
     pub verdict: Verdict,
+    /// Nur bei [`Verdict::Cut`].
+    pub cut_cause: Option<CutCause>,
+    /// Abgeschnitten, obwohl die Lösung schon dastand.
+    pub solution_seen: bool,
     /// Was aus der Schlusszeile gelesen wurde.
     pub given: Option<String>,
     pub thinking: String,
@@ -29,7 +34,12 @@ pub struct Reply {
 }
 
 impl Reply {
-    pub(super) fn judge(solution: &Solution, sample: &Sample) -> Self {
+    pub(super) fn judge(
+        solution: &Solution,
+        question: &str,
+        sample: &Sample,
+        max_tokens: u32,
+    ) -> Self {
         // Manche Vorlagen lassen die Überlegungen im Antworttext stehen.
         let (inner, text) = match sample.answer.rsplit_once("</think>") {
             Some((inner, text)) => (inner.trim_start().trim_start_matches("<think>"), text),
@@ -48,6 +58,8 @@ impl Reply {
         };
         Self {
             verdict,
+            cut_cause: sample.cut.then(|| CutCause::of(sample, max_tokens)),
+            solution_seen: sample.cut && mentions_solution(solution, question, sample),
             given,
             thinking: format!("{}{inner}", sample.thinking).trim().to_owned(),
             text: text.trim().to_owned(),
@@ -77,7 +89,9 @@ fn final_answer(reply: &str) -> Option<&str> {
 
 fn same_answer(expected: &str, given: &str) -> bool {
     let (expected, given) = (bare(expected).to_lowercase(), bare(given).to_lowercase());
-    if expected == given {
+    // In Listen sind Leerzeichen um die Kommas beliebig: „14,20“ wie „14, 20“.
+    let parts = |text: &str| text.split(',').map(str::trim).collect::<Vec<_>>().join(",");
+    if parts(&expected) == parts(&given) {
         return true;
     }
     let is_number = expected

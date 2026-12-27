@@ -4,6 +4,7 @@
 //! Antworttexte bleiben im Speicher; gespeichert werden sie nie.
 
 mod check;
+mod cut;
 mod judge;
 mod model;
 mod prompts;
@@ -16,6 +17,7 @@ mod tasks;
 mod tests;
 
 pub use self::check::*;
+pub use self::cut::*;
 pub use self::judge::*;
 pub use self::model::*;
 pub use self::prompts::*;

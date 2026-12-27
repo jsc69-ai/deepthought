@@ -1,0 +1,46 @@
+What does this Rust program (edition 2021) print?
+
+```rust
+struct D(&'static str);
+
+impl Drop for D {
+    fn drop(&mut self) {
+        print!("{}", self.0);
+    }
+}
+
+struct Pair {
+    second: D,
+    first: D,
+}
+
+fn pass(d: D) -> D {
+    let _guard = D("a");
+    d
+}
+
+fn make(name: &'static str) -> Option<D> {
+    let _ = D("b");
+    let _kept = D("c");
+    Some(D(name))
+}
+
+fn main() {
+    let _x = D("e");
+    let mut y = D("f");
+    let _x = pass(D("g"));
+    y = D("h");
+    let pair = Pair { first: D("i"), second: D("j") };
+    let Pair { first, .. } = pair;
+    let list = vec![D("k"), D("l"), D("m")];
+    match make("n") {
+        Some(_) => print!("1"),
+        None => print!("2"),
+    }
+    std::mem::forget(first);
+    print!("3");
+    let _last = list.into_iter().nth(1);
+    print!("4");
+    drop(y);
+}
+```

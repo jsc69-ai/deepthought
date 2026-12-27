@@ -1,0 +1,27 @@
+What does the final SELECT of this SQL script (SQLite) return?
+
+```sql
+CREATE TABLE person (id INTEGER, name TEXT, boss INTEGER, city TEXT);
+CREATE TABLE job (person INTEGER, hours INTEGER, kind TEXT);
+INSERT INTO person VALUES
+  (1, 'Ada', NULL, 'Kiel'), (2, 'Bo', 1, 'Bonn'), (3, 'Cy', 1, NULL),
+  (4, 'Di', 2, 'Kiel'), (5, 'Ed', 2, 'Bonn'), (6, 'Flo', 3, NULL),
+  (7, 'Gus', 9, 'Kiel');
+INSERT INTO job VALUES
+  (1, 5, 'x'), (1, NULL, 'y'), (2, 4, 'x'), (2, 4, 'x'), (3, NULL, 'x'),
+  (4, 7, NULL), (5, 3, 'y'), (5, 6, 'x'), (NULL, 8, 'x'), (6, 2, 'z');
+
+WITH load AS (
+  SELECT p.id, p.boss, p.city, COUNT(j.hours) AS n,
+         SUM(DISTINCT j.hours) AS s
+  FROM person p
+  LEFT JOIN job j ON j.person = p.id AND j.kind <> 'y'
+  GROUP BY p.id
+)
+SELECT SUM(a.n * 100 + COALESCE(a.s, 10) + COALESCE(b.s, 1000))
+FROM load a
+LEFT JOIN load b ON b.id = a.boss
+WHERE a.id NOT IN (SELECT boss FROM person WHERE city = 'Bonn')
+  AND (a.city <> 'Bonn' OR a.city IS NULL)
+  AND NOT (b.city = 'Kiel' AND a.n > 0);
+```

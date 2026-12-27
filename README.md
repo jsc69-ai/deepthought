@@ -12,8 +12,10 @@ MTP, das Löschen von Modellen, das automatische Neueinlesen der Modellliste
 sowie der Simulationsmodus. Seit dem 24.12.2026 zeigt das Hauptfenster laufende
 Messwerte, und Parameter lassen sich hinzufügen, verschieben und entfernen. Neu
 ist der Benchmark (`b`) mit Geschwindigkeitsmessung und Richtigkeitsprüfung
-(`m`). Alles ist automatisiert geprüft und vom Nutzer freigegeben; der Benchmark
-ist auf DeepThought (Build 13723) und mit MTP noch nicht geprüft.
+(`m`). Alles ist automatisiert geprüft und vom Nutzer freigegeben; ausgenommen
+sind die schweren Aufgaben der Richtigkeitsprüfung und die Angabe, warum eine
+Antwort abgeschnitten wurde (27.12.2026). Benchmark und Richtigkeitsprüfung
+liefen auf DeepThought mit Build 13723, der Benchmark auch mit MTP (Build 12977).
 
 Am echten Router geprüft sind `deepthought status`,
 `deepthought switch <MODELL>`, das bestätigte Entladen mit `deepthought unload <MODELL>`, die interaktive SSH-TUI `deepthought tui`
@@ -600,8 +602,11 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
     Rückfrage nennt Zahl und Filter; bestätigt wird mit `y` oder Klick.
     Gelöscht wird endgültig aus der CSV-Datei, während eines Laufs gar nicht.
     Für alles gibt es Schaltflächen unter der Tabelle.
-  - **Richtigkeitsprüfung (`m` oder `[ Modus ]`):** 15 Aufgaben mit eindeutiger
-    Lösung (drei aus MT-Bench, zwölf eigene, auf Englisch). Das Modell soll mit
+  - **Richtigkeitsprüfung (`m` oder `[ Modus ]`):** 29 Aufgaben mit eindeutiger
+    Lösung, auf Englisch: 15 leichte (drei aus MT-Bench, zwölf eigene) und 14
+    schwere, davon zwölf zum Programmieren (Ausgabe vorhersagen, Fehler und
+    Race Condition untersuchen; Python, JavaScript, Rust, C, SQL) und zwei aus
+    BIG-Bench Extra Hard. Code des Modells wird nie ausgeführt. Das Modell soll mit
     der Zeile `ANSWER: <Lösung>` enden; DeepThought vergleicht sie mit der
     Lösung, Formatierung und Einheiten hinter Zahlen stören nicht. Fehlt die
     Zeile, zählt die Antwort als falsch. „Daten auslesen“ wird stattdessen als
@@ -611,7 +616,9 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
       Streuung in der Ergebnistabelle. `!` heißt wie beim Benchmark, dass andere
       Anfragen mitliefen. Einen Warmlauf gibt es nicht, und die Antworten sind
       verschieden lang; zum genauen Vergleich dient der Benchmark.
-    - Standard ist ein Lauf mit höchstens 2048 Token je Antwort. Jeder weitere
+    - Standard ist ein Lauf mit höchstens 8192 Token je Antwort. Die schweren
+      Aufgaben brauchen oft mehrere tausend Token; eine Prüfung mit allen
+      Aufgaben kann deshalb eine Stunde und länger dauern. Jeder weitere
       Lauf hat einen anderen Startwert. Wer die Höchstlänge erreicht, zählt als
       abgeschnitten („gekürzt“), nicht als falsch; bei Modellen mit langen
       Überlegungen die Länge mit `→` erhöhen.
@@ -623,6 +630,13 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
       Spalten bleiben lesbar und werden beim nächsten Speichern ergänzt. Gleiches Modell, gleiche Einstellungen und
       gleicher Kommentar ersetzen die alte Zeile, auch wenn andere Aufgaben
       gewählt waren. Eine abgebrochene Prüfung wird nicht gespeichert.
+    - Bei einer abgeschnittenen Antwort steht der Grund in der Liste (bei einem
+      Lauf) und ausführlich bei der Ausgabe: `Loop`, wenn am Ende immer wieder
+      derselbe Text steht (mehr Länge hilft dann nicht), `Limit`, wenn der
+      Server vor der eingestellten Länge aufhörte (`ctx-size` voll oder
+      `n-predict` kleiner), sonst „gekürzt“. Kreist ein Modell mit wechselnden
+      Worten, erkennt DeepThought das nicht. Kommt die Lösung im Text schon vor,
+      wird das bei der Ausgabe als Hinweis genannt.
     - Die Aufgabenliste zeigt je Aufgabe „richtig“, „falsch“ oder „gekürzt“.
       Rechts steht nach jeder fertigen Antwort die Ausgabe des Modells, auch
       schon während der Prüfung: Bewertung, `Lösung` (das richtige Ergebnis),
@@ -631,10 +645,13 @@ Prüfung erfolgt vor der API-Key-Auflösung und vor jeder HTTP-Anfrage.
       `←`/`→` im rechten Feld zwischen den Läufen. Die Ausgaben bleiben nur im
       Speicher, bis eine neue Prüfung beginnt oder das Programm endet.
     - Das Ergebnis zeigt, ob eine Quantisierung oder Einstellung ein Modell
-      merklich verschlechtert; eine Rangliste von Modellen ergeben 15 Aufgaben
-      nicht.
+      merklich verschlechtert; eine Rangliste von Modellen ergeben 29 Aufgaben
+      nicht. Ergebnisse mit anderer Aufgabenzahl oder Antwortlänge sind nicht
+      vergleichbar; beides steht in der Tabelle und in `richtigkeit.csv`.
   - Alles liegt neben dem Programm, bei `cargo run` also in `target/debug` (von
-    `cargo clean` gelöscht), oder im Ordner aus `benchmark_dir`.
+    `cargo clean` gelöscht), oder im Ordner aus `benchmark_dir`. Liegt dieser im
+    Projektordner, bleiben `testprompts/` und alle `*.csv` durch `.gitignore`
+    außerhalb von Git. Vorhandene Dateien zieht DeepThought nicht um.
 
 - **HuggingFace-Download (`d`/`D`):** Öffnet eine eigene Ansicht nur in der
   TUI; es gibt bewusst keinen CLI-Downloadbefehl. `Esc` führt aus der
@@ -764,7 +781,7 @@ Geprüft in `tools/server/server-models.*`, `server.cpp` und `server-http.cpp`:
 | `src/params/` | Mögliche Parameter mit Erklärung: `llama` (liest `llama-server --help`), `opencode` (Felder nach dem Schema von OpenCode) |
 | `src/opencode.rs` | JSONC-Lesen/-Bearbeiten über den CST (`jsonc-parser`), JSON-Pointer, Typinterpretation und Maskierung sensibler Felder |
 | `src/cli/` | `args` (clap-Argumente), `runner` (Einstieg, Befehlsverteilung), `commands` (Router-Befehle und TUI-Start), `simulation` (Einstieg für `--simulation`), `files` (`models`/`opencode`), `report` (Ausgaben, Statusformatierung), `apikey` (API-Key-Quellen) und Exitcodes |
-| `src/bench/` | Benchmark: `prompts` (Standardtests, `testprompts/`), `stream` (Antwortstrom), `run` (Zeitmessung, Mittelwerte), `check` (Richtigkeitsprüfung), `tasks` (Aufgaben mit Lösung), `judge` (Vergleich der Antworten), `store` (CSV-Dateien), `model` (Typen, `BenchBackend`); `mt_bench/` enthält Fragen aus MT-Bench unter Apache-2.0 |
+| `src/bench/` | Benchmark: `prompts` (Standardtests, `testprompts/`), `stream` (Antwortstrom), `run` (Zeitmessung, Mittelwerte), `check` (Richtigkeitsprüfung), `tasks` (Aufgaben mit Lösung), `judge` (Vergleich der Antworten), `cut` (warum eine Antwort abgeschnitten wurde), `store` (CSV-Dateien), `model` (Typen, `BenchBackend`); `mt_bench/` enthält Fragen aus MT-Bench unter Apache-2.0, `bbeh/` Aufgaben aus BIG-Bench Extra Hard unter CC BY 4.0, `coding/` die eigenen schweren Programmieraufgaben |
 | `src/simulation/` | Simulationsmodus: `mode` (`RunMode`), `router` (simulierter Router), `sandbox` (Beispieldateien), `models` (gemeinsame Modelldaten) |
 | `src/lock.rs` | Gemeinsame, nicht blockierende Wechselsperre für CLI und TUI |
 | `src/tui/` | `ratatui`-Oberfläche, nach Funktionen gegliedert: `main_view/` (Modellliste, Aktionen, Modellwechsel, Maus und Scrollbalken), `config/` (Parameter anzeigen, hinzufügen, bearbeiten und entfernen), `delete/`, `download/`, `bench/`, `telemetry/`, `simulation/` (alle Abweichungen mit `--simulation`); gemeinsam `screen` (Trait `Screen`, Verteilung von Tasten, Maus und Zeichnen), `state`, `types`, `events`, `event_loop`, `layout`, `widgets`, `theme`, `worker`, `terminal` |

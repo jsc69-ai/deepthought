@@ -3,5 +3,4 @@
 /config.local.toml
 /deepthought.toml
 /testprompts/
-/benchmarks.csv
-/richtigkeit.csv
+*.csv

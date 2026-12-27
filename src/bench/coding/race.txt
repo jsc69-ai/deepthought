@@ -1,0 +1,9 @@
+Two threads share an integer variable x that starts at 1. Every read of x and every write of x is atomic on its own, but a whole statement is not: it first reads x into a private register, then calculates, then writes the result to x. Each thread runs its own statements in order. All reads and writes of the threads can interleave in any way.
+
+```
+Thread 1:        Thread 2:
+x = x + 1        x = x * 2
+x = x * 3        x = x + 5
+```
+
+How many different values can x have after both threads have finished?

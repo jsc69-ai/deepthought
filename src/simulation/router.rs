@@ -166,6 +166,7 @@ impl BenchBackend for SimulatedRouter {
             .into_iter()
             .find(|task| request.prompt.starts_with(&task.text));
         let answer = match task.and_then(|task| task.solution) {
+            Some(_) if variant == 1 => "Ich prüfe das noch einmal. ".repeat(20),
             Some(solution) if variant != 0 => solution.example(),
             _ => "Simulierte Antwort".to_owned(),
         };

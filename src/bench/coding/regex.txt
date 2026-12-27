@@ -1,0 +1,10 @@
+What does this Python program print?
+
+```python
+import re
+
+text = "aab=ab;abab=abab;ba=b;xaax=aa;bb=bb"
+found = re.findall(r"(?<![a-z])((?:ab?|b)+?)(\w*)=\1(?=;|$)", text)
+fixed = re.sub(r"(\w)(\w)(?=\2)", r"\2\1", "aabbabbbab")
+print(len(found), fixed, sep=", ")
+```

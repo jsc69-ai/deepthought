@@ -7,7 +7,7 @@ use crate::bench::{
 
 const SPEED_TOKENS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
 /// Modelle mit Überlegungen brauchen Platz bis zur Lösung.
-const CHECK_TOKENS: [u32; 5] = [512, 1024, 2048, 4096, 8192];
+const CHECK_TOKENS: [u32; 6] = [512, 1024, 2048, 4096, 8192, 16384];
 pub(super) const MAX_RUNS: u32 = 20;
 
 pub(super) struct BenchTest {
@@ -164,7 +164,7 @@ impl BenchState {
             dir: None,
             kind: BenchKind::Speed,
             speed: TestList::new(standard_prompts(), 3, 256, &SPEED_TOKENS),
-            check: TestList::new(check_prompts(), 1, 2048, &CHECK_TOKENS),
+            check: TestList::new(check_prompts(), 1, 8192, &CHECK_TOKENS),
             focus: BenchFocus::Tests,
             results: Vec::new(),
             results_table: TableState::new(),

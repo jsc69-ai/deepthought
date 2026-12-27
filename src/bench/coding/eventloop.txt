@@ -1,0 +1,38 @@
+What does this JavaScript program print when it is run with Node.js?
+
+```javascript
+const out = [];
+const log = (x) => out.push(x);
+
+async function inner() {
+  log("A");
+  await null;
+  log("B");
+  return Promise.resolve("C");
+}
+
+async function outer() {
+  log("D");
+  const value = await inner();
+  log(value);
+}
+
+setTimeout(() => {
+  log("H");
+  queueMicrotask(() => log("I"));
+}, 0);
+setTimeout(() => log("J"), 0);
+
+outer().then(() => log("K"));
+
+Promise.resolve()
+  .then(() => log("N"))
+  .then(() => log("O"))
+  .then(() => log("P"))
+  .then(() => log("Q"));
+
+queueMicrotask(() => log("U"));
+log("V");
+
+setTimeout(() => console.log(out.join("")), 50);
+```

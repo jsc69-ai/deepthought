@@ -1,0 +1,38 @@
+A small stack machine has an operand stack and variables that start at 0. Its instructions are:
+PUSH n: push n. LOAD v / STORE v: push variable v / pop into variable v.
+DUP: duplicate the top. SWAP: swap the two top values. OVER: push a copy of the second value from the top.
+ADD, SUB, MUL, MOD: pop b, then pop a, and push a+b, a-b, a*b, a mod b.
+JZ k: pop a value and jump to line k if it is 0. JMP k: jump to line k. PRINT: pop a value and print it. HALT: stop.
+
+```
+ 0: PUSH 84
+ 1: PUSH 60
+ 2: DUP
+ 3: JZ 14
+ 4: LOAD n
+ 5: PUSH 1
+ 6: ADD
+ 7: STORE n
+ 8: SWAP
+ 9: OVER
+10: MOD
+11: LOAD s
+12: OVER
+13: JMP 20
+14: ADD
+15: LOAD s
+16: MUL
+17: LOAD n
+18: SUB
+19: JMP 24
+20: LOAD n
+21: MUL
+22: ADD
+23: JMP 26
+24: PRINT
+25: HALT
+26: STORE s
+27: JMP 2
+```
+
+Which number does this program print?

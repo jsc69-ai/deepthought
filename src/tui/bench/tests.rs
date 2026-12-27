@@ -1,6 +1,7 @@
 use super::*;
 use crate::bench::{
-    PROMPT_DIR, Reply, Stat, StoredRow, Tally, Verdict, delete_results, load_results, save_results,
+    CutCause, PROMPT_DIR, Reply, Stat, StoredRow, Tally, Verdict, delete_results, load_results,
+    save_results,
 };
 use crate::simulation::SimulatedRouter;
 use crate::tui::tests::{click_in, entry, key, mouse, render, snapshot_ab, state_with};
@@ -310,12 +311,15 @@ fn simulated_check_judges_answers_and_keeps_its_own_file() {
     press(&mut state, KeyCode::Char('m'));
     for (width, height) in [(60, 22), (80, 24), (130, 34)] {
         let text = render(&mut state, width, height);
-        assert!(text.contains("Aufgaben (16 von 16)"), "{text}");
+        assert!(text.contains("Aufgaben (30 von 30)"), "{text}");
         assert!(text.contains("Richtigkeit"), "{text}");
         assert!(text.contains("Lösung: 280"), "{text}");
         assert!(text.contains("[ Modus ]"), "{text}");
         assert!(text.contains("Esc: zurück"), "{text}");
     }
+    press(&mut state, KeyCode::Right);
+    let text = render(&mut state, 60, 22);
+    assert!(text.contains("[-] 16384 [+]"), "{text}");
     // Drei Aufgaben genügen.
     press(&mut state, KeyCode::Char('a'));
     for index in 0..3 {
@@ -407,6 +411,8 @@ fn aborted_check_reports_the_count_and_saves_nothing() {
 fn reply(verdict: Verdict, given: &str, text: &str) -> Reply {
     Reply {
         verdict,
+        cut_cause: None,
+        solution_seen: false,
         given: Some(given.to_owned()),
         thinking: "Erst rechnen".to_owned(),
         text: text.to_owned(),
@@ -779,4 +785,42 @@ fn deleting_waits_for_the_run_and_respects_foreign_changes() {
     fs::write(&file, "fremd;anders\r\n").unwrap();
     assert!(delete_results(directory.path(), &[row("B", "")]).is_err());
     assert_eq!(fs::read_to_string(&file).unwrap(), "fremd;anders\r\n");
+}
+
+#[test]
+fn cut_replies_name_their_cause() {
+    let directory = TempDir::new().unwrap();
+    for (cause, word, explanation) in [
+        (CutCause::Loop, "~ Loop", "Schleife"),
+        (CutCause::ServerLimit, "~ Limit", "ctx-size"),
+        (CutCause::Length, "~ gekürzt", "Höchstlänge erreicht"),
+    ] {
+        let mut state = open(&directory);
+        press(&mut state, KeyCode::Char('m'));
+        press(&mut state, KeyCode::Char('p'));
+        start(&mut state);
+        let reply = Reply {
+            cut_cause: Some(cause),
+            solution_seen: true,
+            ..reply(Verdict::Cut, "", "noch einmal prüfen")
+        };
+        let tally = crate::bench::Tally {
+            cut: 1,
+            ..Default::default()
+        };
+        for event in [
+            BenchEvent::Replied { test: 0, reply },
+            BenchEvent::TestDone {
+                test: 0,
+                result: Ok(TestResult::Check(tally)),
+            },
+        ] {
+            state.handle_worker_event(WorkerEvent::BenchProgress(event));
+        }
+        assert!(render(&mut state, 60, 22).contains(word), "{word}");
+        let text = render(&mut state, 130, 34);
+        for part in [word, explanation, "Die Lösung kommt im Text schon vor."] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+    }
 }

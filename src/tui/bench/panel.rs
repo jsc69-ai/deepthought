@@ -1,7 +1,7 @@
 //! Rechtes Feld: Prompt oder Ausgabe des Modells, blätterbar.
 
 use super::*;
-use crate::bench::{Reply, Solution, Stat, Tally, Verdict};
+use crate::bench::{CutCause, Reply, Solution, Stat, Tally, Verdict};
 
 /// Wovon der umgebrochene Text stammt.
 #[derive(PartialEq, Eq)]
@@ -78,6 +78,14 @@ impl BenchState {
         Some(tally)
     }
 
+    /// Warum die einzige Antwort einer Aufgabe abgeschnitten wurde.
+    pub(super) fn cut_cause(&self, test: &str) -> Option<CutCause> {
+        match self.replies.iter().find(|(name, _)| name == test) {
+            Some((_, replies)) if replies.len() == 1 => replies[0].cut_cause,
+            _ => None,
+        }
+    }
+
     /// Mittlere Token/s beim Erzeugen in der letzten Prüfung.
     pub(super) fn reply_rate(&self, test: &str) -> Option<f64> {
         let (_, replies) = self.replies.iter().find(|(name, _)| name == test)?;
@@ -142,7 +150,21 @@ impl BenchState {
             match reply.verdict {
                 Verdict::Correct => add("✓ richtig", theme::success()),
                 Verdict::Wrong => add("✗ falsch", theme::error_bold()),
-                Verdict::Cut => add("~ gekürzt: Höchstlänge erreicht", theme::warning_bold()),
+                Verdict::Cut => {
+                    let cause = match reply.cut_cause {
+                        Some(CutCause::Loop) => {
+                            "Schleife, am Ende steht immer wieder derselbe Text"
+                        }
+                        Some(CutCause::ServerLimit) => {
+                            "vor der eingestellten Länge beendet, Kontext (ctx-size) voll oder n-predict zu klein"
+                        }
+                        Some(CutCause::Length) | None => "Höchstlänge erreicht",
+                    };
+                    add(&format!("~ gekürzt: {cause}"), theme::warning_bold());
+                    if reply.solution_seen {
+                        add("Die Lösung kommt im Text schon vor.", theme::warning());
+                    }
+                }
             }
             if let Some(expected) = expected {
                 add(

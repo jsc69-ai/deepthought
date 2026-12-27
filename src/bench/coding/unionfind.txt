@@ -1,0 +1,30 @@
+What does this Python program print?
+
+```python
+parent = list(range(8))
+size = [1] * 8
+
+def find(x):
+    while parent[x] != x:
+        parent[x] = parent[parent[x]]
+        x = parent[x]
+    return x
+
+def union(a, b):
+    a, b = find(a), find(b)
+    if a == b:
+        return False
+    if size[a] < size[b]:
+        a, b = b, a
+    parent[b] = a
+    size[a] += size[b]
+    return True
+
+skipped = 0
+x, y = 3, 6
+for _ in range(9):
+    if not union(x, y):
+        skipped += 1
+    x, y = (x * 5 + y) % 8, (y * 7 + 1) % 8
+print(skipped, *parent, sep=", ")
+```

@@ -66,6 +66,66 @@ for index, value in enumerate(values):
 print(total)
 ```";
 
+/// Schwere Programmieraufgaben: Name, Text und Ausgabe des Programms. Die
+/// Lösungen stammen aus dem Ausführen, nicht aus dem Kopf; nach jeder Änderung
+/// am Text neu bestimmen (siehe `coding/README.md`).
+const CODING: [(&str, &str, &str); 12] = [
+    (
+        "Event-Loop (JS)",
+        include_str!("coding/eventloop.txt"),
+        "DAVBNUOPCQKHIJ",
+    ),
+    (
+        "Drop (Rust)",
+        include_str!("coding/drop.txt"),
+        "afbc1n3km4hljge",
+    ),
+    (
+        "Überlauf (C)",
+        include_str!("coding/cint.txt"),
+        "229, 88, 25416",
+    ),
+    ("NULL (SQL)", include_str!("coding/sql.txt"), "1039"),
+    (
+        "Fallen (Python)",
+        include_str!("coding/python.txt"),
+        "16, 36, 9, 20, 0",
+    ),
+    (
+        "Regex (Python)",
+        include_str!("coding/regex.txt"),
+        "3, ababbabbab",
+    ),
+    ("Race Condition", include_str!("coding/race.txt"), "11"),
+    ("Fehlersuche", include_str!("coding/binsearch.txt"), "16"),
+    ("Bytecode", include_str!("coding/bytecode.txt"), "573"),
+    ("Rekursion", include_str!("coding/rekursion.txt"), "21, 19"),
+    (
+        "LRU-Cache",
+        include_str!("coding/lru.txt"),
+        "7, 21, 4, 1, 0",
+    ),
+    (
+        "Union-Find",
+        include_str!("coding/unionfind.txt"),
+        "4, 0, 1, 3, 3, 3, 3, 3, 3",
+    ),
+];
+
+/// Schwere allgemeine Aufgaben aus BIG-Bench Extra Hard.
+const BBEH: [(&str, &str, &str); 2] = [
+    (
+        "Neue Operatoren",
+        include_str!("bbeh/multistep_arithmetic.txt"),
+        "-1082",
+    ),
+    (
+        "Lügner",
+        include_str!("bbeh/web_of_lies.txt"),
+        "yes, unknown, no",
+    ),
+];
+
 pub fn check_prompts() -> Vec<BenchPrompt> {
     let task = |name: &str, source: &str, text: &str, solution: Solution| BenchPrompt {
         name: name.to_owned(),
@@ -153,5 +213,15 @@ pub fn check_prompts() -> Vec<BenchPrompt> {
         own.into_iter()
             .map(|(name, text, solution)| task(name, "DeepThought", text, answer(solution))),
     );
+    for (source, tasks) in [
+        ("DeepThought, schwer", &CODING[..]),
+        ("BBEH, schwer", &BBEH),
+    ] {
+        prompts.extend(
+            tasks
+                .iter()
+                .map(|(name, text, solution)| task(name, source, text, answer(solution))),
+        );
+    }
     prompts
 }

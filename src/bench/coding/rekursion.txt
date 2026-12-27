@@ -1,0 +1,20 @@
+What does this Python program print?
+
+```python
+from functools import lru_cache
+
+calls = 0
+
+@lru_cache(maxsize=None)
+def f(n, up):
+    global calls
+    calls += 1
+    if n <= 1:
+        return n + 1
+    if up:
+        return f(n - 2, False) + f(n // 2, True)
+    return f(n - 1, True) - f(n // 3, False)
+
+result = f(16, True)
+print(calls, result, sep=", ")
+```

@@ -1,7 +1,7 @@
 //! Benchmark-Ansicht zeichnen.
 
 use super::*;
-use crate::bench::{Stat, Tally};
+use crate::bench::{CutCause, Stat, Tally};
 
 const HINTS: &str = "Leertaste: an/aus   a: alle   +/-: Durchläufe   ←/→: Länge   Enter: Start   m: Modus   Tab: Bereich   r: neu lesen   Esc: zurück";
 /// Der längste Hinweis; er bestimmt die Höhe der Fußzeile.
@@ -103,7 +103,7 @@ pub(super) fn option_buttons(area: Rect, running: bool) -> Vec<PlacedButton> {
     [
         (BenchButton::FewerRuns, "[-]", 7),
         (BenchButton::MoreRuns, "[+]", 14),
-        (BenchButton::Shorter, "[-]", 26),
+        (BenchButton::Shorter, "[-]", 25),
         (BenchButton::Longer, "[+]", 35),
         (BenchButton::Start, "[ Start ]", 40),
         (BenchButton::Kind, "[ Modus ]", 50),
@@ -217,7 +217,7 @@ fn draw_options(frame: &mut Frame, area: Rect, state: &TuiState) {
         frame.render_widget(percent, Rect::new(bar.right(), area.y, 7, 1));
     } else {
         let text = format!(
-            " Läufe     {:>2}       Länge     {:>4}",
+            " Läufe     {:>2}      Länge     {:>5}",
             state.bench.list().runs,
             state.bench.list().max_tokens
         );
@@ -278,11 +278,16 @@ fn draw_tests(frame: &mut Frame, area: Rect, bench: &mut BenchState) {
     draw_table_scrollbar(frame, area, total, state.offset());
 }
 
-fn tally_cell(tally: Tally) -> Cell<'static> {
+fn tally_cell(tally: Tally, cause: Option<CutCause>) -> Cell<'static> {
     let (sign, word, style) = if tally.wrong > 0 {
         ("✗", "falsch", theme::error())
     } else if tally.cut > 0 {
-        ("~", "gekürzt", theme::warning())
+        let word = match cause {
+            Some(CutCause::Loop) => "Loop",
+            Some(CutCause::ServerLimit) => "Limit",
+            Some(CutCause::Length) | None => "gekürzt",
+        };
+        ("~", word, theme::warning())
     } else {
         ("✓", "richtig", theme::success())
     };
@@ -299,16 +304,16 @@ fn test_status(bench: &BenchState, name: &str) -> Cell<'static> {
         // Zum Nachlesen der Ausgaben bleiben die Bewertungen stehen.
         return match bench.kind {
             BenchKind::Speed => Cell::default(),
-            BenchKind::Check => bench
-                .reply_tally(name)
-                .map_or_else(Cell::default, tally_cell),
+            BenchKind::Check => bench.reply_tally(name).map_or_else(Cell::default, |tally| {
+                tally_cell(tally, bench.cut_cause(name))
+            }),
         };
     };
     let Some(index) = run.plan.prompts.iter().position(|test| test.name == name) else {
         return Cell::default();
     };
     match (&run.results[index], run.current) {
-        (Some(Ok(TestResult::Check(tally))), _) => tally_cell(*tally),
+        (Some(Ok(TestResult::Check(tally))), _) => tally_cell(*tally, bench.cut_cause(name)),
         (Some(Ok(TestResult::Speed(row))), _) => {
             let rate = row.generation.map(|stat| stat.mean);
             Cell::from(format!("✓ {}", decimal(rate, 1))).style(theme::success())

@@ -206,7 +206,7 @@ pub fn run_check<B: BenchBackend + TelemetryBackend + ?Sized>(
                 Ok(Some((sample, busy))) => {
                     disturbed = disturbed.max(busy);
                     samples.push((sample.predicted_per_second, sample.prompt_per_second));
-                    let reply = Reply::judge(solution, &sample);
+                    let reply = Reply::judge(solution, &prompt.text, &sample, plan.max_tokens);
                     tally.count(reply.verdict);
                     progress(BenchEvent::Replied { test, reply });
                     row.build = sample.build;

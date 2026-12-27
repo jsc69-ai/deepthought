@@ -577,7 +577,10 @@ Der Nutzer hat den Stand am 24.12.2026 getestet und freigegeben.
   130×34 Zeichen angesehen.
 - Kurze Läufe auf dem lokalen Rechner mit llama.cpp Build 13171: Messen,
   Speichern und Abbrechen. Überschreiben bei gleichem Key ist nur automatisiert
-  geprüft. Auf DeepThought (Build 12977) und mit MTP noch nicht geprüft.
+  geprüft.
+- Auf DeepThought vom Nutzer ausgeführt: am 26.12.2026 mit Build 12977, auch mit
+  MTP (Ternary-Bonsai, Qwen4), am 27.12.2026 mit Build 13723 (NemoChonk und
+  Inkling mit DSpark-Entwurfsmodell).
 
 Vom Nutzer am 25.12.2026 freigegeben.
 
@@ -591,9 +594,9 @@ Vom Nutzer am 25.12.2026 freigegeben.
   `tests/router_tests.rs`), auch mit dem simulierten Router.
 - Kurze Läufe über die Bibliothek (nicht über die TUI) mit einem eigenen
   lokalen Server, llama.cpp Build 13171, Qwen3-1.7B auf der CPU: sechs der
-  15 Aufgaben, dazu eine absichtlich abgeschnittene Antwort. Auf DeepThought
-  (Build 12977), mit allen 15 Aufgaben und mit Modellen, die Überlegungen
-  ausgeben, noch nicht geprüft.
+  15 Aufgaben, dazu eine absichtlich abgeschnittene Antwort.
+- Auf DeepThought (Build 12977) liefen am 26.12.2026 alle 15 Aufgaben mit
+  mehreren Modellen durch, auch mit solchen, die Überlegungen ausgeben.
 
 Vom Nutzer am 25.12.2026 freigegeben.
 
@@ -629,14 +632,36 @@ Dienstes, `status`, `switch` und `unload` auch am Dienst selbst:
   Router und fehlt deshalb.
 - NemoChonk (`UD-IQ2_XXS`) lädt und antwortet im Dienst; die Richtigkeitsprüfung
   lief damit in der TUI durch (15 Aufgaben, vom Nutzer am 27.12.2026 ausgeführt).
-- Noch nicht geprüft: Geschwindigkeits-Benchmark und übrige TUI mit diesem Build.
+- Der Geschwindigkeits-Benchmark lief mit diesem Build in der TUI durch
+  (NemoChonk und Inkling, vom Nutzer am 27.12.2026 ausgeführt).
+- Noch nicht geprüft: übrige TUI mit diesem Build.
+
+### Schwere Aufgaben der Richtigkeitsprüfung (27.12.2026)
+
+- 14 schwere Aufgaben zusätzlich zu den 15 leichten: zwölf zum Programmieren
+  (eigene), zwei aus BIG-Bench Extra Hard. Standardlänge jetzt 8192 Token, 16384
+  wählbar; Leerzeichen um Kommas zählen beim Vergleich nicht.
+- Alle Lösungen durch Ausführen oder unabhängiges Nachrechnen bestätigt.
+- Gemessen auf DeepThought mit einem eigenen `llama-server` (Build 13723) und
+  `Inkling-2-Mini-UD-Q2_K_XL`, je Aufgabe ein Lauf, über ein Skript statt über
+  die TUI: sieben richtig, eine falsch (Union-Find), sechs auch bei 16384 Token
+  abgeschnitten (Event-Loop, Drop, Überlauf, Race Condition, Regex, Neue
+  Operatoren), dabei zum Teil in Endlosschleifen.
+- Abgeschnittene Antworten nennen den Grund (`Loop`, `Limit`, „gekürzt“), auch
+  im Simulationsmodus.
+- In der TUI auf DeepThought vom Nutzer am 27.12.2026 ausgeführt, je ein Lauf:
+  NemoChonk `UD-IQ2_XXS` mit 16384 Token 11 richtig und 3 abgeschnitten,
+  Inkling Q2 mit 16384 Token 7 richtig, 1 falsch und 6 abgeschnitten, Inkling
+  Q4 mit 8192 Token 5 richtig und 9 abgeschnitten. Als Grund stand dort
+  „gekürzt“; `Loop` und `Limit` sind nur automatisiert geprüft.
 
 ### Token/s bei der Richtigkeitsprüfung (26.12.2026)
 
 - Token/s je Aufgabe, je Antwort und im Ergebnis; neue Spalten in
   `richtigkeit.csv`, ältere Dateien bleiben lesbar.
 - Der Router wird jetzt auch während der Richtigkeitsprüfung nicht abgefragt.
-- Automatisiert geprüft; vom Nutzer und auf DeepThought noch nicht geprüft.
+- Automatisiert geprüft; seit dem 26.12.2026 stehen die Werte auch in den
+  Ergebnissen von DeepThought.
 
 ### Ergebnisse filtern und löschen (25.12.2026)
 

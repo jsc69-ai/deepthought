@@ -357,6 +357,17 @@ fn final_answers_are_compared_without_formatting() {
     assert!(accepts("-4", "ANSWER: x = −4"));
     assert!(!accepts("17:10", "ANSWER: 17:11"));
     assert!(accepts("Köln", "Größe: ẞ\nANSWER: köln"));
+    for reply in ["ANSWER: `7,9`", "ANSWER: 7 , 9."] {
+        assert!(accepts("7, 9", reply), "{reply}");
+    }
+    for reply in [
+        "ANSWER: 7.9",
+        "ANSWER: 79",
+        "ANSWER: 7, 9, 1",
+        "ANSWER: 9, 7",
+    ] {
+        assert!(!accepts("7, 9", reply), "{reply}");
+    }
 }
 
 #[test]
@@ -385,7 +396,7 @@ fn entities_need_every_name_in_the_right_group() {
 #[test]
 fn every_check_task_accepts_its_own_solution_only() {
     let tasks = check_prompts();
-    assert_eq!(tasks.len(), 15);
+    assert_eq!(tasks.len(), 29);
     for task in &tasks {
         let solution = task.solution.as_ref().unwrap();
         assert!(solution.accepts(&solution.example()), "{}", task.name);
@@ -519,7 +530,7 @@ fn thinking_is_kept_apart_and_never_judged() {
             answer: answer.to_owned(),
             ..Sample::default()
         };
-        Reply::judge(&solution, &sample)
+        Reply::judge(&solution, "Frage", &sample, 64)
     };
     let inline = judge("", "<think>ANSWER: 5</think>\nANSWER: <280>");
     assert_eq!(inline.verdict, Verdict::Correct);
@@ -533,4 +544,65 @@ fn thinking_is_kept_apart_and_never_judged() {
         (only_thought.verdict, only_thought.given),
         (Verdict::Wrong, None)
     );
+}
+
+#[test]
+fn cut_replies_are_explained() {
+    let judge = |thinking: &str, answer: &str, tokens: u64| {
+        let solution = Solution::Answers(vec!["229, 88, 25416".to_owned()]);
+        let sample = Sample {
+            thinking: thinking.to_owned(),
+            answer: answer.to_owned(),
+            predicted_tokens: tokens,
+            cut: true,
+            ..Sample::default()
+        };
+        let reply = Reply::judge(&solution, "Was gibt das aus?", &sample, 8192);
+        assert_eq!(reply.verdict, Verdict::Cut);
+        (reply.cut_cause.unwrap(), reply.solution_seen)
+    };
+    // Die beiden Schleifen hat ein Modell so ausgegeben; das Ende bricht ab.
+    let start = "First, let me look at the rules in detail. ";
+    let sentence = "For b=-2 in C11, result 0. ".repeat(20);
+    let pair = "What about A1,B1,A2? yes. What about A1,A2,B1? yes. ".repeat(8);
+    for text in [&sentence, &pair, &"\n".repeat(400)] {
+        let text = format!("{start}{text}What about");
+        let text = text.trim_end_matches("What about");
+        assert_eq!(judge(text, "", 8192), (CutCause::Loop, false));
+        assert_eq!(judge("Kurz.", text, 8192).0, CutCause::Loop);
+    }
+    assert_eq!(judge(&pair[..pair.len() - 17], "", 8192).0, CutCause::Loop);
+
+    // Ähnliche Zeilen mit anderen Werten und kurze Folgen sind keine Schleife.
+    let trace: String = (0..200)
+        .map(|n| format!("step {n}: x = {}\n", n * 7 % 47))
+        .collect();
+    let row = "| 0 | 0 | 0 | 0 |\n".repeat(5);
+    for text in [&trace, &row, &format!("{sentence}So the answer is 5.")] {
+        assert_eq!(judge(text, "", 8192), (CutCause::Length, false), "{text}");
+    }
+    assert_eq!(judge(&trace, "", 8100).0, CutCause::ServerLimit);
+    assert_eq!(judge(&trace, "", 0).0, CutCause::Length);
+    assert_eq!(judge("", "", 8192), (CutCause::Length, false));
+
+    // Die Lösung stand schon da, wenn auch anders geschrieben.
+    assert!(judge("It prints 229,88, 25416. Let me check", "", 8192).1);
+    assert!(!judge("It prints 1229, 88, 25416. Hmm", "", 8192).1);
+    assert!(!judge("It prints 229, 88, 254161. Hmm", "", 8192).1);
+}
+
+#[test]
+fn a_solution_named_in_the_question_is_no_hint() {
+    let sample = Sample {
+        thinking: "Is it Alice or Bert?".to_owned(),
+        cut: true,
+        ..Sample::default()
+    };
+    let seen = |answer: &str, question: &str| {
+        let solution = Solution::Answers(vec![answer.to_owned()]);
+        Reply::judge(&solution, question, &sample, 64).solution_seen
+    };
+    assert!(!seen("Alice", "Alice and Bert ran. Who won?"));
+    assert!(seen("Alice", "Who won?"));
+    assert!(!seen("Bert", "Who won?"), "zu kurz");
 }

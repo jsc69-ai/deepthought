@@ -1,0 +1,40 @@
+What does this Python 3 program print?
+
+```python
+def add(item, bag=[], *, seen={}):
+    seen[item] = seen.get(item, 0) + 1
+    bag.append(item * seen[item])
+    return bag
+
+class Node:
+    children = []
+    count = 0
+
+    def __init__(self, value):
+        self.count += 1
+        self.children.append(value)
+        self.value = value
+
+first = add(2)
+second = add(3, [])
+third = add(2)
+fourth = add(3, second)
+first += [5]
+third = third + [7]
+
+nodes = [Node(v) for v in (4, 6)]
+nodes[0].children = nodes[0].children[:1]
+nodes[1].children += [9]
+Node(1)
+
+funcs = []
+for n in range(3):
+    funcs.append(lambda x, k=n: x * k + n)
+n = 10
+gen = (x for x in first if x in third)
+first.append(7)
+third.remove(2)
+a = sum(gen)
+c = [f(2) for f in funcs]
+print(a, sum(c), sum(second), sum(Node.children), Node.count, sep=", ")
+```

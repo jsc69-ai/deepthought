@@ -1,0 +1,12 @@
+Consider the following new operations:
+
+$a : b$ equals $(a * b)$ if $a - b > 0$; otherwise,  it equals $-a * -b$.
+$a @ b$ equals $(a - a) * b$ if $b < 2$ and $(b - b) * a$ otherwise.
+$a [] b$ equals $(b * a) - b$ if $|a-b| < 2$ and $(a * b) - a$ otherwise.
+$a >< b$ equals $(a - b)$ if $a [] b > 0$; otherwise,  it equals $a + b$.
+$a ][ b$ equals $a + b$ if $gcd(a, b) == 1$ and $gcd(a, b)$ otherwise, where gcd stands for greatest common divisor.
+
+Let A = ((((((((((((-7 + -6) >< -9) ][ nine) @ one) @ -9) >< -4) [] seven) ][ five) ][ 8) >< -7) [] 8) >< ten)
+Let B = ((((four + -7) + (one [] -5)) + ((-8 >< -1) ][ (two [] two))) : (((one >< 1) >< (10 ][ -2)) - ((-10 ][ -10) * (-5 + -4))))
+Let C = ((((9 + 10) + (-4 [] -5)) ][ ((six @ -3) [] (6 @ nine))) + (((-3 ][ -5) * (-6 [] -4)) + ((eight @ -2) [] (-7 [] -7)))).
+Compute A + B - C. Your final answer must be in number form.

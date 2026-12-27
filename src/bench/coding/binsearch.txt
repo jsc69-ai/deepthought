@@ -1,0 +1,20 @@
+This Python function is supposed to return the index of target in the sorted list a, or -1 if target is not in the list. It contains a bug.
+
+```python
+def search(a, target):
+    lo, hi = 0, len(a) - 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if a[mid] == target:
+            return mid
+        if a[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+a = list(range(40))
+print(sum(1 for t in a if search(a, t) == -1))
+```
+
+What does the program print?
