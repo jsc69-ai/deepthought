@@ -38,7 +38,7 @@ const COMMON: [&str; 18] = [
 
 /// Wirken nicht je Modell: Der Router setzt oder entfernt sie (llama.cpp
 /// `1579b0254`, `unset_reserved_args`), oder das Programm endet damit.
-const NOT_PER_MODEL: [&str; 17] = [
+const NOT_PER_MODEL: [&str; 18] = [
     "help",
     "version",
     "cache-list",
@@ -56,6 +56,7 @@ const NOT_PER_MODEL: [&str; 17] = [
     "mcp-servers-config",
     "mcp-servers-json",
     "offline",
+    "service-sock",
 ];
 
 /// Führt `program --help` aus und liest die Optionen.

@@ -13,7 +13,7 @@ sowie der Simulationsmodus. Seit dem 24.12.2026 zeigt das Hauptfenster laufende
 Messwerte, und Parameter lassen sich hinzufügen, verschieben und entfernen. Neu
 ist der Benchmark (`b`) mit Geschwindigkeitsmessung und Richtigkeitsprüfung
 (`m`). Alles ist automatisiert geprüft und vom Nutzer freigegeben; der Benchmark
-ist auf DeepThought (Build 12977) und mit MTP noch nicht geprüft.
+ist auf DeepThought (Build 13723) und mit MTP noch nicht geprüft.
 
 Am echten Router geprüft sind `deepthought status`,
 `deepthought switch <MODELL>`, das bestätigte Entladen mit `deepthought unload <MODELL>`, die interaktive SSH-TUI `deepthought tui`
@@ -85,8 +85,9 @@ Abnahme stehen in [docs/abnahme.md](docs/abnahme.md).
 
 - Linux, Rust-Toolchain (entwickelt mit Stable 1.100.1) inklusive `rustfmt` und
   Clippy.
-- Erreichbarer llama.cpp-Router. Geprüfter Build: `b12977`, Commit
-  `1579b0254` (`/opt/llm/bin/llama-b12977`).
+- Erreichbarer llama.cpp-Router. Geprüfter Build: `b13723`, Commit
+  `a08d6ab72` (`/opt/llm/bin/llama-b13723`); der Router-Vertrag unten wurde am
+  Quellstand von `b12977` (`1579b0254`) erhoben und mit `b13723` erprobt.
 - API-Key über `--api-key-file` (z. B. `/etc/llm/llama.env`), über `api_key`
   in der lokalen Tool-Konfigurationsdatei oder als `LLAMA_API_KEY` in der
   Umgebung. Die Datei `/etc/llm/llama.env` wird nur bei ausdrücklicher Angabe

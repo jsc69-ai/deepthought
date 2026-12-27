@@ -613,6 +613,24 @@ geprüft:
 
 Vom Nutzer am 26.12.2026 freigegeben.
 
+### llama.cpp Build 13723 (27.12.2026)
+
+Der Dienst auf DeepThought läuft seit dem 27.12.2026 mit `b13723` (`a08d6ab72`)
+statt `b12977`, `llama_server` in der Tool-Konfiguration zeigt darauf. Geprüft
+mit einer getrennten Router-Instanz auf `127.0.0.1` und der `models.ini` des
+Dienstes, `status`, `switch` und `unload` auch am Dienst selbst:
+
+- `switch` und `unload` mit `qwen3-8b`, `GET /models?reload=1`.
+- `telemetry` während und nach einer Antwort: Token/s, Slots und Laufzeit; der
+  Header `Process-Start-Time-Unix` enthält weiterhin monotone Mikrosekunden.
+- `qwen3-8b`, `inkling-2-mini` und `Ternary-Bonsai-2.5-27B-Q2_0-mtp` (mit MTP)
+  laden und antworten.
+- Die Parameterliste wird gelesen (252 Einträge); `service-sock` gilt nur für den
+  Router und fehlt deshalb.
+- NemoChonk (`UD-IQ2_XXS`) lädt und antwortet im Dienst; die Richtigkeitsprüfung
+  lief damit in der TUI durch (15 Aufgaben, vom Nutzer am 27.12.2026 ausgeführt).
+- Noch nicht geprüft: Geschwindigkeits-Benchmark und übrige TUI mit diesem Build.
+
 ### Token/s bei der Richtigkeitsprüfung (26.12.2026)
 
 - Token/s je Aufgabe, je Antwort und im Ergebnis; neue Spalten in
